@@ -1,0 +1,52 @@
+{
+  "name": "@cerebral/sdk",
+  "version": "0.1.0-pre",
+  "description": "Cerebral SDK for fintech apps: sign transactions, submit, subscribe to chain events via a local enclave.",
+  "license": "Apache-2.0",
+  "author": "Cerebral (https://cerebral.network)",
+  "homepage": "https://github.com/zendassie/cerebral-sdk",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zendassie/cerebral-sdk.git"
+  },
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "tsup": "^8.2.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  },
+  "keywords": [
+    "cerebral",
+    "blockchain",
+    "sdk",
+    "enclave",
+    "fintech",
+    "react-native"
+  ]
+}

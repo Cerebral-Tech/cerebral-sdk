@@ -1,0 +1,18 @@
+{
+  "name": "cerebral-fintech-sample-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Placeholder React Native sample app demonstrating @cerebral/sdk usage. Full implementation ships at M19.",
+  "main": "App.tsx",
+  "scripts": {
+    "android": "echo 'M19 placeholder: wire react-native run-android here'",
+    "ios": "echo 'M19 placeholder: wire react-native run-ios here'"
+  },
+  "dependencies": {
+    "@cerebral/sdk": "file:../.."
+  },
+  "peerDependencies": {
+    "react": "^18.2.0",
+    "react-native": "^0.74.0"
+  }
+}
