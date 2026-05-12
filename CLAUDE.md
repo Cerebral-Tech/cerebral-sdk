@@ -31,8 +31,10 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 
 ## GitHub
 
-- **Account**: `zendassie`
-- **Remote**: `https://github.com/zendassie/cerebral-sdk` (public; third parties consume the SDK).
+- **Account**: `juan-cerebral` (org owner of `Cerebral-Tech`)
+- **Remote**: `https://github.com/Cerebral-Tech/cerebral-sdk.git` (public; third parties consume the SDK; transferred to Cerebral-Tech org on 2026-05-07).
+- Before any `git push` / `gh pr create` / `gh issue` operation, switch: `gh auth switch --user juan-cerebral`, perform the operation, then switch back to the previous account.
+- `zendassie` and `enterstrat` remain org admins (legacy) but the active account for Cerebral repo operations is `juan-cerebral`.
 
 ## Writing style
 
