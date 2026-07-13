@@ -6,7 +6,7 @@ Reference apps demonstrating how to consume `@cerebral/sdk`.
 
 ### [`fintech-sample-app/`](./fintech-sample-app/)
 
-A minimal React Native starter showing SDK setup, sign + submit flow, and event subscription. This is a placeholder at present; the full working demo arrives with milestone M19 (see the top-level plan for the schedule).
+A minimal React Native starter showing SDK setup, chain-state reads, the sign and submit flow, and event subscription. It is illustrative code: running it against a device needs a Cerebral enclave on that device plus an app-supplied platform attestation module. See the app's own README for the specifics.
 
 ## Running an example
 
