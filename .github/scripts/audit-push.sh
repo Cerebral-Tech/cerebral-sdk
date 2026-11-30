@@ -3,9 +3,10 @@
 #
 # Runs after every push to main. The pushed commit passes when it is the merge
 # of a pull request into main whose head commit carries an approving review
-# from an account other than the one that merged it. Anything else, a direct
-# push included, opens an issue in the same repository and fails the run, so
-# the miss shows on the commit and in the issue list.
+# from an account other than the pull request's author. The approver may be
+# the account that merged it. Anything else, a direct push or a failed read
+# included, opens an issue in the same repository and fails the run, so the
+# miss shows on the commit and in the issue list.
 #
 # This is a detective control. Branch rules prevent the merge; this script
 # records the ones that got through. The canonical copy lives in
