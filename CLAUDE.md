@@ -2,7 +2,7 @@
 
 ## What this repo is
 
-The public-facing SDK surface of the Cerebral project. Published to npm as `@cerebral/sdk`. Third-party fintech React Native apps consume it to talk to a device-local Cerebral enclave.
+The public-facing SDK surface of the Cerebral project. Packaged for npm as `@cerebral/sdk`, version `0.1.0-pre`, not yet published (the npm registry returns 404 for the name). Third-party fintech React Native apps consume it to talk to a device-local Cerebral enclave.
 
 Because this is the public surface, extra care on:
 
@@ -31,10 +31,9 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 
 ## GitHub
 
-- **Account**: `juan-cerebral` (org owner of `Cerebral-Tech`)
 - **Remote**: `https://github.com/Cerebral-Tech/cerebral-sdk.git` (public; third parties consume the SDK; transferred to Cerebral-Tech org on 2026-05-07).
-- Before any `git push` / `gh pr create` / `gh issue` operation, switch: `gh auth switch --user juan-cerebral`, perform the operation, then switch back to the previous account.
-- `zendassie` and `enterstrat` remain org admins (legacy) but the active account for Cerebral repo operations is `juan-cerebral`.
+- Atticus pushes branches and opens pull requests as the machine account `cer-atticus`. Pin the account per command with `GH_TOKEN=$(gh auth token --user cer-atticus)` instead of `gh auth switch`, which changes global state other sessions share.
+- `juan-cerebral` is the human merge account. `zendassie` and `enterstrat` remain org admins (legacy).
 
 ## Writing style
 
@@ -42,11 +41,22 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 - No em-dashes (U+2014) anywhere in source, docs, commits, or PR descriptions.
 - Banned filler: crucial, ideal, key, robust, enhance, leverage, seamless, cutting-edge. Replace with concrete language.
 
-## Plan reference
+## Checks
 
-Plan file: `/home/dassie/.claude/plans/frolicking-juggling-giraffe.md`.
+Last run on 2026-11-30 against `main` at `d63e00c`. The repository has no CI workflow on `main`.
 
-Relevant milestones:
+| Check | Command | Result on 2026-11-30 |
+|---|---|---|
+| Install | `npm ci` | pass |
+| Types | `npm run typecheck` | pass |
+| Tests | `npm test` | pass, 63 tests in 6 files |
+| Build | `npm run build` | pass, ESM, CJS and type declarations |
+
+Open pull request https://github.com/Cerebral-Tech/cerebral-sdk/pull/2 adds CI and changes `package.json`. Update this block when it merges.
+
+There is nothing to boot: the SDK needs an enclave on the device, which is not built yet. `examples/fintech-sample-app/` shows the intended use.
+
+## Milestones
 
 - **M1d**: this repo's scaffolding.
 - **M19**: full SDK implementation and working sample app.
