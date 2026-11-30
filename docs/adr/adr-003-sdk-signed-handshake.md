@@ -1,7 +1,7 @@
 # adr-003-sdk-signed-handshake: Enclave verifies calling-app signature before granting capabilities
 
 **Status**: Accepted (2026-04-16)
-**Authors**: Juan Venter (Dassie)
+**Authors**: Cerebral CTO
 
 ## Context
 
@@ -40,7 +40,6 @@ The SDK stores the capability token in memory (never persisted) and attaches it 
 
 ## References
 
-- Plan file: `/home/dassie/.claude/plans/frolicking-juggling-giraffe.md`.
 - ADR-001: Public distribution (why registry gating is not the trust gate).
 - ADR-002: Dual-protocol client (TLS pinning that the handshake sits on top of).
 - `cerebral-node/docs/adr/adr-009-fintech-ipc-dual-protocol.md` (enclave-side counterpart).
