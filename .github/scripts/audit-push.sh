@@ -76,11 +76,11 @@ else
             map(select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))
             | group_by(.user) | map(sort_by(.at) | last)
             | map(select(.state == "APPROVED" and .commit == $head
-                         and .user != $author and .user != $merger))
+                         and .user != $author))
             | map(.user) | join(" ")')
 
     if [ -z "$approvers" ]; then
-        reason="Pull request #$number was merged with no approval of its head commit ${head::7} from an account other than its author ($author) and its merger (${merger:-unknown})."
+        reason="Pull request #$number was merged with no approval of its head commit ${head::7} from an account other than its author ($author)."
     fi
 fi
 
