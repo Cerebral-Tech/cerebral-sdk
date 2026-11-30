@@ -1,7 +1,7 @@
 # adr-002-sdk-dual-protocol-client: SDK uses HTTPS + WSS on loopback with pinned TLS
 
 **Status**: Accepted (2026-04-16)
-**Authors**: Juan Venter (Dassie)
+**Authors**: Cerebral CTO
 
 ## Context
 
@@ -42,4 +42,3 @@ The SDK exposes `RpcTransport` and `EventsTransport` as separate internal module
 - `cerebral-node/docs/adr/adr-009-fintech-ipc-dual-protocol.md` (enclave-side counterpart).
 - ADR-001: Public distribution.
 - ADR-003: Signed handshake.
-- Plan file: `/home/dassie/.claude/plans/frolicking-juggling-giraffe.md`.

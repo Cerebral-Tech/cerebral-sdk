@@ -1,7 +1,7 @@
 # adr-001-sdk-public-distribution: Cerebral SDK ships to public npm as `@cerebral/sdk`
 
 **Status**: Accepted (2026-04-16)
-**Authors**: Juan Venter (Dassie)
+**Authors**: Cerebral CTO
 
 ## Context
 
@@ -33,7 +33,6 @@ Publish `@cerebral/sdk` to the public npm registry under the `cerebral` scope.
 
 ## References
 
-- Plan file: `/home/dassie/.claude/plans/frolicking-juggling-giraffe.md` (milestones M1d, M19).
 - ADR-002: Dual-protocol client.
 - ADR-003: Signed handshake.
 - `cerebral-node/docs/adr/adr-009-fintech-ipc-dual-protocol.md`.
