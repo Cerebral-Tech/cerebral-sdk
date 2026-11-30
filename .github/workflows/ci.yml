@@ -1,14 +1,14 @@
 name: ci
 
 # Type check, unit tests and the package build on every pull request and on
-# main, plus a dependency audit that fails on any published advisory. The
-# audit also runs daily, so an advisory published against a locked
-# dependency shows up without waiting for the next change.
+# main and holiday, plus a dependency audit that fails on any published
+# advisory. The audit also runs daily, so an advisory published against a
+# locked dependency shows up without waiting for the next change.
 
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, holiday]
   schedule:
     - cron: '17 5 * * *'
 
