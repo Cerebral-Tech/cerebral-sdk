@@ -1,0 +1,61 @@
+name: merge-audit
+
+# Detective check on every push to main. It opens an issue and fails when
+# the pushed commit is a direct push, or the merge of a pull request whose
+# head commit has no approval from an account other than its author. The
+# approver may be the account that merged it. The logic is in
+# .github/scripts/audit-push.sh, an identical copy of the one in
+# Cerebral-Tech/cerebral-infra. Pull requests that change the script, its
+# test or this workflow run .github/scripts/test-audit-push.sh.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/scripts/audit-push.sh
+      - .github/scripts/test-audit-push.sh
+      - .github/workflows/merge-audit.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merge-audit-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Audit the pushed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          PUSHER: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/audit-push.sh
+
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Test the audit against fixture reviews
+        run: .github/scripts/test-audit-push.sh
