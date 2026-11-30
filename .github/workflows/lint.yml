@@ -1,13 +1,13 @@
 name: lint
 
-# Shell and workflow lint on every pull request and on main. Both tools are
-# fetched at a fixed version and checked against a recorded SHA-256 before
-# they run.
+# Shell and workflow lint on every pull request and on main and holiday.
+# Both tools are fetched at a fixed version and checked against a recorded
+# SHA-256 before they run.
 
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, holiday]
 
 permissions:
   contents: read
