@@ -40,25 +40,38 @@ if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
 fi
 
 # The commit-to-pull-request index can trail the merge by a few seconds.
+# Prints the merged pull request, or nothing when there is none. Returns 3
+# when a read failed and no pull request was found: the caller runs this in
+# a command substitution, where bash turns set -e off, so the status of
+# every gh call is tested here.
 find_pr() {
-    local attempt pr
+    local attempt pr read_failed=0
     for attempt in 1 2 3 4; do
-        pr=$(gh api "repos/$REPO/commits/$SHA/pulls" \
-            --jq "[.[] | select(.merged_at != null and .base.ref == \"$BRANCH\" and .merge_commit_sha == \"$SHA\")] | first // empty")
-        if [ -n "$pr" ]; then
-            printf '%s\n' "$pr"
-            return
+        if pr=$(gh api "repos/$REPO/commits/$SHA/pulls" \
+            --jq "[.[] | select(.merged_at != null and .base.ref == \"$BRANCH\" and .merge_commit_sha == \"$SHA\")] | first // empty"); then
+            if [ -n "$pr" ]; then
+                printf '%s\n' "$pr"
+                return 0
+            fi
+        else
+            read_failed=1
         fi
         if [ "$attempt" -lt 4 ]; then sleep 10; fi
     done
+    if [ "$read_failed" -eq 1 ]; then
+        return 3
+    fi
     return 0
 }
 
 reason=""
 pr_line="none"
-pr=$(find_pr)
+find_status=0
+pr=$(find_pr) || find_status=$?
 
-if [ -z "$pr" ]; then
+if [ "$find_status" -ne 0 ]; then
+    reason="The audit could not read the pull requests of the commit, so it cannot show that the change was reviewed."
+elif [ -z "$pr" ]; then
     reason="The commit is not the merge of a pull request into $BRANCH, so it arrived by a direct push."
 else
     number=$(jq -r '.number' <<<"$pr")
