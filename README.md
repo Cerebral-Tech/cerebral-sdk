@@ -27,7 +27,9 @@ import { myPlatformAttestation } from './attestation'; // app-supplied, see belo
 
 const cerebral = new CerebralClient({
   // The chain identifier of the network (see "Chain identifier" below).
-  // Required before any transfer is signed.
+  // Required before any transfer is signed. This value is the chain
+  // identifier of the cerebral-node golden vectors' test genesis file, shown
+  // for its shape only; use your network's value.
   chainId: 'd2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351',
   // Defaults point at the standard loopback enclave endpoints.
   // Supply enclaveCertFingerprint in production to pin the enclave identity.
@@ -73,10 +75,31 @@ const signed = await cerebral.signTransfer({ from, to, amount: '1000000', nonce 
 const receipt = await cerebral.submitTx(signed);
 ```
 
+`signTransfer` verifies the enclave's signature for `from` over the
+transaction id before it returns, and throws `signature_invalid` if it fails,
+so a transaction from a misbehaving enclave is never submitted.
+
+`raw` alone is enough to resubmit a transaction: post `{ "tx": raw }` to the
+node, or pass any object with that `raw` to `submitTx`. `SignedTransaction`
+holds a bigint `nonce`, which `JSON.stringify` cannot write, so store it with
+`serialiseSignedTransaction` and read it back with
+`deserialiseSignedTransaction`, which rebuilds every field from `raw` and
+verifies its signature.
+
 A transfer is an `InstantPayment` (kind `0x01` of cerebral-node ADR-011), final
-at commit. Pass `reference` (32 bytes, hex) to attach a payment reference; to
-bind an invoice number without publishing it, use
-`saltedReference(salt, 'INV-2026-0042')` with 16 random bytes of salt you keep.
+at commit. Pass `reference` (32 bytes, hex) to attach a payment reference:
+
+```typescript
+import { randomReference, saltedReference } from '@cerebral/sdk';
+
+const reference = randomReference(); // 32 random bytes, tells payments apart
+// Bind an invoice number without publishing it. Keep the salt with the text.
+const { salt, reference: invoiceRef } = saltedReference('INV-2026-0042');
+saltedReference(salt, 'INV-2026-0042') === invoiceRef; // true, proves it later
+```
+
+Both draw randomness from `crypto.getRandomValues`. On React Native, import a
+polyfill such as `react-native-get-random-values` before the SDK.
 
 ### Chain identifier
 
@@ -84,10 +107,32 @@ Every transaction binds the chain identifier of the network it is for, so a
 transaction signed for one network is refused on another with `wrong_chain`.
 The chain identifier is the hash of the network's genesis file under
 `cerebral:genesis:v1`, 32 bytes. `cerebral-validator genesis build` prints it
-when the operator builds the file, and the node prints it at start. The node
-does not report it over REST or JSON-RPC yet, so configure it from the value the
-network operator publishes. Reads work without it; `signTransfer` and
-`transfer` fail with `invalid_argument` until it is set.
+when the operator builds the file, and the node prints it at start. Reads work
+without it; `signTransfer` and `transfer` fail with `invalid_argument` until it
+is set, and an all-zero value is refused as a placeholder.
+
+Configure the value the network operator publishes. Nodes that report
+`chain_id` in `GET /v1/chain/status` also let the client read it:
+
+```typescript
+// Read it from the node (fails if the node does not report it).
+const chainId = await new CerebralClient().getChainId();
+
+// Or build a client for the node's chain. With chainId configured, the
+// node must report the same value, which catches a wrong endpoint.
+const cerebral = await CerebralClient.fromNode({ chainId: configuredChainId, attestation });
+```
+
+Prefer a configured value in production: a client built from the node alone
+signs for whatever network that endpoint reports.
+
+### Enclave signing contract
+
+The enclave signs `SHA-256(utf8(tag) || 0x00 || bytes)` with pure Ed25519
+(RFC 8032), the 32-byte digest being the message. It does not use Ed25519ph and
+does not sign `tag || bytes` directly. For a transaction the tag is
+`cerebral:tx:v2` and the digest is the transaction id, the input the node
+verifies.
 
 ### Platform attestation
 
@@ -126,6 +171,10 @@ try {
   }
 }
 ```
+
+`signature_invalid` means the enclave broke its signing contract (the SDK
+refused its signature) or the node refused a submitted signature. Retrying
+with the same enclave does not help.
 
 ## Architecture
 

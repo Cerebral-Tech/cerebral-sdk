@@ -49,7 +49,7 @@ Last run on 2026-12-01 against branch `atticus/sdk-codec-v2` (codec v2 of cerebr
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 147 tests in 7 files, golden vectors included |
+| Tests | `npm test` | pass, 175 tests in 7 files, golden vectors included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/refresh-vectors.sh` | pass |
