@@ -7,7 +7,8 @@
 | Vector | Check |
 | --- | --- |
 | Every `SignedTx` in `transactions.json` | Encoding from the fields matches `tx_hex`, `tx_id` and `bytes_hex`; decoding returns the fields; Ed25519 over the `cerebral:tx:v2` digest with `signing_seed` reproduces `signature_hex` |
-| Every `RefusedTx` | The decoder refuses it with the node's reason code under the node's rules; `signature_invalid` is checked with a test verifier, since the SDK has no Ed25519 verifier |
+| Every `RefusedTx` | The decoder refuses it with the node's reason code under the node's rules; for `signature_invalid` the bytes decode and `verifySignedTx` returns false |
+| Every vector in `signatures.json` | The bytes decode under the node's rules, and `verifySignedTx` gives the node's answer: false for each `RefusedTx`, true for `sig_accepted_mixed_order_key` |
 | `block_payload_v2_mixed_kinds` | The transaction list splits at the listed offsets by the fixed length of each kind |
 | `reference_salted_hash` in `state.json` | `saltedReference` matches |
 | `genesis_launch_nonce` in `genesis.json` | The chain identifier of every file is the `cerebral:genesis:v1` hash of its genesis bytes |

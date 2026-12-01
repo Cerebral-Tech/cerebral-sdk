@@ -34,6 +34,8 @@ import {
   hexToBytes,
 } from './codec.js';
 import { ed25519 } from '@noble/curves/ed25519';
+import { bytesToNumberLE, concatBytes, equalBytes } from '@noble/curves/utils';
+import { sha512 } from '@noble/hashes/sha2';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { HashTag, domainHash, utf8Bytes } from './hash.js';
 import type { Address, Hex, SignedTransaction } from './types.js';
@@ -450,17 +452,16 @@ export function randomReference(): Hex {
 
 /**
  * Whether `signed.signature` is a valid Ed25519 signature by `signed.tx.signer`
- * over the transaction id, the check the node runs as rule G6. Verification
- * follows RFC 8032 strictly (canonical encodings, no ZIP 215 relaxations), so
- * it never passes a signature the node could refuse for its encoding.
+ * over the transaction id, the check the node runs as rule G6. It applies the
+ * node's verification rule (cerebral-node ADR-010 note 17), so it accepts
+ * exactly the signatures the node accepts: see {@link verifyEd25519Strict}.
  */
 export function verifySignedTx(signed: SignedTx): boolean {
   try {
-    return ed25519.verify(
+    return verifyEd25519Strict(
       fixedBytes(signed.signature, 64, 'signature'),
       domainHash(HashTag.Transaction, encodeTransaction(signed.tx)),
       fixedBytes(signed.tx.signer, 32, 'signer'),
-      { zip215: false },
     );
   } catch (error) {
     if (CerebralError.is(error)) {
@@ -468,6 +469,47 @@ export function verifySignedTx(signed: SignedTx): boolean {
     }
     return false;
   }
+}
+
+/**
+ * Strict RFC 8032 Ed25519 verification, the rule of cerebral-node
+ * (`verify_strict` of ed25519-dalek behind `cerebral_crypto::verify_under_tag`):
+ *
+ * - the public key and `R` are canonical encodings of points (y below the
+ *   field prime, no sign bit on x = 0);
+ * - neither the public key nor `R` has small order, so the identity and the
+ *   all-zero key sign nothing;
+ * - `s` is below the group order;
+ * - `R` equals the encoding of `[s]B - [k]A`, the cofactorless equation, so a
+ *   torsion component added to `R` fails.
+ *
+ * noble's own check (with `zip215: false`) covers the encodings, `s` and a
+ * small-order key, and uses the cofactored equation, which accepts an order-8
+ * component on `R`. The checks after it close that gap and refuse a small-order
+ * `R`, which the cofactored equation also accepts under some keys.
+ */
+function verifyEd25519Strict(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): boolean {
+  if (!ed25519.verify(signature, message, publicKey, { zip215: false })) {
+    return false;
+  }
+  const { Point } = ed25519;
+  const rBytes = signature.subarray(0, 32);
+  const A = Point.fromBytes(publicKey, false);
+  const R = Point.fromBytes(rBytes, false);
+  if (A.isSmallOrder() || R.isSmallOrder()) {
+    return false;
+  }
+  if (!equalBytes(A.toBytes(), publicKey) || !equalBytes(R.toBytes(), rBytes)) {
+    return false;
+  }
+  const n = Point.CURVE().n;
+  const s = bytesToNumberLE(signature.subarray(32, 64));
+  if (s >= n) {
+    return false;
+  }
+  const k = bytesToNumberLE(sha512(concatBytes(rBytes, publicKey, message))) % n;
+  const expected = Point.BASE.multiplyUnsafe(s).subtract(A.multiplyUnsafe(k));
+  return equalBytes(expected.toBytes(), rBytes);
 }
 
 /**

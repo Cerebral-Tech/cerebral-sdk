@@ -16,6 +16,7 @@ CEREBRAL_WRITE_VECTORS=1 cargo test -p cerebral-cli --test golden_vectors
 | `transactions.json` | One signed transaction of every kind of ADR-011, the refusal vectors with their reason codes, and block payload v2 framing with its refusals |
 | `state.json` | The salted reference of rule PD3 and the state root over the five state tables |
 | `genesis.json` | The ADR-011 ledger section under testnet defaults, and two `genesis.bin` builds of one source that differ only in `launch_nonce`, with their chain identifiers |
+| `signatures.json` | Ed25519 signatures that the verification rule of ADR-010 note 17 refuses, each on an `InstantPayment` that passes every rule before G6, and one signature it accepts |
 
 ## Format
 
@@ -39,8 +40,11 @@ Every byte string is lowercase hex with no prefix. Every integer of 64 or 128 bi
 | `envelope_hex`, `signed_hash_hex`, `signature_hex` | For a consensus message: the envelope bytes, their hash under `cerebral:envelope:v2` (what the key signs), and the signature |
 | `tx_hex`, `tx_id`, `signature_hex`, `length` | For a transaction: the bytes before the signature, their hash under `cerebral:tx:v2` (the transaction id, what the key signs), the signature, and the signed length |
 | `reason` | For a refused transaction: the reason code of ADR-011 |
+| `public_key_hex` | For a signature vector: the 32 key bytes of `signer`, after its scheme byte. A vector with no `signing_seed` was signed without a private key, by curve arithmetic |
 
-A refused transaction is checked with rules G1 to G6 against `chain_id` and the kinds this build enables (`0x01`). The vectors whose reason must not depend on the enabled kinds (`kind_not_enabled` of a reserved tag, the trailing byte, the truncation and the kind swap) are checked against a network that enables the ten kinds `0x01` to `0x22`.
+A refused transaction is checked with rules G1 to G6 against `chain_id` and the kinds this build enables (`0x01`).
+
+The vectors of `signatures.json` hold one verification rule to every implementation: strict RFC 8032 verification with canonical encodings of the key and `R`, `s` below the group order, no key or `R` of small order, and the cofactorless equation `[s]B = R + [k]A` compared on the encoding of `R`. A cofactored verifier, a verifier that reduces a non-canonical y, and the plain equation without the small-order checks each accept at least one of the refused vectors. `sig_accepted_mixed_order_key` must verify, which keeps an implementation from refusing more than the node. The vectors whose reason must not depend on the enabled kinds (`kind_not_enabled` of a reserved tag, the trailing byte, the truncation and the kind swap) are checked against a network that enables the ten kinds `0x01` to `0x22`.
 
 ## Layout rules
 
