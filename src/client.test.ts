@@ -328,6 +328,20 @@ describe('CerebralClient signing and submission', () => {
     expect(ed25519Verify(hexToBytes(FROM), hexToBytes(there.txId), hexToBytes(here.signature))).toBe(false);
   });
 
+  it.each([
+    ['the all-zero placeholder', '00'.repeat(32), 'small_order'],
+    ['the identity', '01' + '00'.repeat(31), 'small_order'],
+    ['a non-canonical encoding', 'ee' + 'ff'.repeat(30) + '7f', 'non_canonical'],
+  ])('refuses a transfer to %s before any request', async (_, to, reason) => {
+    const { fetch, calls } = fakeFetch(enclave());
+    const cerebral = new CerebralClient({ fetch, chainId: CHAIN_ID, attestation: new StubAttestation() });
+    await expect(cerebral.signTransfer({ from: FROM, to, amount: '250', nonce: 3 })).rejects.toMatchObject({
+      code: CerebralErrorCode.InvalidArgument,
+      details: { reason },
+    });
+    expect(calls).toHaveLength(0);
+  });
+
   it('refuses to sign without a chain identifier, before any request', async () => {
     const { fetch, calls } = fakeFetch(enclave());
     const cerebral = new CerebralClient({ fetch, attestation: new StubAttestation() });

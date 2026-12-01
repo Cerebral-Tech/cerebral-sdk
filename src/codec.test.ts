@@ -21,10 +21,12 @@ import {
   saltedReference,
   signedTxLength,
   transactionId,
+  verifySignedTx,
   type Transaction,
   type TxKindName,
   type TxRules,
 } from './tx.js';
+import { ed25519 } from '@noble/curves/ed25519';
 
 // ---------------------------------------------------------------------------
 // The golden vectors of cerebral-node, vendored by scripts/refresh-vectors.sh.
@@ -47,6 +49,7 @@ function vectorFile(name: string): VectorFile {
 const transactions = vectorFile('transactions.json');
 const state = vectorFile('state.json');
 const genesis = vectorFile('genesis.json');
+const signatures = vectorFile('signatures.json');
 
 const TX_TAG = 'cerebral:tx:v2';
 const KIND_NAME = new Map<number, TxKindName>(
@@ -124,11 +127,13 @@ describe('vendored golden vectors', () => {
   });
 
   it('carry the format this reader understands', () => {
-    for (const file of [transactions, state, genesis]) {
+    for (const file of [transactions, state, genesis, signatures]) {
       expect(file.format).toBe('cerebral-golden-vectors/1');
     }
     expect(signedVectors.length).toBe(12);
     expect(refusedVectors.length).toBe(13);
+    expect(signatures.chain_id).toBe(transactions.chain_id);
+    expect(signatures.vectors.length).toBe(8);
   });
 
   it('sign for the chain identifier of the first genesis build, the hash of its genesis bytes', () => {
@@ -210,18 +215,47 @@ describe('golden vectors: refused transactions', () => {
     const bytes = hexToBytes(v['bytes_hex'] as string);
     const rules = v['reason'] === 'kind_not_enabled' || TEN_KIND_VECTORS.has(name) ? TEN_KINDS : ONE_KIND;
     if (v['reason'] === 'signature_invalid') {
-      // The bytes decode; rule G6 refuses them. The SDK has no verifier, so the
-      // test plays the node: the signature fails for the decoded transaction.
-      const decoded = decodeSignedTx(bytes, rules);
-      const ok = ed25519Verify(
-        hexToBytes(decoded.tx.signer),
-        hexToBytes(transactionId(decoded.tx)),
-        hexToBytes(decoded.signature),
-      );
-      expect(ok).toBe(false);
+      // The bytes decode; rule G6 refuses them, as verifySignedTx does.
+      expect(verifySignedTx(decodeSignedTx(bytes, rules))).toBe(false);
       return;
     }
     expect(refusalReason(() => decodeSignedTx(bytes, rules))).toBe(v['reason']);
+  });
+});
+
+describe('golden vectors: Ed25519 verification rule', () => {
+  // signatures.json of cerebral-node (ADR-010 note 17): each refused vector
+  // passes every rule before G6, so the SDK must decode it and then give the
+  // node's answer from verifySignedTx alone.
+  it.each(signatures.vectors.map((v) => [v.name, v] as const))('%s gets the node answer', (name, v) => {
+    const bytes = hexToBytes(v['bytes_hex'] as string);
+    const decoded = decodeSignedTx(bytes, ONE_KIND);
+    expect(decoded.tx.signer).toBe(v['public_key_hex']);
+    expect(transactionId(decoded.tx)).toBe(v['tx_id']);
+    expect(decoded.signature).toBe(v['signature_hex']);
+    if (v.type === 'RefusedTx') {
+      expect(v['reason'], name).toBe('signature_invalid');
+      expect(verifySignedTx(decoded), name).toBe(false);
+    } else {
+      expect(v.type).toBe('SignedTx');
+      expect(verifySignedTx(decoded), name).toBe(true);
+    }
+  });
+
+  it('holds cases where the cofactored RFC 8032 check alone would accept', () => {
+    // noble with zip215: false runs the cofactored equation. These two
+    // vectors pass it, so verifySignedTx refuses them by its own checks.
+    for (const name of ['sig_refused_torsion_on_r', 'sig_refused_small_order_r']) {
+      const v = signatures.vectors.find((x) => x.name === name);
+      expect(v, name).toBeDefined();
+      const ok = ed25519.verify(
+        hexToBytes(v?.['signature_hex'] as string),
+        hexToBytes(v?.['tx_id'] as string),
+        hexToBytes(v?.['public_key_hex'] as string),
+        { zip215: false },
+      );
+      expect(ok, name).toBe(true);
+    }
   });
 });
 

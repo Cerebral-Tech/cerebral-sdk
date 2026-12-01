@@ -34,6 +34,8 @@ import {
   hexToBytes,
 } from './codec.js';
 import { ed25519 } from '@noble/curves/ed25519';
+import { bytesToNumberLE, concatBytes, equalBytes } from '@noble/curves/utils';
+import { sha512 } from '@noble/hashes/sha2';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { HashTag, domainHash, utf8Bytes } from './hash.js';
 import type { Address, Hex, SignedTransaction } from './types.js';
@@ -450,17 +452,16 @@ export function randomReference(): Hex {
 
 /**
  * Whether `signed.signature` is a valid Ed25519 signature by `signed.tx.signer`
- * over the transaction id, the check the node runs as rule G6. Verification
- * follows RFC 8032 strictly (canonical encodings, no ZIP 215 relaxations), so
- * it never passes a signature the node could refuse for its encoding.
+ * over the transaction id, the check the node runs as rule G6. It applies the
+ * node's verification rule (cerebral-node ADR-010 note 17), so it accepts
+ * exactly the signatures the node accepts: see {@link verifyEd25519Strict}.
  */
 export function verifySignedTx(signed: SignedTx): boolean {
   try {
-    return ed25519.verify(
+    return verifyEd25519Strict(
       fixedBytes(signed.signature, 64, 'signature'),
       domainHash(HashTag.Transaction, encodeTransaction(signed.tx)),
       fixedBytes(signed.tx.signer, 32, 'signer'),
-      { zip215: false },
     );
   } catch (error) {
     if (CerebralError.is(error)) {
@@ -468,6 +469,114 @@ export function verifySignedTx(signed: SignedTx): boolean {
     }
     return false;
   }
+}
+
+/**
+ * Strict RFC 8032 Ed25519 verification, the rule of cerebral-node
+ * (`verify_strict` of ed25519-dalek behind `cerebral_crypto::verify_under_tag`):
+ *
+ * - the public key and `R` are canonical encodings of points (y below the
+ *   field prime, no sign bit on x = 0);
+ * - neither the public key nor `R` has small order, so the identity and the
+ *   all-zero key sign nothing;
+ * - `s` is below the group order;
+ * - `R` equals the encoding of `[s]B - [k]A`, the cofactorless equation, so a
+ *   torsion component added to `R` fails.
+ *
+ * noble's own check (with `zip215: false`) covers the encodings, `s` and a
+ * small-order key, and uses the cofactored equation, which accepts an order-8
+ * component on `R`. The checks after it close that gap and refuse a small-order
+ * `R`, which the cofactored equation also accepts under some keys.
+ */
+function verifyEd25519Strict(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): boolean {
+  if (!ed25519.verify(signature, message, publicKey, { zip215: false })) {
+    return false;
+  }
+  const { Point } = ed25519;
+  const rBytes = signature.subarray(0, 32);
+  const A = Point.fromBytes(publicKey, false);
+  const R = Point.fromBytes(rBytes, false);
+  if (A.isSmallOrder() || R.isSmallOrder()) {
+    return false;
+  }
+  if (!equalBytes(A.toBytes(), publicKey) || !equalBytes(R.toBytes(), rBytes)) {
+    return false;
+  }
+  const n = Point.CURVE().n;
+  const s = bytesToNumberLE(signature.subarray(32, 64));
+  if (s >= n) {
+    return false;
+  }
+  const k = bytesToNumberLE(sha512(concatBytes(rBytes, publicKey, message))) % n;
+  const expected = Point.BASE.multiplyUnsafe(s).subtract(A.multiplyUnsafe(k));
+  return equalBytes(expected.toBytes(), rBytes);
+}
+
+/** Why an address cannot receive funds, in the order the node checks a key. */
+export type UnspendableAddressReason = 'not_a_point' | 'non_canonical' | 'small_order';
+
+const UNSPENDABLE_ADDRESS: Record<UnspendableAddressReason, string> = {
+  not_a_point: 'it is not an Ed25519 point (most often a typo or a truncated copy)',
+  non_canonical: 'it encodes its point non-canonically (y at or above the field prime, or the sign bit set on x = 0)',
+  small_order: 'it is a point of small order, such as the all-zero or the identity placeholder',
+};
+
+/**
+ * Check that `address` can receive funds that someone can later spend, and
+ * return it as lowercase hex.
+ *
+ * The node verifies every signature under a strict rule (cerebral-node
+ * ADR-010 note 17): a key must be a canonically encoded Ed25519 point of large
+ * order. The node still accepts a payment to any 32 bytes, but funds sent to an
+ * address that fails the rule can never be spent, because no key signs for it.
+ * This check refuses such an address before signing. It never refuses a
+ * spendable address: every key an enclave derives passes it.
+ *
+ * @param address The receiving address, 32-byte hex.
+ * @param label   Field name used in error messages, such as `to` or `payee`.
+ * @param scheme  The account scheme of the address (0, Ed25519, the only one enabled).
+ * @throws {CerebralError} `invalid_argument` naming the reason in the message, with
+ *   `details.reason` set to an {@link UnspendableAddressReason}, or for a scheme
+ *   this SDK cannot check.
+ */
+export function checkReceivingAddress(address: Address, label: string, scheme: number = SCHEME_ED25519): Address {
+  if (scheme === SCHEME_P256) {
+    throw CerebralError.invalidArgument(
+      `${label} is a scheme 1 (P-256) account, which no network enables yet; send to a scheme 0 (Ed25519) address.`,
+    );
+  }
+  if (scheme !== SCHEME_ED25519) {
+    throw CerebralError.invalidArgument(`${label} has account scheme ${scheme}, which is not assigned.`);
+  }
+  const bytes = fixedBytes(address, 32, label);
+  const reason = ed25519AddressProblem(bytes);
+  const hex = bytesToHex(bytes);
+  if (reason !== undefined) {
+    throw new CerebralError(
+      CerebralErrorCode.InvalidArgument,
+      `${label} ${hex} cannot receive funds: ${UNSPENDABLE_ADDRESS[reason]}. No key can sign for it under the network's verification rule, so a payment there could never be spent. Use the address the recipient enrolled.`,
+      { details: { reason } },
+    );
+  }
+  return hex;
+}
+
+/** The node's key checks of `VerifyingKey::from_bytes`, in its order. */
+function ed25519AddressProblem(bytes: Uint8Array): UnspendableAddressReason | undefined {
+  let point;
+  try {
+    // ZIP 215 decoding accepts a non-canonical y, so the next check can name it.
+    point = ed25519.Point.fromBytes(bytes, true);
+  } catch {
+    return 'not_a_point';
+  }
+  if (!equalBytes(point.toBytes(), bytes)) {
+    return 'non_canonical';
+  }
+  if (point.isSmallOrder()) {
+    return 'small_order';
+  }
+  return undefined;
 }
 
 /**

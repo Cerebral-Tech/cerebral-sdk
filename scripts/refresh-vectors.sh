@@ -14,7 +14,7 @@
 set -euo pipefail
 
 VECTOR_PATH="crates/cerebral-consensus-core/tests/vectors"
-FILES=(README.md consensus.json genesis.json state.json transactions.json)
+FILES=(README.md consensus.json genesis.json signatures.json state.json transactions.json)
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="$root/vectors"

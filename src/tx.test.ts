@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bytesToHex, hexToBytes } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
+import { ED25519_TORSION_SUBGROUP, ed25519 } from '@noble/curves/ed25519';
 import {
   MAX_TX_BYTES,
   MIN_TX_BYTES,
@@ -17,6 +18,7 @@ import {
   signedTxLength,
   toSignedTransaction,
   verifySignedTx,
+  checkReceivingAddress,
   type SignedTx,
   type Transaction,
   type TxKindName,
@@ -362,5 +364,75 @@ describe('SignedTransaction serialisation', () => {
     );
     expect(() => deserialiseSignedTransaction('not json')).toThrowError(/not valid JSON/);
     expect(() => deserialiseSignedTransaction('{}')).toThrowError(/raw hex field/);
+  });
+});
+
+describe('checkReceivingAddress', () => {
+  /** The reason code a call refuses with, or undefined when it passes. */
+  function reasonOf(address: string, scheme?: number): string | undefined {
+    try {
+      checkReceivingAddress(address, 'to', scheme);
+    } catch (error) {
+      if (CerebralError.is(error)) {
+        expect(error.code).toBe(CerebralErrorCode.InvalidArgument);
+        return error.details?.reason ?? error.message;
+      }
+      throw error;
+    }
+    return undefined;
+  }
+
+  const IDENTITY = '01' + '00'.repeat(31);
+  // y = p + 1, the identity written at or above the field prime.
+  const IDENTITY_Y_P_PLUS_1 = 'ee' + 'ff'.repeat(30) + '7f';
+  // y = 1 with the sign bit set on x = 0.
+  const NEGATIVE_ZERO = '01' + '00'.repeat(30) + '80';
+
+  it('passes an enrolled key and returns it as lowercase hex', () => {
+    const key = bytesToHex(ed25519.getPublicKey(new Uint8Array(32).fill(0x22)));
+    expect(checkReceivingAddress(key.toUpperCase(), 'to')).toBe(key);
+    expect(reasonOf(key)).toBeUndefined();
+  });
+
+  it('refuses the identity and the all-zero placeholders as small order', () => {
+    expect(reasonOf(IDENTITY)).toBe('small_order');
+    expect(reasonOf('00'.repeat(32))).toBe('small_order');
+    expect(() => checkReceivingAddress('00'.repeat(32), 'payee')).toThrowError(
+      /payee 0{64} cannot receive funds: it is a point of small order/,
+    );
+  });
+
+  it('refuses every point of small order', () => {
+    for (const point of ED25519_TORSION_SUBGROUP) {
+      expect(reasonOf(point), point).toBe('small_order');
+    }
+  });
+
+  it('refuses a non-canonical encoding before its order', () => {
+    expect(reasonOf(IDENTITY_Y_P_PLUS_1)).toBe('non_canonical');
+    expect(reasonOf(NEGATIVE_ZERO)).toBe('non_canonical');
+  });
+
+  it('refuses 32 bytes that are not a point', () => {
+    const offCurve = Array.from({ length: 256 }, (_, b) => b.toString(16).padStart(2, '0').repeat(31) + '00').find(
+      (hex) => {
+        try {
+          ed25519.Point.fromHex(hex, true);
+          return false;
+        } catch {
+          return true;
+        }
+      },
+    );
+    expect(offCurve).toBeDefined();
+    expect(reasonOf(offCurve as string)).toBe('not_a_point');
+    expect(() => checkReceivingAddress(offCurve as string, 'to')).toThrowError(/not an Ed25519 point/);
+  });
+
+  it('refuses a scheme it cannot check, and a value that is not 32 bytes', () => {
+    const key = bytesToHex(ed25519.getPublicKey(new Uint8Array(32).fill(0x22)));
+    expect(reasonOf(key, 1)).toMatch(/scheme 1 \(P-256\)/);
+    expect(reasonOf(key, 7)).toMatch(/scheme 7/);
+    expect(reasonOf('00'.repeat(31))).toMatch(/32/);
   });
 });
