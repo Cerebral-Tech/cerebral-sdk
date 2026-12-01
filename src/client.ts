@@ -7,22 +7,32 @@
  *
  * Private keys never leave the enclave. The SDK only requests signed operations
  * over the handshake-gated channel (ADR-003); it does not hold, cache, derive,
- * or export key material. The transfer path asks the enclave to sign the
- * canonical transfer bytes, then assembles a submittable transaction from the
+ * or export key material. The transfer path builds the transaction bytes of
+ * cerebral-node ADR-011 for the configured chain, asks the enclave to sign them
+ * under `cerebral:tx:v2`, then assembles a submittable transaction from the
  * public fields and the returned signature.
  */
 
-import { canonicalTransferBytes, bytesToHex, encodeSignedTransfer, normaliseHex } from './codec.js';
+import { U128_MAX, U64_MAX, bytesToHex, fixedBytes, normaliseHex } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { EventsTransport, type EventHandler } from './events.js';
 import { HandshakeManager, UnconfiguredAttestationProvider } from './handshake.js';
 import { RpcTransport } from './rpc.js';
+import {
+  ZERO_REFERENCE,
+  encodeTransaction,
+  toSignedTransaction,
+  verifySignedTx,
+  type SignedTx,
+  type Transaction,
+} from './tx.js';
 import { DomainTag } from './types.js';
 import type {
   AccountView,
   Address,
   Balance,
   ChainEventKind,
+  ChainId,
   ChainStatus,
   CerebralClientOptions,
   FetchLike,
@@ -51,7 +61,7 @@ const SIGN_METHOD = 'enclave.sign';
  *
  * @example
  * ```typescript
- * const cerebral = new CerebralClient({ attestation: myAndroidProvider });
+ * const cerebral = new CerebralClient({ chainId: networkChainId, attestation: myAndroidProvider });
  * const status = await cerebral.getChainStatus();
  * const account = await cerebral.getAccount(myAddress);
  * const receipt = await cerebral.transfer({
@@ -66,9 +76,15 @@ export class CerebralClient {
   private readonly rpc: RpcTransport;
   private readonly events: EventsTransport;
   private readonly handshake: HandshakeManager;
+  private readonly configuredChainId: ChainId | undefined;
 
-  /** @param options Connection, timeout, attestation, and transport overrides. */
+  /**
+   * @param options Connection, chain, timeout, attestation, and transport overrides.
+   * @throws {CerebralError} `invalid_argument` if `chainId` is set and is not 32 bytes of hex,
+   *   or is all zero.
+   */
   constructor(options: CerebralClientOptions = {}) {
+    this.configuredChainId = options.chainId === undefined ? undefined : checkChainId(options.chainId, 'chainId');
     const baseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
     const eventsUrl = options.eventsUrl ?? deriveEventsUrl(baseUrl) ?? DEFAULT_EVENTS_URL;
     const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -155,30 +171,112 @@ export class CerebralClient {
   }
 
   /**
+   * Read the chain identifier the node runs from `GET /v1/chain/status`.
+   *
+   * Compare it with a configured value, or use {@link CerebralClient.fromNode}
+   * to build a client for the node's chain.
+   *
+   * @returns 64 lowercase hex characters.
+   * @throws {CerebralError} `enclave_error` if the node does not report a
+   *   chain identifier (builds before cerebral-node added `chain_id` to the
+   *   status) or reports one that is not 32 bytes of lowercase hex, or on
+   *   transport failure.
+   */
+  async getChainId(): Promise<ChainId> {
+    const { chainId } = await this.rpc.getChainStatus();
+    if (chainId === undefined) {
+      throw new CerebralError(
+        CerebralErrorCode.EnclaveError,
+        'The node does not report chain_id in /v1/chain/status. It runs a build from before that field; set chainId in CerebralClientOptions from the network operator instead.',
+      );
+    }
+    if (!CHAIN_ID_RE.test(chainId) || chainId === ZERO_CHAIN_ID) {
+      throw new CerebralError(
+        CerebralErrorCode.EnclaveError,
+        `The node reported chain_id ${JSON.stringify(chainId.slice(0, 80))}, which is not 32 non-zero bytes of lowercase hex.`,
+        { details: { detail: chainId.slice(0, 200) } },
+      );
+    }
+    return chainId;
+  }
+
+  /**
+   * Build a client for the chain the node reports.
+   *
+   * With `options.chainId` set, the node's chain identifier must equal it,
+   * which catches a client pointed at the wrong network. Without it, the
+   * client signs for whatever chain the node reports, so prefer a configured
+   * value in production and use this form where the node is trusted to name
+   * its network.
+   *
+   * @param options Client options; `chainId` is optional here.
+   * @throws {CerebralError} `invalid_argument` if the node's chain differs from
+   *   `options.chainId`, or any error of {@link getChainId}.
+   */
+  static async fromNode(options: CerebralClientOptions = {}): Promise<CerebralClient> {
+    const probe = new CerebralClient({ ...options, chainId: undefined });
+    let reported: ChainId;
+    try {
+      reported = await probe.getChainId();
+    } finally {
+      await probe.close();
+    }
+    if (options.chainId !== undefined) {
+      const configured = checkChainId(options.chainId, 'chainId');
+      if (configured !== reported) {
+        throw CerebralError.invalidArgument(
+          `The node runs chain ${reported}, but chainId is configured as ${configured}. Point the client at a node of the configured network, or correct the configuration.`,
+        );
+      }
+    }
+    return new CerebralClient({ ...options, chainId: reported });
+  }
+
+  /** The chain identifier this client signs for, if one was configured. */
+  get chainId(): ChainId | undefined {
+    return this.configuredChainId;
+  }
+
+  /**
    * Ask the enclave to sign a transfer, then assemble a submittable transaction.
    *
-   * The SDK builds the canonical transfer bytes, asks the enclave to sign them
-   * under {@link DomainTag.Transfer}, and confirms the returned signer matches
+   * The SDK builds an `InstantPayment` (cerebral-node ADR-011, kind 0x01) for
+   * the configured `chainId`, asks the enclave to sign its bytes under
+   * {@link DomainTag.Transaction}, and confirms the returned signer matches
    * `intent.from`. No private-key material is handled at any step.
    *
    * @param intent The transfer to sign.
    * @returns A signed transaction whose `raw` field is ready for {@link submitTx}.
-   * @throws {CerebralError} `invalid_argument` if the intent is malformed, or a signing error.
+   * @throws {CerebralError} `invalid_argument` if no `chainId` is configured, if the intent is
+   *   malformed, or a signing error.
    */
   async signTransfer(intent: TransferIntent): Promise<SignedTransaction> {
+    const chainId = this.configuredChainId;
+    if (chainId === undefined) {
+      throw CerebralError.invalidArgument(
+        'Set chainId in CerebralClientOptions before signing. It is the 32-byte chain identifier of the network (the hash of its genesis file), which the network operator publishes; a transaction without the right one is refused with wrong_chain.',
+      );
+    }
     const from = normaliseAddress(intent.from, 'from');
     const to = normaliseAddress(intent.to, 'to');
     if (from === to) {
       throw CerebralError.invalidArgument('A transfer must have different from and to addresses.');
     }
-    if (BigInt(assertDecimal(intent.amount, 'amount')) <= 0n) {
+    const amount = parseBounded(assertDecimal(intent.amount, 'amount'), U128_MAX, 'amount');
+    if (amount <= 0n) {
       throw CerebralError.invalidArgument('A transfer amount must be greater than 0.');
     }
-    const normalisedIntent: TransferIntent = { from, to, amount: intent.amount, nonce: intent.nonce };
+    const nonce = parseNonce(intent.nonce);
+    const reference =
+      intent.reference === undefined ? ZERO_REFERENCE : bytesToHex(fixedBytes(intent.reference, 32, 'reference'));
 
-    // canonicalTransferBytes also range-checks amount and nonce.
-    const canonical = canonicalTransferBytes(normalisedIntent);
-    const signed = await this.sign({ domain: DomainTag.Transfer, bytes: bytesToHex(canonical) });
+    const tx: Transaction = {
+      chainId,
+      signer: from,
+      nonce,
+      body: { type: 'InstantPayment', to, amount, reference },
+    };
+    const signed = await this.sign({ domain: DomainTag.Transaction, bytes: bytesToHex(encodeTransaction(tx)) });
 
     if (signed.signer !== from) {
       throw new CerebralError(
@@ -187,18 +285,17 @@ export class CerebralClient {
       );
     }
 
-    const raw = bytesToHex(
-      encodeSignedTransfer({ intent: normalisedIntent, signer: signed.signer, signature: signed.signature }),
-    );
-    return {
-      from,
-      to,
-      amount: intent.amount,
-      nonce: intent.nonce,
-      signer: signed.signer,
-      signature: signed.signature,
-      raw,
-    };
+    // The enclave contract of SignPayload: pure Ed25519 by `from` over the
+    // transaction id. Anything else is refused before it can be submitted.
+    const signedTx: SignedTx = { tx, signature: signed.signature };
+    if (!verifySignedTx(signedTx)) {
+      throw new CerebralError(
+        CerebralErrorCode.SignatureInvalid,
+        `The enclave returned a signature that does not verify for ${from} over the transaction id. The enclave must sign SHA-256(tag || 0x00 || bytes) with pure Ed25519 (not Ed25519ph, not the raw bytes); the transaction was not submitted.`,
+        { details: { reason: 'enclave_signature_invalid' } },
+      );
+    }
+    return toSignedTransaction(signedTx);
   }
 
   /**
@@ -300,6 +397,45 @@ function assertDecimal(value: Balance, label: string): string {
     );
   }
   return value;
+}
+
+const CHAIN_ID_RE = /^[0-9a-f]{64}$/;
+const ZERO_CHAIN_ID = '00'.repeat(32);
+
+/** Normalise a configured chain identifier, refusing a wrong length and the all-zero value. */
+function checkChainId(chainId: ChainId, label: string): ChainId {
+  const normalised = bytesToHex(fixedBytes(chainId, 32, label));
+  if (normalised === ZERO_CHAIN_ID) {
+    throw CerebralError.invalidArgument(
+      `${label} is all zero, a placeholder rather than a network. Set it to the chain identifier of the network (the hash of its genesis file).`,
+    );
+  }
+  return normalised;
+}
+
+/** Parse a decimal string into a bigint no larger than `max`. */
+function parseBounded(value: string, max: bigint, label: string): bigint {
+  const parsed = BigInt(value);
+  if (parsed > max) {
+    throw CerebralError.invalidArgument(`${label} exceeds its maximum of ${max.toString()}.`);
+  }
+  return parsed;
+}
+
+/** Convert a nonce to a bigint, refusing non-integers and values outside u64. */
+function parseNonce(nonce: number | bigint): bigint {
+  if (typeof nonce === 'number') {
+    if (!Number.isSafeInteger(nonce) || nonce < 0) {
+      throw CerebralError.invalidArgument(
+        `nonce must be a non-negative safe integer (pass a bigint above 2^53); got ${JSON.stringify(nonce)}.`,
+      );
+    }
+    return BigInt(nonce);
+  }
+  if (typeof nonce !== 'bigint' || nonce < 0n || nonce > U64_MAX) {
+    throw CerebralError.invalidArgument(`nonce must be between 0 and ${U64_MAX.toString()}.`);
+  }
+  return nonce;
 }
 
 /** Derive a `wss://.../events` URL from an HTTP base URL. Returns undefined if the base URL is unparseable. */

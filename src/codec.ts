@@ -1,31 +1,43 @@
 /**
- * Deterministic encoding of the Cerebral transfer wire format.
+ * Byte-level codec shared by every Cerebral wire type the SDK handles.
  *
- * The node accepts a transfer as the hex-encoded canonical bincode of a
- * `SignedTransfer` (fixed-int, little-endian). This module reproduces that
- * encoding in pure TypeScript with no dependencies. The layout is public
- * (ADR-001) and mirrors `cerebral-state::canonical_transfer_bytes` and the
- * `SignedTransfer` struct on the node side:
+ * The layout rules mirror `cerebral_consensus_core::codec` in cerebral-node
+ * (ADR-010, format revision):
  *
- * ```text
- * Transfer        = from[32] || to[32] || amount(u128 LE, 16) || nonce(u64 LE, 8)   // 88 bytes
- * SignedTransfer  = Transfer(88) || signer[32] || signature[64]                     // 184 bytes
- * ```
+ * - Integers are fixed-width little-endian.
+ * - A fixed array (a digest, a reference) is its raw bytes.
+ * - A public key or a signature is a one-byte scheme, then the key or the
+ *   64 signature bytes. Scheme 0 is Ed25519. Scheme 1 (ECDSA P-256) is
+ *   assigned and refused until a genesis file enables it, and every other
+ *   scheme value is unknown and refused.
  *
- * The signature itself is produced by the enclave. This module never touches
- * private-key material; it only concatenates public bytes.
+ * The {@link Reader} is strict: it never reads past the end of its input and
+ * names the field it was reading when it fails. Callers that decode a whole
+ * value check {@link Reader.finish} so trailing bytes are refused.
+ *
+ * This module never touches private-key material; it only moves public bytes.
  */
 
 import { CerebralError } from './errors.js';
-import type { Hex, TransferIntent } from './types.js';
+import type { Hex } from './types.js';
 
-const ADDRESS_BYTES = 32;
-const SIGNATURE_BYTES = 64;
-const CANONICAL_TRANSFER_BYTES = 88;
-const U128_MAX = (1n << 128n) - 1n;
-const U64_MAX = (1n << 64n) - 1n;
+/** Scheme byte of an Ed25519 key or signature. */
+export const SCHEME_ED25519 = 0;
+/** Scheme byte of an ECDSA P-256 key or signature. Assigned, refused until a genesis file enables it. */
+export const SCHEME_P256 = 1;
+/** Bytes of an encoded Ed25519 account: the scheme byte then the 32-byte public key. */
+export const ACCOUNT_BYTES = 33;
+/** Bytes of an encoded Ed25519 signature: the scheme byte then 64 bytes. */
+export const SIGNATURE_BYTES = 65;
+
+const KEY_BYTES = 32;
+const RAW_SIGNATURE_BYTES = 64;
 const HEX_RE = /^[0-9a-f]*$/;
-const DECIMAL_RE = /^[0-9]+$/;
+
+/** Largest value of a `u64`. */
+export const U64_MAX = (1n << 64n) - 1n;
+/** Largest value of a `u128`. */
+export const U128_MAX = (1n << 128n) - 1n;
 
 /**
  * Normalise a hex string: strip an optional `0x` prefix and lower-case it.
@@ -35,6 +47,9 @@ const DECIMAL_RE = /^[0-9]+$/;
  * @throws {CerebralError} `invalid_argument` if the value is not even-length hex.
  */
 export function normaliseHex(hex: Hex, label = 'value'): Hex {
+  if (typeof hex !== 'string') {
+    throw CerebralError.invalidArgument(`${label} must be a hex string; got ${typeof hex}.`);
+  }
   const stripped = hex.startsWith('0x') || hex.startsWith('0X') ? hex.slice(2) : hex;
   const lower = stripped.toLowerCase();
   if (lower.length % 2 !== 0) {
@@ -76,122 +91,210 @@ export function bytesToHex(bytes: Uint8Array): Hex {
 }
 
 /**
- * Decode a hex address and assert it is exactly 32 bytes.
+ * Decode hex that must hold exactly `length` bytes.
  *
- * @param hex   The address hex.
- * @param label Field name used in error messages.
- * @throws {CerebralError} `invalid_argument` if the address is not 32 bytes.
+ * @param hex    The hex string.
+ * @param length Required byte length.
+ * @param label  Field name used in error messages.
+ * @throws {CerebralError} `invalid_argument` if the value is not hex of that length.
  */
-export function decodeAddress(hex: Hex, label: string): Uint8Array {
+export function fixedBytes(hex: Hex, length: number, label: string): Uint8Array {
   const bytes = hexToBytes(hex, label);
-  if (bytes.length !== ADDRESS_BYTES) {
+  if (bytes.length !== length) {
     throw CerebralError.invalidArgument(
-      `${label} must be a ${ADDRESS_BYTES}-byte hex string (${ADDRESS_BYTES * 2} hex digits); got ${bytes.length} bytes.`,
+      `${label} must be a ${length}-byte hex string (${length * 2} hex digits); got ${bytes.length} bytes.`,
     );
   }
   return bytes;
 }
 
 /**
- * Parse a decimal string into a BigInt within an inclusive range.
+ * Decode a hex address and assert it is exactly 32 bytes.
  *
- * @param value The decimal string.
- * @param max   Inclusive upper bound.
+ * An address is the Ed25519 public key of the account. On the wire it is
+ * preceded by its scheme byte, which the encoder adds.
+ *
+ * @param hex   The address hex.
  * @param label Field name used in error messages.
- * @throws {CerebralError} `invalid_argument` if the value is not a decimal integer in range.
+ * @throws {CerebralError} `invalid_argument` if the address is not 32 bytes.
  */
-function parseUnsigned(value: string, max: bigint, label: string): bigint {
-  if (typeof value !== 'string' || !DECIMAL_RE.test(value)) {
-    throw CerebralError.invalidArgument(
-      `${label} must be a non-negative decimal integer string; got ${JSON.stringify(value)}.`,
-    );
-  }
-  const parsed = BigInt(value);
-  if (parsed > max) {
-    throw CerebralError.invalidArgument(`${label} exceeds its maximum of ${max.toString()}.`);
-  }
-  return parsed;
-}
-
-/** Encode a BigInt as little-endian bytes of the given width. */
-function toLeBytes(value: bigint, width: number): Uint8Array {
-  const out = new Uint8Array(width);
-  let remaining = value;
-  for (let i = 0; i < width; i++) {
-    out[i] = Number(remaining & 0xffn);
-    remaining >>= 8n;
-  }
-  return out;
+export function decodeAddress(hex: Hex, label: string): Uint8Array {
+  return fixedBytes(hex, KEY_BYTES, label);
 }
 
 /**
- * Produce the canonical transfer bytes the enclave signs under
- * {@link import('./types.js').DomainTag.Transfer}.
+ * Check an unsigned integer against its width.
  *
- * Matches `cerebral-state::canonical_transfer_bytes`: 88 bytes of
- * `from || to || amount(u128 LE) || nonce(u64 LE)`.
- *
- * @param intent The transfer to encode.
- * @returns The 88-byte canonical encoding.
- * @throws {CerebralError} `invalid_argument` if any field is out of range.
+ * @throws {CerebralError} `invalid_argument` if the value is not a bigint in `[0, max]`.
  */
-export function canonicalTransferBytes(intent: TransferIntent): Uint8Array {
-  const from = decodeAddress(intent.from, 'from');
-  const to = decodeAddress(intent.to, 'to');
-  const amount = parseUnsigned(intent.amount, U128_MAX, 'amount');
-  const nonce = parseUnsigned(nonceToString(intent.nonce), U64_MAX, 'nonce');
-
-  const out = new Uint8Array(CANONICAL_TRANSFER_BYTES);
-  out.set(from, 0);
-  out.set(to, 32);
-  out.set(toLeBytes(amount, 16), 64);
-  out.set(toLeBytes(nonce, 8), 80);
-  return out;
-}
-
-/** Convert a nonce number to a decimal string, rejecting non-integers up front. */
-function nonceToString(nonce: number): string {
-  if (!Number.isInteger(nonce) || nonce < 0) {
+export function checkUnsigned(value: bigint, max: bigint, label: string): bigint {
+  if (typeof value !== 'bigint') {
+    throw CerebralError.invalidArgument(`${label} must be a bigint; got ${typeof value}.`);
+  }
+  if (value < 0n || value > max) {
     throw CerebralError.invalidArgument(
-      `nonce must be a non-negative integer; got ${JSON.stringify(nonce)}.`,
+      `${label} must be between 0 and ${max.toString()}; got ${value.toString()}.`,
     );
   }
-  return nonce.toString();
+  return value;
 }
 
-/** Inputs to {@link encodeSignedTransfer}. */
-export interface EncodeSignedTransferArgs {
-  /** The transfer being authorised. */
-  intent: TransferIntent;
-  /** Signer address (32-byte hex) returned by the enclave. */
-  signer: Hex;
-  /** ed25519 signature (64-byte hex) returned by the enclave. */
-  signature: Hex;
+/** Why a {@link Reader} refused its input. Carried as the error's `reason` detail. */
+export type DecodeFailure = 'truncated' | 'scheme_disabled' | 'scheme_unknown' | 'trailing_bytes';
+
+/** Error raised by a {@link Reader}. Callers map it to the refusal reason of their type. */
+export class DecodeError extends Error {
+  /**
+   * @param failure What went wrong.
+   * @param what    The field being read.
+   */
+  constructor(
+    readonly failure: DecodeFailure,
+    readonly what: string,
+  ) {
+    super(`${failure} while reading ${what}`);
+    this.name = 'DecodeError';
+    Object.setPrototypeOf(this, DecodeError.prototype);
+  }
 }
 
-/**
- * Encode a signed transfer into the 184-byte canonical form the node accepts.
- *
- * Matches the bincode layout of `cerebral-state::SignedTransfer`:
- * `Transfer(88) || signer(32) || signature(64)`.
- *
- * @param args Transfer intent plus the enclave-produced signer and signature.
- * @returns The 184-byte canonical encoding.
- * @throws {CerebralError} `invalid_argument` if the signer or signature is the wrong length.
- */
-export function encodeSignedTransfer(args: EncodeSignedTransferArgs): Uint8Array {
-  const transfer = canonicalTransferBytes(args.intent);
-  const signer = decodeAddress(args.signer, 'signer');
-  const signature = hexToBytes(args.signature, 'signature');
-  if (signature.length !== SIGNATURE_BYTES) {
-    throw CerebralError.invalidArgument(
-      `signature must be a ${SIGNATURE_BYTES}-byte hex string (${SIGNATURE_BYTES * 2} hex digits); got ${signature.length} bytes.`,
-    );
+/** Appends fields in the node's layout. */
+export class Writer {
+  private readonly parts: number[] = [];
+
+  /** One byte. */
+  u8(value: number): void {
+    this.uint(BigInt(value), 1, 0xffn);
   }
 
-  const out = new Uint8Array(transfer.length + ADDRESS_BYTES + SIGNATURE_BYTES);
-  out.set(transfer, 0);
-  out.set(signer, transfer.length);
-  out.set(signature, transfer.length + ADDRESS_BYTES);
-  return out;
+  /** A little-endian `u16`. */
+  u16(value: number): void {
+    this.uint(BigInt(value), 2, 0xffffn);
+  }
+
+  /** A little-endian `u64`. */
+  u64(value: bigint): void {
+    this.uint(value, 8, U64_MAX);
+  }
+
+  /** A little-endian `u128`. */
+  u128(value: bigint): void {
+    this.uint(value, 16, U128_MAX);
+  }
+
+  /** Raw bytes with no length prefix. */
+  raw(bytes: Uint8Array): void {
+    for (const b of bytes) {
+      this.parts.push(b);
+    }
+  }
+
+  /** An Ed25519 public key behind its scheme byte. */
+  ed25519Key(key: Uint8Array): void {
+    if (key.length !== KEY_BYTES) {
+      throw new RangeError(`an Ed25519 key has ${KEY_BYTES} bytes, got ${key.length}`);
+    }
+    this.u8(SCHEME_ED25519);
+    this.raw(key);
+  }
+
+  /** An Ed25519 signature behind its scheme byte. */
+  ed25519Signature(signature: Uint8Array): void {
+    if (signature.length !== RAW_SIGNATURE_BYTES) {
+      throw new RangeError(
+        `an Ed25519 signature has ${RAW_SIGNATURE_BYTES} bytes, got ${signature.length}`,
+      );
+    }
+    this.u8(SCHEME_ED25519);
+    this.raw(signature);
+  }
+
+  /** The bytes written so far. */
+  bytes(): Uint8Array {
+    return Uint8Array.from(this.parts);
+  }
+
+  private uint(value: bigint, width: number, max: bigint): void {
+    if (value < 0n || value > max) {
+      throw new RangeError(`value ${value.toString()} does not fit ${width} bytes`);
+    }
+    let rest = value;
+    for (let i = 0; i < width; i++) {
+      this.parts.push(Number(rest & 0xffn));
+      rest >>= 8n;
+    }
+  }
+}
+
+/** Reads fields in the node's layout, refusing to read past the end. */
+export class Reader {
+  private offset = 0;
+
+  /** @param input The bytes to read. */
+  constructor(private readonly input: Uint8Array) {}
+
+  /** Bytes not yet read. */
+  remaining(): number {
+    return this.input.length - this.offset;
+  }
+
+  /** `n` bytes. */
+  take(n: number, what: string): Uint8Array {
+    if (n > this.remaining()) {
+      throw new DecodeError('truncated', what);
+    }
+    const out = this.input.slice(this.offset, this.offset + n);
+    this.offset += n;
+    return out;
+  }
+
+  /** One byte. */
+  u8(what: string): number {
+    return this.take(1, what)[0] as number;
+  }
+
+  /** A little-endian `u16`. */
+  u16(what: string): number {
+    return Number(this.uint(2, what));
+  }
+
+  /** A little-endian `u64`. */
+  u64(what: string): bigint {
+    return this.uint(8, what);
+  }
+
+  /** A little-endian `u128`. */
+  u128(what: string): bigint {
+    return this.uint(16, what);
+  }
+
+  /** An Ed25519 public key behind its scheme byte. */
+  ed25519Key(what: string): Uint8Array {
+    this.scheme(what);
+    return this.take(KEY_BYTES, what);
+  }
+
+  /** Refuse trailing bytes. */
+  finish(what: string): void {
+    if (this.remaining() !== 0) {
+      throw new DecodeError('trailing_bytes', what);
+    }
+  }
+
+  private scheme(what: string): void {
+    const scheme = this.u8(what);
+    if (scheme === SCHEME_ED25519) {
+      return;
+    }
+    throw new DecodeError(scheme === SCHEME_P256 ? 'scheme_disabled' : 'scheme_unknown', what);
+  }
+
+  private uint(width: number, what: string): bigint {
+    const bytes = this.take(width, what);
+    let value = 0n;
+    for (let i = width - 1; i >= 0; i--) {
+      value = (value << 8n) | BigInt(bytes[i] as number);
+    }
+    return value;
+  }
 }

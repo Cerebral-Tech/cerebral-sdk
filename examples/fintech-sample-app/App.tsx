@@ -20,6 +20,7 @@ import {
   type AttestationProvider,
   type ChainStatus,
 } from '@cerebral/sdk';
+import { CEREBRAL_CHAIN_ID } from './config';
 
 // Replace this with a native module that returns a Play Integrity token
 // (Android) or an App Attest assertion (iOS) bound to the enclave challenge.
@@ -31,44 +32,71 @@ const attestationProvider: AttestationProvider = {
   },
 };
 
-const cerebral = new CerebralClient({ attestation: attestationProvider });
+/**
+ * Build the client for the configured network, or for the chain the node
+ * reports when config.ts leaves CEREBRAL_CHAIN_ID unset. Either way a missing
+ * or malformed chain identifier throws, and the app shows the error instead
+ * of signing for a guessed network.
+ */
+async function createClient(): Promise<CerebralClient> {
+  if (CEREBRAL_CHAIN_ID !== undefined) {
+    return new CerebralClient({ chainId: CEREBRAL_CHAIN_ID, attestation: attestationProvider });
+  }
+  return CerebralClient.fromNode({ attestation: attestationProvider });
+}
 
 // These addresses come from enrollment in a real app. They are placeholders.
 const MY_ADDRESS = '00'.repeat(32);
 const RECIPIENT = '11'.repeat(32);
 
 export default function App(): React.JSX.Element {
+  const [cerebral, setCerebral] = useState<CerebralClient | null>(null);
   const [status, setStatus] = useState<ChainStatus | null>(null);
   const [balance, setBalance] = useState<string>('-');
   const [message, setMessage] = useState<string>('');
 
   useEffect(() => {
-    // Read chain state on mount. Reads do not require the signed handshake.
+    let closed = false;
+    let client: CerebralClient | null = null;
+    let subscription: Promise<{ close(): Promise<void> }> | null = null;
+
     void (async () => {
       try {
-        setStatus(await cerebral.getChainStatus());
-        const account = await cerebral.getAccount(MY_ADDRESS);
+        // Fails loudly when no chain identifier is configured and the node
+        // does not report one.
+        client = await createClient();
+        if (closed) {
+          return;
+        }
+        setCerebral(client);
+        // Read chain state. Reads do not require the signed handshake.
+        setStatus(await client.getChainStatus());
+        const account = await client.getAccount(MY_ADDRESS);
         setBalance(account.balance);
+
+        // Subscribe to committed blocks and refresh the height as they arrive.
+        subscription = client.subscribe('block.committed', (event) => {
+          if (!closed) {
+            setStatus((prev) => (prev ? { ...prev, height: event.height ?? prev.height } : prev));
+          }
+        });
       } catch (error) {
         setMessage(describe(error));
       }
     })();
 
-    // Subscribe to committed blocks and refresh the height as they arrive.
-    let closed = false;
-    const subscription = cerebral.subscribe('block.committed', (event) => {
-      if (!closed) {
-        setStatus((prev) => (prev ? { ...prev, height: event.height ?? prev.height } : prev));
-      }
-    });
-
     return () => {
       closed = true;
-      void subscription.then((handle) => handle.close());
+      void subscription?.then((handle) => handle.close());
+      void client?.close();
     };
   }, []);
 
   async function sendTransfer(): Promise<void> {
+    if (!cerebral) {
+      setMessage('The client is not ready: see the error above.');
+      return;
+    }
     try {
       const account = await cerebral.getAccount(MY_ADDRESS);
       const receipt = await cerebral.transfer({
@@ -87,9 +115,10 @@ export default function App(): React.JSX.Element {
     <SafeAreaView>
       <View style={{ padding: 24, gap: 12 }}>
         <Text style={{ fontSize: 20, fontWeight: '600' }}>Cerebral SDK sample</Text>
+        <Text>Chain: {cerebral?.chainId ?? 'not set'}</Text>
         <Text>Chain height: {status ? status.height : 'loading...'}</Text>
         <Text>My balance: {balance}</Text>
-        <Button title="Send test transfer" onPress={() => void sendTransfer()} />
+        <Button title="Send test transfer" disabled={!cerebral} onPress={() => void sendTransfer()} />
         {message ? <Text>{message}</Text> : null}
       </View>
     </SafeAreaView>

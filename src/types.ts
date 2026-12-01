@@ -2,15 +2,27 @@
  * Shared type definitions for the Cerebral SDK.
  *
  * Wire formats are documented in cerebral-node ADR-009 (dual-protocol IPC).
- * The transfer encoding mirrors `cerebral-state::SignedTransfer` and is treated
- * as a public format (see ADR-001).
+ * The transaction encoding mirrors `cerebral-state::SignedTx` (cerebral-node
+ * ADR-011) and is treated as a public format (see ADR-001).
  */
+
+import { HashTag } from './hash.js';
 
 /** Hex-encoded byte string, lower-case, no `0x` prefix. */
 export type Hex = string;
 
 /** Cerebral account address: a hex-encoded 32-byte ed25519 public key. */
 export type Address = Hex;
+
+/**
+ * Chain identifier of a Cerebral network: 32 bytes, hex-encoded.
+ *
+ * It is the hash of the network's genesis file under `cerebral:genesis:v1`.
+ * `cerebral-validator genesis build` prints it when it builds the file, and
+ * the node prints it when it starts with `serve --genesis`. Every transaction
+ * binds it, so a transaction signed for one network fails on another.
+ */
+export type ChainId = Hex;
 
 /**
  * A balance in the smallest unit, held as a decimal string.
@@ -29,8 +41,12 @@ export type Balance = string;
  * mirror the tags defined in `cerebral-crypto` on the node side.
  */
 export const DomainTag = {
-  /** User-level value transfers. Used by {@link SignedTransaction} signing. */
-  Transfer: 'cerebral:transfer:v1',
+  /**
+   * Signed transactions of every kind (cerebral-node ADR-011). The signed
+   * digest is also the transaction id. Replaces `cerebral:transfer:v1`, which
+   * the node no longer accepts.
+   */
+  Transaction: HashTag.Transaction,
 } as const;
 
 /** A domain-separation tag value. See {@link DomainTag}. */
@@ -122,6 +138,16 @@ export interface CerebralClientOptions {
   /** Per-request timeout in milliseconds. Defaults to 10000. */
   requestTimeoutMs?: number;
   /**
+   * Chain identifier of the network this client signs for (see {@link ChainId}).
+   *
+   * Required before any transfer is signed: the transaction binds it, and a
+   * node of another network refuses the transaction with `wrong_chain`. Reads
+   * work without it. The node does not report its chain identifier over REST
+   * or JSON-RPC yet, so take it from the network's operator or its genesis
+   * build output.
+   */
+  chainId?: ChainId;
+  /**
    * Supplies the platform attestation for the signed handshake (ADR-003).
    *
    * Required before any signing operation. Without it, {@link SignPayload}
@@ -134,11 +160,25 @@ export interface CerebralClientOptions {
   webSocketFactory?: WebSocketFactory;
 }
 
-/** A payload the caller asks the enclave to sign. The private key never leaves the enclave. */
+/**
+ * A payload the caller asks the enclave to sign. The private key never leaves the enclave.
+ *
+ * The enclave signing contract, which the node verifies (cerebral-node
+ * `cerebral_crypto::sign_under_tag`):
+ *
+ * 1. `digest = SHA-256(utf8(domain) || 0x00 || bytes)`, 32 bytes.
+ * 2. `signature = Ed25519.sign(privateKey, digest)`: pure Ed25519 (RFC 8032)
+ *    with the 32-byte digest as the message.
+ *
+ * It is not Ed25519ph, and it does not sign `domain || bytes` directly. For a
+ * transaction the digest is the transaction id, and
+ * {@link import('./client.js').CerebralClient.signTransfer} verifies the
+ * returned signature over it before returning.
+ */
 export interface SignPayload {
-  /** Domain-separation tag applied before signing. See {@link DomainTag}. */
+  /** Domain-separation tag hashed in front of the bytes. See {@link DomainTag}. */
   domain: DomainTag;
-  /** Raw bytes to sign, hex-encoded. The enclave prefixes the domain tag and hashes before signing. */
+  /** Raw bytes to sign, hex-encoded. The enclave hashes them under `domain` and signs the digest. */
   bytes: Hex;
 }
 
@@ -151,7 +191,8 @@ export interface SignedPayload {
 }
 
 /**
- * An unsigned transfer intent.
+ * An unsigned transfer intent. The SDK signs it as an `InstantPayment`
+ * (cerebral-node ADR-011, kind 0x01), final at commit.
  *
  * `nonce` must equal the sender's current account nonce exactly. Read it with
  * {@link import('./client.js').CerebralClient.getAccount}.
@@ -164,17 +205,25 @@ export interface TransferIntent {
   /** Amount in the smallest unit, as a decimal string. Must be greater than 0. */
   amount: Balance;
   /** Sender nonce this transfer is valid at. Must equal the account's current nonce. */
-  nonce: number;
+  nonce: number | bigint;
+  /**
+   * Optional 32-byte payment reference, hex. Defaults to all zero, the value
+   * for none. To bind an invoice number without publishing it, pass
+   * `saltedReference(salt, text)`.
+   */
+  reference?: Hex;
 }
 
 /**
  * A transfer the enclave has signed, ready to submit.
  *
- * `raw` is the hex-encoded canonical encoding the node accepts. It is derived
- * from public transfer fields plus the enclave signature and holds no private
- * key material.
+ * `raw` is the hex-encoded signed transaction the node accepts (222 bytes for
+ * an `InstantPayment`). It is derived from public transfer fields plus the
+ * enclave signature and holds no private key material.
  */
 export interface SignedTransaction {
+  /** Chain identifier the transaction is bound to. */
+  chainId: ChainId;
   /** Sender address. */
   from: Address;
   /** Recipient address. */
@@ -182,12 +231,16 @@ export interface SignedTransaction {
   /** Amount in the smallest unit, as a decimal string. */
   amount: Balance;
   /** Sender nonce. */
-  nonce: number;
+  nonce: bigint;
+  /** 32-byte payment reference, hex; all zero for none. */
+  reference: Hex;
   /** Signer address returned by the enclave. Equals `from` for a valid transfer. */
   signer: Address;
-  /** ed25519 signature over the canonical transfer bytes, hex-encoded. */
+  /** ed25519 signature over the transaction digest under `cerebral:tx:v2`, hex-encoded. */
   signature: Hex;
-  /** Hex-encoded canonical encoding of the signed transfer, ready for submission. */
+  /** Transaction id: the digest the enclave signed, hex-encoded. */
+  txId: Hex;
+  /** Hex-encoded signed transaction, ready for submission. */
   raw: Hex;
 }
 
@@ -211,6 +264,13 @@ export interface TransactionReceipt {
 
 /** Current chain view reported by the node. */
 export interface ChainStatus {
+  /**
+   * Chain identifier the node runs, 64 lowercase hex characters. Present when
+   * the node reports it (cerebral-node builds that carry `chain_id` in
+   * `GET /v1/chain/status`); read it validated with
+   * {@link import('./client.js').CerebralClient.getChainId}.
+   */
+  chainId?: ChainId;
   /** Current committed height. 0 at genesis. */
   height: number;
   /** Hex-encoded head block hash. */

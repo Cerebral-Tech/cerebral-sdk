@@ -1,0 +1,91 @@
+{
+  "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+  "description": "Salted reference and state roots over the five state tables",
+  "format": "cerebral-golden-vectors/1",
+  "group": "state",
+  "vectors": [
+    {
+      "description": "Rule PD3: hash under cerebral:reference:v1 of a 16-byte salt then the UTF-8 text",
+      "name": "reference_salted_hash",
+      "reference": "4c155a9cd74c4b5b370140b224c4b51a238175d305df1da35e3512b33cdfaa79",
+      "salt": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "text": "INV-2026-0042"
+    },
+    {
+      "accounts": [
+        {
+          "balance": "999000",
+          "id": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+          "nonce": "3"
+        },
+        {
+          "balance": "1000",
+          "id": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+          "nonce": "0"
+        }
+      ],
+      "description": "State root under cerebral:state-root:v1 of two accounts, a held entry in each state, one mandate, and both reserved tables empty",
+      "held": [
+        {
+          "amount": "100",
+          "disputed_at": "0",
+          "due_at": "500",
+          "payment_id": "3131313131313131313131313131313131313131313131313131313131313131",
+          "receiver": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+          "sender": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+          "state": 1
+        },
+        {
+          "amount": "200",
+          "disputed_at": "0",
+          "due_at": "700",
+          "payment_id": "3232323232323232323232323232323232323232323232323232323232323232",
+          "receiver": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+          "sender": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+          "state": 2
+        },
+        {
+          "amount": "300",
+          "disputed_at": "650",
+          "due_at": "0",
+          "payment_id": "3333333333333333333333333333333333333333333333333333333333333333",
+          "receiver": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+          "sender": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+          "state": 3
+        }
+      ],
+      "mandates": [
+        {
+          "cap_per_period": "5000",
+          "collected": "2500",
+          "created_at": "10",
+          "due_at": "31536010",
+          "mandate_id": "4141414141414141414141414141414141414141414141414141414141414141",
+          "payee": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+          "payer": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+          "period_blocks": "2592000",
+          "period_index": "0"
+        }
+      ],
+      "name": "state_root_tables",
+      "state_root": "811f61716968d3ac3da24442698421de2a9bb5908750d73076ac4e6243302f76"
+    },
+    {
+      "accounts": [
+        {
+          "balance": "999000",
+          "id": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+          "nonce": "0"
+        },
+        {
+          "balance": "1000",
+          "id": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+          "nonce": "0"
+        }
+      ],
+      "description": "State root of a ledger with two accounts at nonce 0 and the other four tables empty, as this build computes it",
+      "name": "state_root_accounts_only",
+      "state_root": "d7f7e8ec33805de7417b022a92eab5421987ca9e43a9b0cee4953179171060d5"
+    }
+  ]
+}

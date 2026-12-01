@@ -48,7 +48,20 @@ export interface RpcCallOptions {
  * they signal a bug in how the transfer was built, not a transfer the caller
  * can retry with different inputs.
  */
-const MALFORMED_SUBMIT_REASONS = new Set(['bad_tx_hex', 'bad_tx_bincode', 'bad_account_hex']);
+const MALFORMED_SUBMIT_REASONS = new Set(['bad_tx_hex', 'bad_tx_encoding', 'unknown_kind', 'bad_account_hex']);
+
+/**
+ * Node rejection reason for a transaction signed for another network. It is
+ * a configuration fault of the client, so it is thrown with its own message.
+ */
+const WRONG_CHAIN_REASON = 'wrong_chain';
+
+/**
+ * Node rejection reason for a signature that fails for its signer. The SDK
+ * verifies every enclave signature before it returns a transaction, so this
+ * means a broken enclave or an altered transaction, and it is thrown.
+ */
+const SIGNATURE_INVALID_REASON = 'signature_invalid';
 
 /** JSON-RPC 2.0 envelope returned by the enclave `/rpc` endpoint. */
 interface RpcEnvelope {
@@ -102,7 +115,9 @@ export class RpcTransport {
       throw this.responseError(path, res.status, text);
     }
     const body = parseJson(text, path);
+    const chainId = body['chain_id'];
     return {
+      ...(typeof chainId === 'string' ? { chainId } : {}),
       height: numberField(body, 'height', path),
       headHash: stringField(body, 'head_hash', path),
       rootHash: stringField(body, 'root_hash', path),
@@ -137,7 +152,7 @@ export class RpcTransport {
   }
 
   /**
-   * Submit a hex-encoded signed transfer (`POST /v1/submit_tx`).
+   * Submit a hex-encoded signed transaction (`POST /v1/submit_tx`).
    *
    * A node that admits the transfer returns `accepted: true` and the mempool
    * size. A business-rule rejection (for example `nonce_too_low` or
@@ -145,7 +160,7 @@ export class RpcTransport {
    * request (bad hex or bad encoding) throws, because it signals a bug in how
    * the transfer was built.
    *
-   * @param txHex Hex-encoded canonical signed transfer.
+   * @param txHex Hex-encoded signed transaction.
    * @returns A receipt describing acceptance or rejection.
    * @throws {CerebralError} on transport failure, timeout, malformed input, or an unexpected status.
    */
@@ -172,6 +187,20 @@ export class RpcTransport {
       const body = parseJsonOrUndefined(text);
       const reason = typeof body?.['reason'] === 'string' ? (body['reason'] as string) : undefined;
       const detail = typeof body?.['detail'] === 'string' ? (body['detail'] as string) : undefined;
+      if (reason === SIGNATURE_INVALID_REASON) {
+        throw new CerebralError(
+          CerebralErrorCode.SignatureInvalid,
+          `The node refused the transaction because its signature does not verify for the sender (signature_invalid). The enclave signed something other than the transaction id; check that it signs SHA-256(tag || 0x00 || bytes) with pure Ed25519. Detail: ${detail ?? 'none'}.`,
+          { details: { reason, detail, httpStatus: 400 } },
+        );
+      }
+      if (reason === WRONG_CHAIN_REASON) {
+        throw new CerebralError(
+          CerebralErrorCode.InvalidArgument,
+          `The node refused the transaction because it was signed for another network (wrong_chain). Set chainId in CerebralClientOptions to this network's chain identifier and sign again. Detail: ${detail ?? 'none'}.`,
+          { details: { reason, detail, httpStatus: 400 } },
+        );
+      }
       if (reason && MALFORMED_SUBMIT_REASONS.has(reason)) {
         throw new CerebralError(
           CerebralErrorCode.InvalidArgument,

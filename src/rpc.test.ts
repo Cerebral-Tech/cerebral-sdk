@@ -70,7 +70,7 @@ describe('RpcTransport.submitRawTx', () => {
   });
 
   it('throws InvalidArgument for a malformed-transaction reason', async () => {
-    const rpc = transport(() => httpResponse(400, { reason: 'bad_tx_bincode', detail: 'bincode decode' }));
+    const rpc = transport(() => httpResponse(400, { reason: 'bad_tx_encoding', detail: 'transaction refused: bad_tx_encoding' }));
     await expect(rpc.submitRawTx('00')).rejects.toMatchObject({
       code: CerebralErrorCode.InvalidArgument,
     });
