@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { bytesToHex, hexToBytes } from './codec.js';
-import { CerebralError } from './errors.js';
+import { CerebralError, CerebralErrorCode } from './errors.js';
 import {
   MAX_TX_BYTES,
   MIN_TX_BYTES,
@@ -8,9 +8,15 @@ import {
   TxKind,
   ZERO_REFERENCE,
   decodeSignedTx,
+  deserialiseSignedTransaction,
   encodeSignedTx,
   encodeTransaction,
+  randomReference,
+  saltedReference,
+  serialiseSignedTransaction,
   signedTxLength,
+  toSignedTransaction,
+  verifySignedTx,
   type SignedTx,
   type Transaction,
   type TxKindName,
@@ -252,5 +258,109 @@ describe('encoder validation', () => {
     const upper = { ...payment(), chainId: '0x' + CHAIN.toUpperCase() };
     expect(encodeTransaction(upper)).toEqual(encodeTransaction(payment()));
     expect(decodeSignedTx(hexToBytes(bytesToHex(signedBytes()))).tx.chainId).toBe(CHAIN);
+  });
+});
+
+describe('body type lookup', () => {
+  it.each(['toString', '__proto__', 'constructor', 'hasOwnProperty'])(
+    'refuses the inherited name %s as invalid_argument',
+    (type) => {
+      const tx = payment({ body: { type } as unknown as Transaction['body'] });
+      expect(() => encodeTransaction(tx)).toThrowError(
+        expect.objectContaining({ code: CerebralErrorCode.InvalidArgument, message: expect.stringMatching(/body.type/) }),
+      );
+    },
+  );
+});
+
+describe('random references', () => {
+  it('randomReference returns 32 random bytes', () => {
+    const a = randomReference();
+    const b = randomReference();
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(a).not.toBe(b);
+  });
+
+  it('saltedReference(text) draws a 16-byte salt and returns it with the reference', () => {
+    const one = saltedReference('INV-2026-0042');
+    const two = saltedReference('INV-2026-0042');
+    expect(one.salt).toMatch(/^[0-9a-f]{32}$/);
+    expect(one.reference).toMatch(/^[0-9a-f]{64}$/);
+    expect(saltedReference(one.salt, 'INV-2026-0042')).toBe(one.reference);
+    expect(two.salt).not.toBe(one.salt);
+    expect(two.reference).not.toBe(one.reference);
+  });
+
+  it('fails with platform_unsupported when the runtime has no getRandomValues', () => {
+    vi.stubGlobal('crypto', undefined);
+    try {
+      expect(() => randomReference()).toThrowError(
+        expect.objectContaining({ code: CerebralErrorCode.PlatformUnsupported }),
+      );
+      expect(() => saltedReference('x')).toThrowError(/getRandomValues/);
+      // The explicit-salt form needs no randomness.
+      expect(saltedReference('5a'.repeat(16), 'x')).toMatch(/^[0-9a-f]{64}$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('signature verification', () => {
+  // The node golden vector tx_instant_payment (vectors/node/transactions.json).
+  const VECTOR =
+    '0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3510100884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b000000000000000000a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0e2040000000000000000000000000000a332d294dcd745320568f8c1d97d1db278ef83785698170aa5fe54bba34f999f005a9fe0187d67b6b963dcf6b0e372604d0efc12d44e1ab9f5a0d806fb23f816e49642065adafef574f7904bc61e357b8a6f62dc2037cdf0114d51d50ca43fd909';
+
+  it('accepts the node signature and refuses a changed field or signature', () => {
+    const signed = decodeSignedTx(hexToBytes(VECTOR));
+    expect(verifySignedTx(signed)).toBe(true);
+    expect(verifySignedTx({ ...signed, tx: { ...signed.tx, nonce: 1n } })).toBe(false);
+    expect(verifySignedTx({ ...signed, tx: { ...signed.tx, chainId: 'ee'.repeat(32) } })).toBe(false);
+    const flipped = (signed.signature.slice(0, -2) + (signed.signature.endsWith('09') ? '08' : '09')) as string;
+    expect(verifySignedTx({ ...signed, signature: flipped })).toBe(false);
+  });
+
+  it('refuses a signer that is not a curve point instead of throwing', () => {
+    const signed = decodeSignedTx(hexToBytes(VECTOR));
+    expect(verifySignedTx({ ...signed, tx: { ...signed.tx, signer: 'ff'.repeat(32) } })).toBe(false);
+  });
+});
+
+describe('SignedTransaction serialisation', () => {
+  const VECTOR = hexToBytes(
+    '0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3510100884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0bffffffffffffffff00a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff006822aceca36bd597dbaa05a5583ca8e2c2eee5bae732d333a978dcfabf2b61f471efeeea762dbad03fb5f2591e23b3263f16d8f4f3261cc0a9d64966cf348d09',
+  );
+  const signed = toSignedTransaction(decodeSignedTx(VECTOR));
+
+  it('round-trips through JSON, including a u64-maximum nonce', () => {
+    expect(() => JSON.stringify(signed)).toThrow(TypeError);
+    const json = serialiseSignedTransaction(signed);
+    expect(JSON.parse(json).nonce).toBe('18446744073709551615');
+    expect(deserialiseSignedTransaction(json)).toEqual(signed);
+  });
+
+  it('refuses a record whose fields disagree with raw', () => {
+    const record = JSON.parse(serialiseSignedTransaction(signed));
+    for (const [field, value] of [
+      ['amount', '1'],
+      ['nonce', '0'],
+      ['to', '00'.repeat(32)],
+      ['txId', 'aa'.repeat(32)],
+    ]) {
+      expect(() => deserialiseSignedTransaction(JSON.stringify({ ...record, [field as string]: value }))).toThrowError(
+        new RegExp(`${field as string} does not match`),
+      );
+    }
+  });
+
+  it('refuses a raw whose signature fails, and input that is not a record', () => {
+    const record = JSON.parse(serialiseSignedTransaction(signed));
+    const raw = record.raw as string;
+    const tampered = raw.slice(0, -2) + (raw.endsWith('09') ? '08' : '09');
+    expect(() => deserialiseSignedTransaction(JSON.stringify({ ...record, raw: tampered }))).toThrowError(
+      expect.objectContaining({ code: CerebralErrorCode.SignatureInvalid }),
+    );
+    expect(() => deserialiseSignedTransaction('not json')).toThrowError(/not valid JSON/);
+    expect(() => deserialiseSignedTransaction('{}')).toThrowError(/raw hex field/);
   });
 });

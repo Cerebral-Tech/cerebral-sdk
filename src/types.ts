@@ -6,6 +6,8 @@
  * ADR-011) and is treated as a public format (see ADR-001).
  */
 
+import { HashTag } from './hash.js';
+
 /** Hex-encoded byte string, lower-case, no `0x` prefix. */
 export type Hex = string;
 
@@ -44,7 +46,7 @@ export const DomainTag = {
    * digest is also the transaction id. Replaces `cerebral:transfer:v1`, which
    * the node no longer accepts.
    */
-  Transaction: 'cerebral:tx:v2',
+  Transaction: HashTag.Transaction,
 } as const;
 
 /** A domain-separation tag value. See {@link DomainTag}. */
@@ -158,11 +160,25 @@ export interface CerebralClientOptions {
   webSocketFactory?: WebSocketFactory;
 }
 
-/** A payload the caller asks the enclave to sign. The private key never leaves the enclave. */
+/**
+ * A payload the caller asks the enclave to sign. The private key never leaves the enclave.
+ *
+ * The enclave signing contract, which the node verifies (cerebral-node
+ * `cerebral_crypto::sign_under_tag`):
+ *
+ * 1. `digest = SHA-256(utf8(domain) || 0x00 || bytes)`, 32 bytes.
+ * 2. `signature = Ed25519.sign(privateKey, digest)`: pure Ed25519 (RFC 8032)
+ *    with the 32-byte digest as the message.
+ *
+ * It is not Ed25519ph, and it does not sign `domain || bytes` directly. For a
+ * transaction the digest is the transaction id, and
+ * {@link import('./client.js').CerebralClient.signTransfer} verifies the
+ * returned signature over it before returning.
+ */
 export interface SignPayload {
-  /** Domain-separation tag applied before signing. See {@link DomainTag}. */
+  /** Domain-separation tag hashed in front of the bytes. See {@link DomainTag}. */
   domain: DomainTag;
-  /** Raw bytes to sign, hex-encoded. The enclave prefixes the domain tag and hashes before signing. */
+  /** Raw bytes to sign, hex-encoded. The enclave hashes them under `domain` and signs the digest. */
   bytes: Hex;
 }
 
@@ -248,6 +264,13 @@ export interface TransactionReceipt {
 
 /** Current chain view reported by the node. */
 export interface ChainStatus {
+  /**
+   * Chain identifier the node runs, 64 lowercase hex characters. Present when
+   * the node reports it (cerebral-node builds that carry `chain_id` in
+   * `GET /v1/chain/status`); read it validated with
+   * {@link import('./client.js').CerebralClient.getChainId}.
+   */
+  chainId?: ChainId;
   /** Current committed height. 0 at genesis. */
   height: number;
   /** Hex-encoded head block hash. */

@@ -22,6 +22,14 @@ export enum CerebralErrorCode {
   InvalidArgument = 'invalid_argument',
   /** The enclave or node responded with an application-level error. */
   EnclaveError = 'enclave_error',
+  /**
+   * A signature does not verify: the enclave returned one that fails over the
+   * transaction id for the sender (`details.reason` is
+   * `enclave_signature_invalid`), or the node refused a submitted transaction
+   * as `signature_invalid`. Either means the enclave breaks the signing
+   * contract of `SignPayload`; retrying with the same enclave will not help.
+   */
+  SignatureInvalid = 'signature_invalid',
   /** The request exceeded its configured timeout. */
   Timeout = 'timeout',
   /** A WebSocket subscription dropped and could not be re-established. */

@@ -56,6 +56,13 @@ const MALFORMED_SUBMIT_REASONS = new Set(['bad_tx_hex', 'bad_tx_encoding', 'unkn
  */
 const WRONG_CHAIN_REASON = 'wrong_chain';
 
+/**
+ * Node rejection reason for a signature that fails for its signer. The SDK
+ * verifies every enclave signature before it returns a transaction, so this
+ * means a broken enclave or an altered transaction, and it is thrown.
+ */
+const SIGNATURE_INVALID_REASON = 'signature_invalid';
+
 /** JSON-RPC 2.0 envelope returned by the enclave `/rpc` endpoint. */
 interface RpcEnvelope {
   jsonrpc?: string;
@@ -108,7 +115,9 @@ export class RpcTransport {
       throw this.responseError(path, res.status, text);
     }
     const body = parseJson(text, path);
+    const chainId = body['chain_id'];
     return {
+      ...(typeof chainId === 'string' ? { chainId } : {}),
       height: numberField(body, 'height', path),
       headHash: stringField(body, 'head_hash', path),
       rootHash: stringField(body, 'root_hash', path),
@@ -178,6 +187,13 @@ export class RpcTransport {
       const body = parseJsonOrUndefined(text);
       const reason = typeof body?.['reason'] === 'string' ? (body['reason'] as string) : undefined;
       const detail = typeof body?.['detail'] === 'string' ? (body['detail'] as string) : undefined;
+      if (reason === SIGNATURE_INVALID_REASON) {
+        throw new CerebralError(
+          CerebralErrorCode.SignatureInvalid,
+          `The node refused the transaction because its signature does not verify for the sender (signature_invalid). The enclave signed something other than the transaction id; check that it signs SHA-256(tag || 0x00 || bytes) with pure Ed25519. Detail: ${detail ?? 'none'}.`,
+          { details: { reason, detail, httpStatus: 400 } },
+        );
+      }
       if (reason === WRONG_CHAIN_REASON) {
         throw new CerebralError(
           CerebralErrorCode.InvalidArgument,

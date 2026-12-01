@@ -18,7 +18,14 @@ import { CerebralError, CerebralErrorCode } from './errors.js';
 import { EventsTransport, type EventHandler } from './events.js';
 import { HandshakeManager, UnconfiguredAttestationProvider } from './handshake.js';
 import { RpcTransport } from './rpc.js';
-import { ZERO_REFERENCE, encodeSignedTx, encodeTransaction, transactionId, type Transaction } from './tx.js';
+import {
+  ZERO_REFERENCE,
+  encodeTransaction,
+  toSignedTransaction,
+  verifySignedTx,
+  type SignedTx,
+  type Transaction,
+} from './tx.js';
 import { DomainTag } from './types.js';
 import type {
   AccountView,
@@ -73,11 +80,11 @@ export class CerebralClient {
 
   /**
    * @param options Connection, chain, timeout, attestation, and transport overrides.
-   * @throws {CerebralError} `invalid_argument` if `chainId` is set and is not 32 bytes of hex.
+   * @throws {CerebralError} `invalid_argument` if `chainId` is set and is not 32 bytes of hex,
+   *   or is all zero.
    */
   constructor(options: CerebralClientOptions = {}) {
-    this.configuredChainId =
-      options.chainId === undefined ? undefined : bytesToHex(fixedBytes(options.chainId, 32, 'chainId'));
+    this.configuredChainId = options.chainId === undefined ? undefined : checkChainId(options.chainId, 'chainId');
     const baseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
     const eventsUrl = options.eventsUrl ?? deriveEventsUrl(baseUrl) ?? DEFAULT_EVENTS_URL;
     const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -163,6 +170,68 @@ export class CerebralClient {
     });
   }
 
+  /**
+   * Read the chain identifier the node runs from `GET /v1/chain/status`.
+   *
+   * Compare it with a configured value, or use {@link CerebralClient.fromNode}
+   * to build a client for the node's chain.
+   *
+   * @returns 64 lowercase hex characters.
+   * @throws {CerebralError} `enclave_error` if the node does not report a
+   *   chain identifier (builds before cerebral-node added `chain_id` to the
+   *   status) or reports one that is not 32 bytes of lowercase hex, or on
+   *   transport failure.
+   */
+  async getChainId(): Promise<ChainId> {
+    const { chainId } = await this.rpc.getChainStatus();
+    if (chainId === undefined) {
+      throw new CerebralError(
+        CerebralErrorCode.EnclaveError,
+        'The node does not report chain_id in /v1/chain/status. It runs a build from before that field; set chainId in CerebralClientOptions from the network operator instead.',
+      );
+    }
+    if (!CHAIN_ID_RE.test(chainId) || chainId === ZERO_CHAIN_ID) {
+      throw new CerebralError(
+        CerebralErrorCode.EnclaveError,
+        `The node reported chain_id ${JSON.stringify(chainId.slice(0, 80))}, which is not 32 non-zero bytes of lowercase hex.`,
+        { details: { detail: chainId.slice(0, 200) } },
+      );
+    }
+    return chainId;
+  }
+
+  /**
+   * Build a client for the chain the node reports.
+   *
+   * With `options.chainId` set, the node's chain identifier must equal it,
+   * which catches a client pointed at the wrong network. Without it, the
+   * client signs for whatever chain the node reports, so prefer a configured
+   * value in production and use this form where the node is trusted to name
+   * its network.
+   *
+   * @param options Client options; `chainId` is optional here.
+   * @throws {CerebralError} `invalid_argument` if the node's chain differs from
+   *   `options.chainId`, or any error of {@link getChainId}.
+   */
+  static async fromNode(options: CerebralClientOptions = {}): Promise<CerebralClient> {
+    const probe = new CerebralClient({ ...options, chainId: undefined });
+    let reported: ChainId;
+    try {
+      reported = await probe.getChainId();
+    } finally {
+      await probe.close();
+    }
+    if (options.chainId !== undefined) {
+      const configured = checkChainId(options.chainId, 'chainId');
+      if (configured !== reported) {
+        throw CerebralError.invalidArgument(
+          `The node runs chain ${reported}, but chainId is configured as ${configured}. Point the client at a node of the configured network, or correct the configuration.`,
+        );
+      }
+    }
+    return new CerebralClient({ ...options, chainId: reported });
+  }
+
   /** The chain identifier this client signs for, if one was configured. */
   get chainId(): ChainId | undefined {
     return this.configuredChainId;
@@ -216,20 +285,17 @@ export class CerebralClient {
       );
     }
 
-    // encodeSignedTx checks the signature is 64 bytes.
-    const raw = bytesToHex(encodeSignedTx({ tx, signature: signed.signature }));
-    return {
-      chainId,
-      from,
-      to,
-      amount: amount.toString(),
-      nonce,
-      reference,
-      signer: signed.signer,
-      signature: signed.signature,
-      txId: transactionId(tx),
-      raw,
-    };
+    // The enclave contract of SignPayload: pure Ed25519 by `from` over the
+    // transaction id. Anything else is refused before it can be submitted.
+    const signedTx: SignedTx = { tx, signature: signed.signature };
+    if (!verifySignedTx(signedTx)) {
+      throw new CerebralError(
+        CerebralErrorCode.SignatureInvalid,
+        `The enclave returned a signature that does not verify for ${from} over the transaction id. The enclave must sign SHA-256(tag || 0x00 || bytes) with pure Ed25519 (not Ed25519ph, not the raw bytes); the transaction was not submitted.`,
+        { details: { reason: 'enclave_signature_invalid' } },
+      );
+    }
+    return toSignedTransaction(signedTx);
   }
 
   /**
@@ -331,6 +397,20 @@ function assertDecimal(value: Balance, label: string): string {
     );
   }
   return value;
+}
+
+const CHAIN_ID_RE = /^[0-9a-f]{64}$/;
+const ZERO_CHAIN_ID = '00'.repeat(32);
+
+/** Normalise a configured chain identifier, refusing a wrong length and the all-zero value. */
+function checkChainId(chainId: ChainId, label: string): ChainId {
+  const normalised = bytesToHex(fixedBytes(chainId, 32, label));
+  if (normalised === ZERO_CHAIN_ID) {
+    throw CerebralError.invalidArgument(
+      `${label} is all zero, a placeholder rather than a network. Set it to the chain identifier of the network (the hash of its genesis file).`,
+    );
+  }
+  return normalised;
 }
 
 /** Parse a decimal string into a bigint no larger than `max`. */

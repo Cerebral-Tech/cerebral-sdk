@@ -27,6 +27,10 @@ export {
   transactionId,
   signedTxLength,
   saltedReference,
+  randomReference,
+  verifySignedTx,
+  serialiseSignedTransaction,
+  deserialiseSignedTransaction,
 } from './tx.js';
 export type {
   Transaction,
@@ -35,6 +39,7 @@ export type {
   TxKindName,
   TxRules,
   TxRefusalReason,
+  SaltedReference,
   InstantPaymentBody,
   RefundBody,
   ProtectedPaymentBody,

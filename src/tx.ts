@@ -31,10 +31,12 @@ import {
   bytesToHex,
   checkUnsigned,
   fixedBytes,
+  hexToBytes,
 } from './codec.js';
+import { ed25519 } from '@noble/curves/ed25519';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { HashTag, domainHash, utf8Bytes } from './hash.js';
-import type { Address, Hex } from './types.js';
+import type { Address, Hex, SignedTransaction } from './types.js';
 
 /** Transaction layout version. */
 export const TX_VERSION = 2;
@@ -393,18 +395,42 @@ export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx
   return signed;
 }
 
+/** A salted reference with the salt that proves it. */
+export interface SaltedReference {
+  /** The 16-byte salt, hex. Keep it with the text to prove the reference later. */
+  salt: Hex;
+  /** The 32-byte reference, hex. Pass it as a transfer's `reference`. */
+  reference: Hex;
+}
+
 /**
  * The salted reference of ADR-011 rule PD3: the hash under
  * `cerebral:reference:v1` of a 16-byte salt followed by the UTF-8 text. Use it
  * to bind a payment to an invoice number or similar without publishing the
  * text on chain.
  *
- * @param salt 16 random bytes, hex. Keep it with the text to prove the reference later.
+ * Called with the text alone, it draws a random 16-byte salt from
+ * `crypto.getRandomValues` and returns it with the reference. Called with an
+ * explicit salt, it returns the reference only, which reproduces a reference
+ * from a stored salt.
+ *
+ * @throws {CerebralError} `platform_unsupported` if the runtime has no
+ *   `crypto.getRandomValues` (on React Native, install a polyfill such as
+ *   `react-native-get-random-values`).
+ */
+export function saltedReference(text: string): SaltedReference;
+/**
+ * @param salt 16 bytes, hex.
  * @param text The reference text.
  * @returns The 32-byte reference, hex.
  */
-export function saltedReference(salt: Hex, text: string): Hex {
-  const saltBytes = fixedBytes(salt, 16, 'salt');
+export function saltedReference(salt: Hex, text: string): Hex;
+export function saltedReference(saltOrText: string, text?: string): Hex | SaltedReference {
+  if (text === undefined) {
+    const salt = bytesToHex(randomBytes(16));
+    return { salt, reference: saltedReference(salt, saltOrText) };
+  }
+  const saltBytes = fixedBytes(saltOrText, 16, 'salt');
   const textBytes = utf8Bytes(text);
   const input = new Uint8Array(saltBytes.length + textBytes.length);
   input.set(saltBytes, 0);
@@ -412,9 +438,129 @@ export function saltedReference(salt: Hex, text: string): Hex {
   return bytesToHex(domainHash(HashTag.Reference, input));
 }
 
+/**
+ * A random 32-byte reference (ADR-011 rule PD2), hex. Use it when the
+ * reference only has to tell payments apart.
+ *
+ * @throws {CerebralError} `platform_unsupported` if the runtime has no `crypto.getRandomValues`.
+ */
+export function randomReference(): Hex {
+  return bytesToHex(randomBytes(32));
+}
+
+/**
+ * Whether `signed.signature` is a valid Ed25519 signature by `signed.tx.signer`
+ * over the transaction id, the check the node runs as rule G6. Verification
+ * follows RFC 8032 strictly (canonical encodings, no ZIP 215 relaxations), so
+ * it never passes a signature the node could refuse for its encoding.
+ */
+export function verifySignedTx(signed: SignedTx): boolean {
+  try {
+    return ed25519.verify(
+      fixedBytes(signed.signature, 64, 'signature'),
+      domainHash(HashTag.Transaction, encodeTransaction(signed.tx)),
+      fixedBytes(signed.tx.signer, 32, 'signer'),
+      { zip215: false },
+    );
+  } catch (error) {
+    if (CerebralError.is(error)) {
+      throw error;
+    }
+    return false;
+  }
+}
+
+/**
+ * The {@link SignedTransaction} view of a signed `InstantPayment`, the shape
+ * `signTransfer` returns.
+ *
+ * @throws {CerebralError} `invalid_argument` if the transaction is another kind.
+ */
+export function toSignedTransaction(signed: SignedTx): SignedTransaction {
+  const { tx, signature } = signed;
+  if (tx.body.type !== 'InstantPayment') {
+    throw CerebralError.invalidArgument(
+      `A SignedTransaction holds an InstantPayment; this transaction is a ${tx.body.type}.`,
+    );
+  }
+  return {
+    chainId: tx.chainId,
+    from: tx.signer,
+    to: tx.body.to,
+    amount: tx.body.amount.toString(),
+    nonce: tx.nonce,
+    reference: tx.body.reference,
+    signer: tx.signer,
+    signature,
+    txId: transactionId(tx),
+    raw: bytesToHex(encodeSignedTx(signed)),
+  };
+}
+
+/**
+ * Serialise a {@link SignedTransaction} to JSON, with `nonce` as a decimal
+ * string (`JSON.stringify` cannot write a bigint). Read it back with
+ * {@link deserialiseSignedTransaction}.
+ */
+export function serialiseSignedTransaction(signed: SignedTransaction): string {
+  return JSON.stringify({ ...signed, nonce: signed.nonce.toString() });
+}
+
+/**
+ * Read a {@link SignedTransaction} written by {@link serialiseSignedTransaction}.
+ *
+ * Every field is rebuilt from `raw`, which is decoded strictly and whose
+ * signature is verified; the other stored fields must agree with it.
+ *
+ * @throws {CerebralError} `invalid_argument` if the JSON is malformed, `raw` is
+ *   refused, or a field disagrees with `raw`; `signature_invalid` if the
+ *   signature fails.
+ */
+export function deserialiseSignedTransaction(json: string): SignedTransaction {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (cause) {
+    throw new CerebralError(CerebralErrorCode.InvalidArgument, 'The stored transaction is not valid JSON.', { cause });
+  }
+  if (typeof parsed !== 'object' || parsed === null || typeof (parsed as { raw?: unknown }).raw !== 'string') {
+    throw CerebralError.invalidArgument('The stored transaction must be an object with a raw hex field.');
+  }
+  const stored = parsed as Record<string, unknown>;
+  const signed = decodeSignedTx(hexToBytes(stored['raw'] as string, 'raw'));
+  if (!verifySignedTx(signed)) {
+    throw new CerebralError(
+      CerebralErrorCode.SignatureInvalid,
+      'The stored transaction carries a signature that does not verify for its signer.',
+      { details: { reason: 'signature_invalid' } },
+    );
+  }
+  const rebuilt = toSignedTransaction(signed);
+  for (const [field, value] of Object.entries(rebuilt)) {
+    const want = typeof value === 'bigint' ? value.toString() : value;
+    if (stored[field] !== want) {
+      throw CerebralError.invalidArgument(
+        `The stored transaction's ${field} does not match its raw bytes; the record was altered.`,
+      );
+    }
+  }
+  return rebuilt;
+}
+
+function randomBytes(n: number): Uint8Array {
+  const crypto = (globalThis as { crypto?: { getRandomValues?: (a: Uint8Array) => Uint8Array } }).crypto;
+  if (typeof crypto?.getRandomValues !== 'function') {
+    throw new CerebralError(
+      CerebralErrorCode.PlatformUnsupported,
+      'This runtime has no crypto.getRandomValues. On React Native, import a polyfill such as react-native-get-random-values before the SDK.',
+    );
+  }
+  return crypto.getRandomValues(new Uint8Array(n));
+}
+
 function writeTransaction(w: Writer, tx: Transaction): void {
   const kind = tx.body?.type;
-  if (typeof kind !== 'string' || !(kind in LAYOUT)) {
+  if (typeof kind !== 'string' || !Object.hasOwn(LAYOUT, kind)) {
     throw CerebralError.invalidArgument(
       `body.type must name a transaction kind (${Object.keys(TxKind).join(', ')}); got ${JSON.stringify(kind)}.`,
     );

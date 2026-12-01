@@ -1,3 +1,4 @@
+import { ed25519ph } from '@noble/curves/ed25519';
 import { describe, expect, it } from 'vitest';
 import { CerebralClient } from './client.js';
 import { CerebralErrorCode } from './errors.js';
@@ -34,6 +35,30 @@ interface SignRequest {
   bytes: string;
 }
 
+/**
+ * How the fake enclave signs. `contract` follows SignPayload; the others are
+ * the ways an enclave can break it.
+ */
+type SigningMode = 'contract' | 'tag-and-bytes' | 'tag-zero-bytes' | 'ed25519ph' | 'other-key';
+
+const OTHER_SEED = hexToBytes('42'.repeat(32));
+
+function enclaveSignature(mode: SigningMode, domain: string, bytes: Uint8Array): Uint8Array {
+  const tag = new TextEncoder().encode(domain);
+  switch (mode) {
+    case 'contract':
+      return ed25519Sign(SEED, domainHash(domain, bytes));
+    case 'tag-and-bytes':
+      return ed25519Sign(SEED, new Uint8Array([...tag, ...bytes]));
+    case 'tag-zero-bytes':
+      return ed25519Sign(SEED, new Uint8Array([...tag, 0, ...bytes]));
+    case 'ed25519ph':
+      return ed25519ph.sign(domainHash(domain, bytes), SEED);
+    case 'other-key':
+      return ed25519Sign(OTHER_SEED, domainHash(domain, bytes));
+  }
+}
+
 /** A provider that returns a fixed platform attestation. */
 class StubAttestation implements AttestationProvider {
   async getAttestation(challenge: string): Promise<AppAttestation> {
@@ -47,12 +72,21 @@ class StubAttestation implements AttestationProvider {
  * single expired-capability response to exercise the re-handshake path.
  */
 function enclave(
-  options: { signer?: string; signFailFirst?: boolean; signed?: SignRequest[] } = {},
+  options: {
+    signer?: string;
+    signFailFirst?: boolean;
+    signed?: SignRequest[];
+    mode?: SigningMode;
+    status?: Record<string, unknown>;
+  } = {},
 ): FetchHandler {
   let signAttempts = 0;
   return (request: RecordedRequest) => {
     if (request.url.endsWith('/v1/chain/status')) {
-      return httpResponse(200, { height: 12, head_hash: 'aa', root_hash: 'bb', mempool_size: 0 });
+      return httpResponse(
+        200,
+        options.status ?? { height: 12, head_hash: 'aa', root_hash: 'bb', mempool_size: 0 },
+      );
     }
     if (request.url.includes('/v1/accounts/')) {
       return httpResponse(200, { account: FROM, balance: 5000, nonce: 3, exists: true });
@@ -86,10 +120,10 @@ function enclave(
             error: { code: -32000, message: 'token expired', data: { reason: 'token_expired' } },
           });
         }
-        // Sign as the enclave does: Ed25519 over SHA-256(domain || 0x00 || bytes).
+        // By default, sign as the contract says: Ed25519 over SHA-256(domain || 0x00 || bytes).
         const params = (request.body as { params: SignRequest }).params;
         options.signed?.push(params);
-        const signature = ed25519Sign(SEED, domainHash(params.domain, hexToBytes(params.bytes)));
+        const signature = enclaveSignature(options.mode ?? 'contract', params.domain, hexToBytes(params.bytes));
         return httpResponse(200, {
           jsonrpc: '2.0',
           id: 3,
@@ -128,6 +162,13 @@ describe('CerebralClient construction', () => {
     expect(new CerebralClient().chainId).toBeUndefined();
     expect(() => new CerebralClient({ chainId: 'ab'.repeat(31) })).toThrowError(/chainId/);
   });
+
+  it('refuses an all-zero chain identifier as a placeholder', () => {
+    expect(() => new CerebralClient({ chainId: '00'.repeat(32) })).toThrowError(
+      expect.objectContaining({ code: CerebralErrorCode.InvalidArgument, message: expect.stringMatching(/all zero/) }),
+    );
+    expect(() => new CerebralClient({ chainId: '0x' + '00'.repeat(32) })).toThrowError(/all zero/);
+  });
 });
 
 describe('CerebralClient reads', () => {
@@ -150,6 +191,96 @@ describe('CerebralClient reads', () => {
     await expect(cerebral.getAccount('xyz')).rejects.toMatchObject({
       code: CerebralErrorCode.InvalidArgument,
     });
+  });
+});
+
+const STATUS = { protocol_version: 1, height: 12, head_hash: 'aa', root_hash: 'bb', mempool_size: 0 };
+
+describe('CerebralClient chain identifier from the node', () => {
+  it('reads chain_id from /v1/chain/status', async () => {
+    const { fetch, calls } = fakeFetch(enclave({ status: { ...STATUS, chain_id: CHAIN_ID } }));
+    const cerebral = new CerebralClient({ fetch });
+    expect(await cerebral.getChainId()).toBe(CHAIN_ID);
+    expect((await cerebral.getChainStatus()).chainId).toBe(CHAIN_ID);
+    expect(calls[0]?.url).toBe('https://127.0.0.1:8443/v1/chain/status');
+  });
+
+  it('fails with an actionable error when the node does not report chain_id', async () => {
+    const { fetch } = fakeFetch(enclave({ status: STATUS }));
+    await expect(new CerebralClient({ fetch }).getChainId()).rejects.toMatchObject({
+      code: CerebralErrorCode.EnclaveError,
+      message: expect.stringMatching(/does not report chain_id/),
+    });
+  });
+
+  it.each([
+    ['upper case', CHAIN_ID.toUpperCase()],
+    ['0x prefix', '0x' + CHAIN_ID],
+    ['63 characters', CHAIN_ID.slice(1)],
+    ['all zero', '00'.repeat(32)],
+    ['not hex', 'zz'.repeat(32)],
+  ])('refuses a reported chain_id with %s', async (_, chainId) => {
+    const { fetch } = fakeFetch(enclave({ status: { ...STATUS, chain_id: chainId } }));
+    await expect(new CerebralClient({ fetch }).getChainId()).rejects.toMatchObject({
+      code: CerebralErrorCode.EnclaveError,
+    });
+  });
+
+  it('builds a client for the reported chain with fromNode, and signs for it', async () => {
+    const { fetch } = fakeFetch(enclave({ status: { ...STATUS, chain_id: CHAIN_ID } }));
+    const cerebral = await CerebralClient.fromNode({ fetch, attestation: new StubAttestation() });
+    expect(cerebral.chainId).toBe(CHAIN_ID);
+    const tx = await cerebral.signTransfer({ from: FROM, to: TO, amount: '1250', nonce: 0, reference: VECTOR_REFERENCE });
+    expect(tx.raw).toBe(VECTOR_BYTES);
+  });
+
+  it('refuses fromNode when the node runs another chain than the configured one', async () => {
+    const { fetch } = fakeFetch(enclave({ status: { ...STATUS, chain_id: CHAIN_ID } }));
+    await expect(CerebralClient.fromNode({ fetch, chainId: 'ee'.repeat(32) })).rejects.toMatchObject({
+      code: CerebralErrorCode.InvalidArgument,
+      message: expect.stringMatching(/runs chain/),
+    });
+    const same = await CerebralClient.fromNode({ fetch, chainId: '0x' + CHAIN_ID });
+    expect(same.chainId).toBe(CHAIN_ID);
+  });
+});
+
+describe('CerebralClient enclave signing contract', () => {
+  it.each([
+    ['signs tag || bytes without hashing', 'tag-and-bytes'],
+    ['signs tag || 0x00 || bytes without hashing', 'tag-zero-bytes'],
+    ['signs the digest with Ed25519ph', 'ed25519ph'],
+    ['signs with another key while naming the sender', 'other-key'],
+  ] as const)('refuses an enclave that %s, before submit', async (_, mode) => {
+    const { fetch, calls } = fakeFetch(enclave({ mode }));
+    const cerebral = new CerebralClient({ fetch, attestation: new StubAttestation(), chainId: CHAIN_ID });
+    await expect(cerebral.transfer({ from: FROM, to: TO, amount: '250', nonce: 3 })).rejects.toMatchObject({
+      code: CerebralErrorCode.SignatureInvalid,
+      details: { reason: 'enclave_signature_invalid' },
+    });
+    expect(calls.some((c) => c.url.endsWith('/v1/submit_tx'))).toBe(false);
+  });
+
+  it('accepts an enclave that follows the contract and submits once', async () => {
+    const { fetch, calls } = fakeFetch(enclave({ mode: 'contract' }));
+    const cerebral = new CerebralClient({ fetch, attestation: new StubAttestation(), chainId: CHAIN_ID });
+    expect(await cerebral.transfer({ from: FROM, to: TO, amount: '250', nonce: 3 })).toEqual({
+      accepted: true,
+      mempoolSize: 1,
+    });
+    expect(calls.filter((c) => c.url.endsWith('/v1/submit_tx'))).toHaveLength(1);
+  });
+
+  it('throws a typed error when the node refuses the signature', async () => {
+    const handler: FetchHandler = (request) => {
+      if (request.url.endsWith('/v1/submit_tx')) {
+        return httpResponse(400, { reason: 'signature_invalid', detail: 'transaction refused: signature_invalid' });
+      }
+      return enclave()(request);
+    };
+    await expect(
+      client(handler).transfer({ from: FROM, to: TO, amount: '250', nonce: 3 }),
+    ).rejects.toMatchObject({ code: CerebralErrorCode.SignatureInvalid, details: { reason: 'signature_invalid' } });
   });
 });
 
