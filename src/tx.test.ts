@@ -209,6 +209,15 @@ describe('strict decoder', () => {
     const p256 = signedBytes();
     p256[at] = 1;
     expect(reason(() => decodeSignedTx(p256))).toBe('signature_invalid');
+    expect(reason(() => decodeSignedTx(p256, { chainId: CHAIN }))).toBe('signature_invalid');
+  });
+
+  it('judges a scheme 1 signature byte after the chain identifier, as the node does', () => {
+    // Rule G5 precedes G6: on another chain the reason is wrong_chain.
+    const p256 = signedBytes();
+    p256[222 - 65] = 1;
+    expect(reason(() => decodeSignedTx(p256, { chainId: '08'.repeat(32) }))).toBe('wrong_chain');
+    expect(reason(() => decodeSignedTx(p256, { chainId: CHAIN }))).toBe('signature_invalid');
   });
 
   it('refuses another chain only when the rules name one', () => {
