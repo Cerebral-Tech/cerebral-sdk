@@ -1,0 +1,501 @@
+/**
+ * Signed transactions of cerebral-node ADR-011: one layout with a kind tag.
+ *
+ * ```text
+ * version u16 = 2, chain_id [32], kind u8, signer (scheme u8, key [32]),
+ * nonce u64, body (per kind, fixed length), signature (scheme u8, 64 bytes)
+ * ```
+ *
+ * The signer signs the bytes before the signature under the domain tag
+ * `cerebral:tx:v2` (the enclave hashes `tag || 0x00 || bytes` and signs the
+ * digest), and that digest is the transaction id. Every kind has one fixed
+ * length, so the decoder knows the length from the kind byte alone.
+ *
+ * This module mirrors `cerebral-state/src/tx.rs` byte for byte and is checked
+ * against the node's golden vectors in `vectors/node/transactions.json`.
+ * Every assigned kind encodes and decodes. A node built from cerebral-node at
+ * the pinned commit applies `InstantPayment` only, and its genesis file
+ * enables no other kind.
+ */
+
+import {
+  ACCOUNT_BYTES,
+  DecodeError,
+  Reader,
+  SCHEME_ED25519,
+  SCHEME_P256,
+  SIGNATURE_BYTES,
+  U128_MAX,
+  U64_MAX,
+  Writer,
+  bytesToHex,
+  checkUnsigned,
+  fixedBytes,
+} from './codec.js';
+import { CerebralError, CerebralErrorCode } from './errors.js';
+import { HashTag, domainHash, utf8Bytes } from './hash.js';
+import type { Address, Hex } from './types.js';
+
+/** Transaction layout version. */
+export const TX_VERSION = 2;
+
+/** Bytes of the header: version, chain id, kind, signer, nonce. */
+export const TX_HEADER_BYTES = 2 + 32 + 1 + ACCOUNT_BYTES + 8;
+
+/** Offset of the kind byte. */
+export const TX_KIND_OFFSET = 34;
+
+/**
+ * Kind tags of ADR-011. A tag is never renumbered or reused. `IdentityAttest`
+ * and `NameRegister` are reserved: they encode, and no genesis file enables
+ * them yet.
+ */
+export const TxKind = {
+  InstantPayment: 0x01,
+  Refund: 0x02,
+  ProtectedPayment: 0x10,
+  ReversalRequest: 0x11,
+  ReversalAccept: 0x12,
+  ReversalRefuse: 0x13,
+  DisputeResolve: 0x14,
+  MandateCreate: 0x20,
+  MandateCollect: 0x21,
+  MandateCancel: 0x22,
+  IdentityAttest: 0x30,
+  NameRegister: 0x40,
+} as const;
+
+/** Name of a transaction kind. */
+export type TxKindName = keyof typeof TxKind;
+
+/** Body of an `InstantPayment` (0x01): a payment final at commit. */
+export interface InstantPaymentBody {
+  type: 'InstantPayment';
+  /** Recipient address. */
+  to: Address;
+  /** Amount in the smallest unit. */
+  amount: bigint;
+  /** 32-byte opaque reference; all zero for none. */
+  reference: Hex;
+}
+
+/** Body of a `Refund` (0x02) of an earlier payment by its receiver. */
+export interface RefundBody {
+  type: 'Refund';
+  paymentId: Hex;
+  to: Address;
+  amount: bigint;
+  reference: Hex;
+}
+
+/** Body of a `ProtectedPayment` (0x10), held for a window the sender picks. */
+export interface ProtectedPaymentBody {
+  type: 'ProtectedPayment';
+  to: Address;
+  amount: bigint;
+  windowBlocks: bigint;
+  reference: Hex;
+}
+
+/** Body of a `ReversalRequest` (0x11). */
+export interface ReversalRequestBody {
+  type: 'ReversalRequest';
+  paymentId: Hex;
+  reference: Hex;
+}
+
+/** Body of a `ReversalAccept` (0x12). */
+export interface ReversalAcceptBody {
+  type: 'ReversalAccept';
+  paymentId: Hex;
+}
+
+/** Body of a `ReversalRefuse` (0x13). */
+export interface ReversalRefuseBody {
+  type: 'ReversalRefuse';
+  paymentId: Hex;
+  reference: Hex;
+}
+
+/** Body of a `DisputeResolve` (0x14). */
+export interface DisputeResolveBody {
+  type: 'DisputeResolve';
+  paymentId: Hex;
+  amountToSender: bigint;
+  reference: Hex;
+}
+
+/** Body of a `MandateCreate` (0x20), a debit-order mandate. */
+export interface MandateCreateBody {
+  type: 'MandateCreate';
+  payee: Address;
+  capPerPeriod: bigint;
+  periodBlocks: bigint;
+  termBlocks: bigint;
+  reference: Hex;
+}
+
+/** Body of a `MandateCollect` (0x21). */
+export interface MandateCollectBody {
+  type: 'MandateCollect';
+  mandateId: Hex;
+  amount: bigint;
+  reference: Hex;
+}
+
+/** Body of a `MandateCancel` (0x22). */
+export interface MandateCancelBody {
+  type: 'MandateCancel';
+  mandateId: Hex;
+}
+
+/** Body of the reserved `IdentityAttest` (0x30). */
+export interface IdentityAttestBody {
+  type: 'IdentityAttest';
+  subject: Address;
+  commitment: Hex;
+  expiresAt: bigint;
+}
+
+/** Body of the reserved `NameRegister` (0x40). */
+export interface NameRegisterBody {
+  type: 'NameRegister';
+  name: Hex;
+}
+
+/** The kind and fields of a transaction. */
+export type TxBody =
+  | InstantPaymentBody
+  | RefundBody
+  | ProtectedPaymentBody
+  | ReversalRequestBody
+  | ReversalAcceptBody
+  | ReversalRefuseBody
+  | DisputeResolveBody
+  | MandateCreateBody
+  | MandateCollectBody
+  | MandateCancelBody
+  | IdentityAttestBody
+  | NameRegisterBody;
+
+/** An unsigned transaction. */
+export interface Transaction {
+  /** Chain identifier of the network, 32 bytes hex. See the README on where it comes from. */
+  chainId: Hex;
+  /** The account that signs and pays. */
+  signer: Address;
+  /** The signer's next nonce. */
+  nonce: bigint;
+  /** Kind and fields. */
+  body: TxBody;
+}
+
+/** A transaction with its Ed25519 signature. */
+export interface SignedTx {
+  /** The signed fields. */
+  tx: Transaction;
+  /** 64-byte Ed25519 signature, hex. */
+  signature: Hex;
+}
+
+/**
+ * Reason codes of ADR-011 that the SDK decoder can return. The node checks
+ * the signature (rule G6) and the ledger rules as well; the SDK has no
+ * Ed25519 verifier and leaves those to the node.
+ */
+export type TxRefusalReason =
+  | 'bad_tx_encoding'
+  | 'unknown_kind'
+  | 'kind_not_enabled'
+  | 'wrong_chain'
+  | 'signature_invalid';
+
+/** Chain parameters a transaction is checked against while decoding. */
+export interface TxRules {
+  /** Chain identifier of the network (rule G5). When set, another chain is refused. */
+  chainId?: Hex;
+  /** Kind tags the network enables (rule G3). When set, any other kind is refused. */
+  enabledKinds?: readonly number[];
+}
+
+type FieldType = 'account' | 'bytes32' | 'u64' | 'u128';
+
+const FIELD_BYTES: Record<FieldType, number> = { account: ACCOUNT_BYTES, bytes32: 32, u64: 8, u128: 16 };
+
+/** Field order of every kind, as in the kind table of ADR-011. */
+const LAYOUT: Record<TxKindName, ReadonlyArray<readonly [string, FieldType]>> = {
+  InstantPayment: [
+    ['to', 'account'],
+    ['amount', 'u128'],
+    ['reference', 'bytes32'],
+  ],
+  Refund: [
+    ['paymentId', 'bytes32'],
+    ['to', 'account'],
+    ['amount', 'u128'],
+    ['reference', 'bytes32'],
+  ],
+  ProtectedPayment: [
+    ['to', 'account'],
+    ['amount', 'u128'],
+    ['windowBlocks', 'u64'],
+    ['reference', 'bytes32'],
+  ],
+  ReversalRequest: [
+    ['paymentId', 'bytes32'],
+    ['reference', 'bytes32'],
+  ],
+  ReversalAccept: [['paymentId', 'bytes32']],
+  ReversalRefuse: [
+    ['paymentId', 'bytes32'],
+    ['reference', 'bytes32'],
+  ],
+  DisputeResolve: [
+    ['paymentId', 'bytes32'],
+    ['amountToSender', 'u128'],
+    ['reference', 'bytes32'],
+  ],
+  MandateCreate: [
+    ['payee', 'account'],
+    ['capPerPeriod', 'u128'],
+    ['periodBlocks', 'u64'],
+    ['termBlocks', 'u64'],
+    ['reference', 'bytes32'],
+  ],
+  MandateCollect: [
+    ['mandateId', 'bytes32'],
+    ['amount', 'u128'],
+    ['reference', 'bytes32'],
+  ],
+  MandateCancel: [['mandateId', 'bytes32']],
+  IdentityAttest: [
+    ['subject', 'account'],
+    ['commitment', 'bytes32'],
+    ['expiresAt', 'u64'],
+  ],
+  NameRegister: [['name', 'bytes32']],
+};
+
+const KIND_BY_TAG = new Map<number, TxKindName>(
+  (Object.entries(TxKind) as Array<[TxKindName, number]>).map(([name, tag]) => [tag, name]),
+);
+
+/**
+ * Bytes of a signed transaction of `kind` with every account at scheme 0
+ * (the byte column of the ADR-011 kind table).
+ */
+export function signedTxLength(kind: TxKindName): number {
+  const body = LAYOUT[kind].reduce((n, [, type]) => n + FIELD_BYTES[type], 0);
+  return TX_HEADER_BYTES + body + SIGNATURE_BYTES;
+}
+
+/** Length of the longest kind (`Refund`, 254 bytes). */
+export const MAX_TX_BYTES = Math.max(...(Object.keys(TxKind) as TxKindName[]).map(signedTxLength));
+
+/** Length of the shortest kind (173 bytes). */
+export const MIN_TX_BYTES = Math.min(...(Object.keys(TxKind) as TxKindName[]).map(signedTxLength));
+
+/**
+ * The bytes the signer signs: every field before the signature. These are
+ * the bytes passed to the enclave with the domain tag `cerebral:tx:v2`.
+ *
+ * @throws {CerebralError} `invalid_argument` if a field is malformed or out of range.
+ */
+export function encodeTransaction(tx: Transaction): Uint8Array {
+  const w = new Writer();
+  writeTransaction(w, tx);
+  return w.bytes();
+}
+
+/**
+ * The transaction id: `SHA-256("cerebral:tx:v2" || 0x00 || signing bytes)`,
+ * which is also the digest the signer signs.
+ *
+ * @throws {CerebralError} `invalid_argument` if a field is malformed or out of range.
+ */
+export function transactionId(tx: Transaction): Hex {
+  return bytesToHex(domainHash(HashTag.Transaction, encodeTransaction(tx)));
+}
+
+/**
+ * The signed bytes the node accepts at `POST /v1/submit_tx` (hex-encoded as
+ * `{ "tx": "<hex>" }`): the transaction then its signature.
+ *
+ * @throws {CerebralError} `invalid_argument` if a field or the signature is malformed.
+ */
+export function encodeSignedTx(signed: SignedTx): Uint8Array {
+  const w = new Writer();
+  writeTransaction(w, signed.tx);
+  w.ed25519Signature(fixedBytes(signed.signature, 64, 'signature'));
+  return w.bytes();
+}
+
+/**
+ * Decode exactly one signed transaction, refusing what the node refuses
+ * before it checks the signature, with the same reason code:
+ *
+ * - `bad_tx_encoding`: a version other than 2, a length other than the fixed
+ *   length of the kind (trailing bytes, truncation, oversize input), a
+ *   reference of another length, or an unknown or disabled key scheme.
+ * - `unknown_kind`: a kind tag with no assigned kind.
+ * - `kind_not_enabled`: with `rules.enabledKinds`, a kind left out.
+ * - `wrong_chain`: with `rules.chainId`, another chain identifier.
+ * - `signature_invalid`: a signature of scheme 1, which cannot match the
+ *   signer's scheme 0.
+ *
+ * The decoder does not verify the signature itself (rule G6).
+ *
+ * @param bytes The signed transaction bytes.
+ * @param rules Optional chain identifier and enabled kinds to check.
+ * @throws {CerebralError} `invalid_argument` with `details.reason` set to the refusal code.
+ */
+export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx {
+  if (!(bytes instanceof Uint8Array)) {
+    throw CerebralError.invalidArgument('decodeSignedTx takes a Uint8Array; decode hex with hexToBytes first.');
+  }
+  // Rules G1 to G3 on the header, in the node's order.
+  if (bytes.length < TX_KIND_OFFSET + 1) {
+    throw refused('bad_tx_encoding', `the input has ${bytes.length} bytes, shorter than a transaction header`);
+  }
+  const version = (bytes[0] as number) | ((bytes[1] as number) << 8);
+  if (version !== TX_VERSION) {
+    throw refused('bad_tx_encoding', `transaction version ${version} is not ${TX_VERSION}`);
+  }
+  const tag = bytes[TX_KIND_OFFSET] as number;
+  const kind = KIND_BY_TAG.get(tag);
+  if (kind === undefined) {
+    throw refused('unknown_kind', `kind tag 0x${hex2(tag)} has no assigned kind`);
+  }
+  if (rules.enabledKinds && !rules.enabledKinds.includes(tag)) {
+    throw refused('kind_not_enabled', `kind ${kind} (0x${hex2(tag)}) is not enabled on this network`);
+  }
+  // Rule G4: the fixed length of the kind, then every field.
+  const expected = signedTxLength(kind);
+  if (bytes.length !== expected) {
+    throw refused('bad_tx_encoding', `a ${kind} has ${expected} bytes, the input has ${bytes.length}`);
+  }
+  let signed: SignedTx;
+  try {
+    signed = readSignedTx(new Reader(bytes), kind);
+  } catch (error) {
+    if (error instanceof DecodeError) {
+      throw refused('bad_tx_encoding', error.message);
+    }
+    throw error;
+  }
+  // Rule G5.
+  if (rules.chainId !== undefined) {
+    const want = bytesToHex(fixedBytes(rules.chainId, 32, 'chainId'));
+    if (signed.tx.chainId !== want) {
+      throw refused('wrong_chain', `the transaction is for chain ${signed.tx.chainId}, not ${want}`);
+    }
+  }
+  return signed;
+}
+
+/**
+ * The salted reference of ADR-011 rule PD3: the hash under
+ * `cerebral:reference:v1` of a 16-byte salt followed by the UTF-8 text. Use it
+ * to bind a payment to an invoice number or similar without publishing the
+ * text on chain.
+ *
+ * @param salt 16 random bytes, hex. Keep it with the text to prove the reference later.
+ * @param text The reference text.
+ * @returns The 32-byte reference, hex.
+ */
+export function saltedReference(salt: Hex, text: string): Hex {
+  const saltBytes = fixedBytes(salt, 16, 'salt');
+  const textBytes = utf8Bytes(text);
+  const input = new Uint8Array(saltBytes.length + textBytes.length);
+  input.set(saltBytes, 0);
+  input.set(textBytes, saltBytes.length);
+  return bytesToHex(domainHash(HashTag.Reference, input));
+}
+
+function writeTransaction(w: Writer, tx: Transaction): void {
+  const kind = tx.body?.type;
+  if (typeof kind !== 'string' || !(kind in LAYOUT)) {
+    throw CerebralError.invalidArgument(
+      `body.type must name a transaction kind (${Object.keys(TxKind).join(', ')}); got ${JSON.stringify(kind)}.`,
+    );
+  }
+  w.u16(TX_VERSION);
+  w.raw(fixedBytes(tx.chainId, 32, 'chainId'));
+  w.u8(TxKind[kind as TxKindName]);
+  w.ed25519Key(fixedBytes(tx.signer, 32, 'signer'));
+  w.u64(checkUnsigned(tx.nonce, U64_MAX, 'nonce'));
+  const body = tx.body as unknown as Record<string, unknown>;
+  for (const [name, type] of LAYOUT[kind as TxKindName]) {
+    const value = body[name];
+    const label = `body.${name}`;
+    switch (type) {
+      case 'account':
+        w.ed25519Key(fixedBytes(value as Hex, 32, label));
+        break;
+      case 'bytes32':
+        w.raw(fixedBytes(value as Hex, 32, label));
+        break;
+      case 'u64':
+        w.u64(checkUnsigned(value as bigint, U64_MAX, label));
+        break;
+      case 'u128':
+        w.u128(checkUnsigned(value as bigint, U128_MAX, label));
+        break;
+    }
+  }
+}
+
+function readSignedTx(r: Reader, kind: TxKindName): SignedTx {
+  r.u16('transaction version');
+  const chainId = bytesToHex(r.take(32, 'chain id'));
+  r.u8('transaction kind');
+  const signer = bytesToHex(r.ed25519Key('signer'));
+  const nonce = r.u64('nonce');
+  const body: Record<string, unknown> = { type: kind };
+  for (const [name, type] of LAYOUT[kind]) {
+    const what = `transaction body ${name}`;
+    switch (type) {
+      case 'account':
+        body[name] = bytesToHex(r.ed25519Key(what));
+        break;
+      case 'bytes32':
+        body[name] = bytesToHex(r.take(32, what));
+        break;
+      case 'u64':
+        body[name] = r.u64(what);
+        break;
+      case 'u128':
+        body[name] = r.u128(what);
+        break;
+    }
+  }
+  // The signature scheme must equal the signer's. An unknown scheme fails a
+  // decode check; scheme 1 is assigned and differs from the signer's scheme 0.
+  const scheme = r.u8('signature scheme');
+  if (scheme === SCHEME_P256) {
+    r.take(64, 'signature');
+    throw refused('signature_invalid', 'a scheme 1 signature cannot match a scheme 0 signer');
+  }
+  if (scheme !== SCHEME_ED25519) {
+    throw new DecodeError('scheme_unknown', 'signature scheme');
+  }
+  const signature = bytesToHex(r.take(64, 'signature'));
+  r.finish('signed transaction');
+  return { tx: { chainId, signer, nonce, body: body as unknown as TxBody }, signature };
+}
+
+function refused(reason: TxRefusalReason, detail: string): CerebralError {
+  return new CerebralError(
+    CerebralErrorCode.InvalidArgument,
+    `The node would refuse this transaction (${reason}): ${detail}.`,
+    { details: { reason, detail } },
+  );
+}
+
+function hex2(n: number): string {
+  return n.toString(16).padStart(2, '0');
+}
+
+/** Hex of 32 zero bytes: the reference value for none. */
+export const ZERO_REFERENCE: Hex = '00'.repeat(32);
+

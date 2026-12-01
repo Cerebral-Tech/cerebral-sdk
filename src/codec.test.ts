@@ -1,19 +1,268 @@
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  DecodeError,
+  Reader,
+  Writer,
   bytesToHex,
-  canonicalTransferBytes,
   decodeAddress,
-  encodeSignedTransfer,
   hexToBytes,
   normaliseHex,
 } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
-import type { TransferIntent } from './types.js';
+import { domainHash } from './hash.js';
+import { ed25519PublicKey, ed25519Sign, ed25519Verify } from './test-helpers.js';
+import {
+  TxKind,
+  decodeSignedTx,
+  encodeSignedTx,
+  encodeTransaction,
+  saltedReference,
+  signedTxLength,
+  transactionId,
+  type Transaction,
+  type TxKindName,
+  type TxRules,
+} from './tx.js';
 
-const ADDR_A = '01'.repeat(32);
-const ADDR_B = '02'.repeat(32);
-const SIGNER = 'ab'.repeat(32);
-const SIGNATURE = 'cd'.repeat(64);
+// ---------------------------------------------------------------------------
+// The golden vectors of cerebral-node, vendored by scripts/refresh-vectors.sh.
+// ---------------------------------------------------------------------------
+
+const VECTORS = new URL('../vectors/', import.meta.url);
+const NODE_VECTORS = new URL('node/', VECTORS);
+
+interface VectorFile {
+  format: string;
+  group: string;
+  chain_id: string;
+  vectors: Array<Record<string, unknown> & { name: string; type?: string }>;
+}
+
+function vectorFile(name: string): VectorFile {
+  return JSON.parse(readFileSync(new URL(name, NODE_VECTORS), 'utf8')) as VectorFile;
+}
+
+const transactions = vectorFile('transactions.json');
+const state = vectorFile('state.json');
+const genesis = vectorFile('genesis.json');
+
+const TX_TAG = 'cerebral:tx:v2';
+const KIND_NAME = new Map<number, TxKindName>(
+  (Object.entries(TxKind) as Array<[TxKindName, number]>).map(([name, tag]) => [tag, name]),
+);
+const U64_FIELDS = new Set(['windowBlocks', 'periodBlocks', 'termBlocks', 'expiresAt']);
+const U128_FIELDS = new Set(['amount', 'amountToSender', 'capPerPeriod']);
+
+function camel(name: string): string {
+  return name.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+}
+
+/** Build the SDK transaction from a vector's `fields`, in the vector's own units. */
+function transactionFromFields(fields: Record<string, unknown>): Transaction {
+  const kind = KIND_NAME.get(fields['kind'] as number);
+  if (!kind) {
+    throw new Error(`vector kind ${String(fields['kind'])} is not assigned`);
+  }
+  const body: Record<string, unknown> = { type: kind };
+  for (const [key, value] of Object.entries(fields['body'] as Record<string, string>)) {
+    const name = camel(key);
+    body[name] = U64_FIELDS.has(name) || U128_FIELDS.has(name) ? BigInt(value) : value;
+  }
+  return {
+    chainId: fields['chain_id'] as string,
+    signer: fields['signer'] as string,
+    nonce: BigInt(fields['nonce'] as string),
+    body: body as unknown as Transaction['body'],
+  };
+}
+
+function refusalReason(fn: () => unknown): string | undefined {
+  try {
+    fn();
+  } catch (error) {
+    if (CerebralError.is(error)) {
+      return error.details?.reason;
+    }
+    throw error;
+  }
+  return undefined;
+}
+
+const signedVectors = transactions.vectors.filter((v) => v.type === 'SignedTx');
+const refusedVectors = transactions.vectors.filter((v) => v.type === 'RefusedTx');
+
+/** The rules the node checks a refusal vector under (crates/cerebral-cli/tests/golden_vectors.rs). */
+const ONE_KIND: TxRules = { chainId: transactions.chain_id, enabledKinds: [0x01] };
+const TEN_KINDS: TxRules = {
+  chainId: transactions.chain_id,
+  enabledKinds: [0x01, 0x02, 0x10, 0x11, 0x12, 0x13, 0x14, 0x20, 0x21, 0x22],
+};
+const TEN_KIND_VECTORS = new Set(['tx_refused_kind_swapped', 'tx_refused_trailing_byte', 'tx_refused_truncated']);
+
+describe('vendored golden vectors', () => {
+  it('match the checksums recorded when they were copied from cerebral-node', () => {
+    const sums = readFileSync(new URL('SHA256SUMS', VECTORS), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => line.split(/\s+/) as [string, string]);
+    expect(sums.length).toBeGreaterThan(0);
+    for (const [sum, file] of sums) {
+      const actual = createHash('sha256').update(readFileSync(new URL(file, NODE_VECTORS))).digest('hex');
+      expect(actual, `vectors/node/${file} was edited; run scripts/refresh-vectors.sh instead`).toBe(sum);
+    }
+    const listed = sums.map(([, file]) => file).sort();
+    expect(readdirSync(NODE_VECTORS).sort()).toEqual(listed);
+  });
+
+  it('record the cerebral-node commit they came from', () => {
+    const source = readFileSync(new URL('SOURCE', VECTORS), 'utf8');
+    expect(source).toMatch(/^repo=Cerebral-Tech\/cerebral-node$/m);
+    expect(source).toMatch(/^commit=[0-9a-f]{40}$/m);
+    expect(source).toMatch(/^path=crates\/cerebral-consensus-core\/tests\/vectors$/m);
+  });
+
+  it('carry the format this reader understands', () => {
+    for (const file of [transactions, state, genesis]) {
+      expect(file.format).toBe('cerebral-golden-vectors/1');
+    }
+    expect(signedVectors.length).toBe(12);
+    expect(refusedVectors.length).toBe(13);
+  });
+
+  it('sign for the chain identifier of the first genesis build, the hash of its genesis bytes', () => {
+    const builds = (genesis.vectors.find((v) => v.name === 'genesis_launch_nonce')?.['builds'] ?? []) as Array<{
+      chain_id: string;
+      genesis_hex: string;
+    }>;
+    expect(builds.length).toBe(2);
+    expect(builds[0]?.chain_id).toBe(transactions.chain_id);
+    for (const build of builds) {
+      expect(bytesToHex(domainHash('cerebral:genesis:v1', hexToBytes(build.genesis_hex)))).toBe(build.chain_id);
+    }
+    expect(builds[0]?.chain_id).not.toBe(builds[1]?.chain_id);
+  });
+});
+
+describe('golden vectors: signed transactions', () => {
+  it.each(signedVectors.map((v) => [v.name, v] as const))('%s encodes to the node bytes', (_, v) => {
+    const tx = transactionFromFields(v['fields'] as Record<string, unknown>);
+    expect(bytesToHex(encodeTransaction(tx))).toBe(v['tx_hex']);
+    expect(transactionId(tx)).toBe(v['tx_id']);
+    const bytes = encodeSignedTx({ tx, signature: v['signature_hex'] as string });
+    expect(bytesToHex(bytes)).toBe(v['bytes_hex']);
+    expect(bytes.length).toBe(v['length']);
+    expect(signedTxLength(tx.body.type)).toBe(v['length']);
+  });
+
+  it.each(signedVectors.map((v) => [v.name, v] as const))('%s decodes to its fields and re-encodes', (_, v) => {
+    const bytes = hexToBytes(v['bytes_hex'] as string);
+    const decoded = decodeSignedTx(bytes, TEN_KINDS);
+    expect(decoded.tx).toEqual(transactionFromFields(v['fields'] as Record<string, unknown>));
+    expect(decoded.signature).toBe(v['signature_hex']);
+    expect(encodeSignedTx(decoded)).toEqual(bytes);
+  });
+
+  it.each(signedVectors.map((v) => [v.name, v] as const))(
+    '%s is signed over the cerebral:tx:v2 digest, which is the transaction id',
+    (_, v) => {
+      const seed = hexToBytes(v['signing_seed'] as string);
+      const fields = v['fields'] as Record<string, unknown>;
+      expect(bytesToHex(ed25519PublicKey(seed))).toBe(fields['signer']);
+      const digest = domainHash(TX_TAG, hexToBytes(v['tx_hex'] as string));
+      expect(bytesToHex(digest)).toBe(v['tx_id']);
+      // Ed25519 is deterministic, so signing the digest reproduces the node's signature.
+      expect(bytesToHex(ed25519Sign(seed, digest))).toBe(v['signature_hex']);
+    },
+  );
+});
+
+describe('golden vectors: chain binding', () => {
+  const v = signedVectors.find((x) => x.name === 'tx_instant_payment');
+  if (!v) {
+    throw new Error('tx_instant_payment vector missing');
+  }
+  const tx = transactionFromFields(v['fields'] as Record<string, unknown>);
+  const signer = hexToBytes(tx.signer);
+  const signature = hexToBytes(v['signature_hex'] as string);
+  const otherChain = 'ee'.repeat(32);
+
+  it('a transfer signed for one chain_id verifies on that chain', () => {
+    expect(ed25519Verify(signer, hexToBytes(transactionId(tx)), signature)).toBe(true);
+  });
+
+  it('a transfer signed for one chain_id fails verification on another', () => {
+    const moved = { ...tx, chainId: otherChain };
+    expect(transactionId(moved)).not.toBe(transactionId(tx));
+    expect(ed25519Verify(signer, hexToBytes(transactionId(moved)), signature)).toBe(false);
+  });
+
+  it('the decoder refuses a transaction for another chain with wrong_chain', () => {
+    const bytes = hexToBytes(v['bytes_hex'] as string);
+    expect(refusalReason(() => decodeSignedTx(bytes, { chainId: otherChain }))).toBe('wrong_chain');
+    expect(refusalReason(() => decodeSignedTx(bytes, { chainId: transactions.chain_id }))).toBeUndefined();
+  });
+});
+
+describe('golden vectors: refused transactions', () => {
+  it.each(refusedVectors.map((v) => [v.name, v] as const))('%s is refused with its reason', (name, v) => {
+    const bytes = hexToBytes(v['bytes_hex'] as string);
+    const rules = v['reason'] === 'kind_not_enabled' || TEN_KIND_VECTORS.has(name) ? TEN_KINDS : ONE_KIND;
+    if (v['reason'] === 'signature_invalid') {
+      // The bytes decode; rule G6 refuses them. The SDK has no verifier, so the
+      // test plays the node: the signature fails for the decoded transaction.
+      const decoded = decodeSignedTx(bytes, rules);
+      const ok = ed25519Verify(
+        hexToBytes(decoded.tx.signer),
+        hexToBytes(transactionId(decoded.tx)),
+        hexToBytes(decoded.signature),
+      );
+      expect(ok).toBe(false);
+      return;
+    }
+    expect(refusalReason(() => decodeSignedTx(bytes, rules))).toBe(v['reason']);
+  });
+});
+
+describe('golden vectors: transaction list framing', () => {
+  const v = transactions.vectors.find((x) => x.name === 'block_payload_v2_mixed_kinds');
+
+  it('splits into transactions of the fixed length of each kind', () => {
+    if (!v) {
+      throw new Error('block_payload_v2_mixed_kinds vector missing');
+    }
+    const list = hexToBytes(v['transaction_list_hex'] as string);
+    const offsets = v['offsets'] as number[];
+    const count = new Reader(list).u64('count');
+    expect(count).toBe(BigInt(offsets.length));
+    const kinds: string[] = [];
+    let at = 8;
+    for (const offset of offsets) {
+      expect(at).toBe(offset);
+      const kind = KIND_NAME.get(list[offset + 34] as number) as TxKindName;
+      const end = offset + signedTxLength(kind);
+      const tx = decodeSignedTx(list.slice(offset, end));
+      expect(encodeSignedTx(tx)).toEqual(list.slice(offset, end));
+      kinds.push(tx.tx.body.type);
+      at = end;
+    }
+    expect(at).toBe(list.length);
+    expect(kinds).toEqual(['MandateCancel', 'MandateCreate', 'InstantPayment']);
+  });
+});
+
+describe('golden vectors: salted reference', () => {
+  it('matches rule PD3 under cerebral:reference:v1', () => {
+    const v = state.vectors.find((x) => x.name === 'reference_salted_hash');
+    expect(v).toBeDefined();
+    expect(saltedReference(v?.['salt'] as string, v?.['text'] as string)).toBe(v?.['reference']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Primitives.
+// ---------------------------------------------------------------------------
 
 describe('hex helpers', () => {
   it('round-trips bytes to hex and back', () => {
@@ -37,7 +286,7 @@ describe('hex helpers', () => {
 
 describe('decodeAddress', () => {
   it('accepts a 32-byte address', () => {
-    expect(decodeAddress(ADDR_A, 'from')).toHaveLength(32);
+    expect(decodeAddress('01'.repeat(32), 'from')).toHaveLength(32);
   });
 
   it('rejects a wrong-length address naming the field', () => {
@@ -53,65 +302,53 @@ describe('decodeAddress', () => {
   });
 });
 
-describe('canonicalTransferBytes', () => {
-  const intent: TransferIntent = { from: ADDR_A, to: ADDR_B, amount: '500', nonce: 0 };
-
-  it('produces exactly 88 bytes', () => {
-    expect(canonicalTransferBytes(intent)).toHaveLength(88);
+describe('Writer and Reader', () => {
+  it('write fixed-width little-endian integers', () => {
+    const w = new Writer();
+    w.u16(2);
+    w.u64(1n);
+    w.u128(500n);
+    expect(bytesToHex(w.bytes())).toBe('0200' + '01' + '00'.repeat(7) + 'f401' + '00'.repeat(14));
+    const r = new Reader(w.bytes());
+    expect(r.u16('a')).toBe(2);
+    expect(r.u64('b')).toBe(1n);
+    expect(r.u128('c')).toBe(500n);
+    r.finish('value');
   });
 
-  it('matches the known layout from || to || amount(u128 LE) || nonce(u64 LE)', () => {
-    // amount 500 = 0x01F4 -> little-endian first bytes f4 01, then padding.
-    const expected = ADDR_A + ADDR_B + 'f401' + '00'.repeat(14) + '00'.repeat(8);
-    expect(bytesToHex(canonicalTransferBytes(intent))).toBe(expected);
+  it('round-trip the u64 and u128 maxima', () => {
+    const w = new Writer();
+    w.u64((1n << 64n) - 1n);
+    w.u128((1n << 128n) - 1n);
+    expect(bytesToHex(w.bytes())).toBe('ff'.repeat(24));
+    const r = new Reader(w.bytes());
+    expect(r.u64('a')).toBe((1n << 64n) - 1n);
+    expect(r.u128('b')).toBe((1n << 128n) - 1n);
   });
 
-  it('encodes a u128 amount beyond the JS safe-integer range without loss', () => {
-    const u128Max = (2n ** 128n - 1n).toString();
-    const bytes = canonicalTransferBytes({ ...intent, amount: u128Max });
-    // amount occupies bytes 64..80 and must be all 0xff.
-    expect(bytesToHex(bytes.slice(64, 80))).toBe('ff'.repeat(16));
+  it('refuse a value that does not fit its width', () => {
+    expect(() => new Writer().u64(1n << 64n)).toThrow(RangeError);
+    expect(() => new Writer().u128(-1n)).toThrow(RangeError);
   });
 
-  it('encodes the nonce little-endian at offset 80', () => {
-    const bytes = canonicalTransferBytes({ ...intent, nonce: 1 });
-    expect(bytesToHex(bytes.slice(80, 88))).toBe('01' + '00'.repeat(7));
+  it('refuse to read past the end', () => {
+    expect(() => new Reader(new Uint8Array(7)).u64('nonce')).toThrow(DecodeError);
   });
 
-  it('rejects an amount above u128 max', () => {
-    const tooBig = (2n ** 128n).toString();
-    expect(() => canonicalTransferBytes({ ...intent, amount: tooBig })).toThrowError(/maximum/);
+  it('refuse trailing bytes at finish', () => {
+    const r = new Reader(new Uint8Array(3));
+    r.u16('a');
+    expect(() => r.finish('value')).toThrowError(/trailing_bytes/);
   });
 
-  it('rejects a non-integer nonce', () => {
-    expect(() => canonicalTransferBytes({ ...intent, nonce: 1.5 })).toThrowError(/non-negative integer/);
-  });
-
-  it('rejects a non-decimal amount', () => {
-    expect(() => canonicalTransferBytes({ ...intent, amount: '0x10' })).toThrowError(/decimal integer/);
-  });
-});
-
-describe('encodeSignedTransfer', () => {
-  const intent: TransferIntent = { from: ADDR_A, to: ADDR_B, amount: '500', nonce: 0 };
-
-  it('produces exactly 184 bytes: transfer(88) || signer(32) || signature(64)', () => {
-    const bytes = encodeSignedTransfer({ intent, signer: SIGNER, signature: SIGNATURE });
-    expect(bytes).toHaveLength(184);
-    expect(bytesToHex(bytes.slice(0, 88))).toBe(bytesToHex(canonicalTransferBytes(intent)));
-    expect(bytesToHex(bytes.slice(88, 120))).toBe(SIGNER);
-    expect(bytesToHex(bytes.slice(120, 184))).toBe(SIGNATURE);
-  });
-
-  it('rejects a signature that is not 64 bytes', () => {
-    expect(() =>
-      encodeSignedTransfer({ intent, signer: SIGNER, signature: 'cd'.repeat(63) }),
-    ).toThrowError(/64-byte/);
-  });
-
-  it('rejects a signer that is not 32 bytes', () => {
-    expect(() =>
-      encodeSignedTransfer({ intent, signer: 'ab'.repeat(31), signature: SIGNATURE }),
-    ).toThrowError(/signer/);
+  it('accept scheme 0, refuse scheme 1 as disabled and any other scheme as unknown', () => {
+    const key = new Uint8Array(33);
+    expect(new Reader(key).ed25519Key('signer')).toHaveLength(32);
+    key[0] = 1;
+    expect(() => new Reader(key).ed25519Key('signer')).toThrowError(/scheme_disabled/);
+    for (const scheme of [2, 0x7f, 0xff]) {
+      key[0] = scheme;
+      expect(() => new Reader(key).ed25519Key('signer')).toThrowError(/scheme_unknown/);
+    }
   });
 });

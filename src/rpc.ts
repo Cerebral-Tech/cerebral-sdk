@@ -48,7 +48,13 @@ export interface RpcCallOptions {
  * they signal a bug in how the transfer was built, not a transfer the caller
  * can retry with different inputs.
  */
-const MALFORMED_SUBMIT_REASONS = new Set(['bad_tx_hex', 'bad_tx_bincode', 'bad_account_hex']);
+const MALFORMED_SUBMIT_REASONS = new Set(['bad_tx_hex', 'bad_tx_encoding', 'unknown_kind', 'bad_account_hex']);
+
+/**
+ * Node rejection reason for a transaction signed for another network. It is
+ * a configuration fault of the client, so it is thrown with its own message.
+ */
+const WRONG_CHAIN_REASON = 'wrong_chain';
 
 /** JSON-RPC 2.0 envelope returned by the enclave `/rpc` endpoint. */
 interface RpcEnvelope {
@@ -137,7 +143,7 @@ export class RpcTransport {
   }
 
   /**
-   * Submit a hex-encoded signed transfer (`POST /v1/submit_tx`).
+   * Submit a hex-encoded signed transaction (`POST /v1/submit_tx`).
    *
    * A node that admits the transfer returns `accepted: true` and the mempool
    * size. A business-rule rejection (for example `nonce_too_low` or
@@ -145,7 +151,7 @@ export class RpcTransport {
    * request (bad hex or bad encoding) throws, because it signals a bug in how
    * the transfer was built.
    *
-   * @param txHex Hex-encoded canonical signed transfer.
+   * @param txHex Hex-encoded signed transaction.
    * @returns A receipt describing acceptance or rejection.
    * @throws {CerebralError} on transport failure, timeout, malformed input, or an unexpected status.
    */
@@ -172,6 +178,13 @@ export class RpcTransport {
       const body = parseJsonOrUndefined(text);
       const reason = typeof body?.['reason'] === 'string' ? (body['reason'] as string) : undefined;
       const detail = typeof body?.['detail'] === 'string' ? (body['detail'] as string) : undefined;
+      if (reason === WRONG_CHAIN_REASON) {
+        throw new CerebralError(
+          CerebralErrorCode.InvalidArgument,
+          `The node refused the transaction because it was signed for another network (wrong_chain). Set chainId in CerebralClientOptions to this network's chain identifier and sign again. Detail: ${detail ?? 'none'}.`,
+          { details: { reason, detail, httpStatus: 400 } },
+        );
+      }
       if (reason && MALFORMED_SUBMIT_REASONS.has(reason)) {
         throw new CerebralError(
           CerebralErrorCode.InvalidArgument,

@@ -48,5 +48,8 @@
     "enclave",
     "fintech",
     "react-native"
-  ]
+  ],
+  "dependencies": {
+    "@noble/hashes": "^1.8.0"
+  }
 }

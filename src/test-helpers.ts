@@ -5,6 +5,7 @@
  * reachable from `index.ts`, and this file is imported solely by `*.test.ts`.
  */
 
+import { createPrivateKey, createPublicKey, sign as nodeSign, verify as nodeVerify } from 'node:crypto';
 import type { FetchLike, HttpRequestInit, HttpResponse, WebSocketLike } from './types.js';
 
 /** Build an {@link HttpResponse} from a status and a JSON-serialisable body. */
@@ -115,4 +116,31 @@ export class FakeWebSocket implements WebSocketLike {
   sentFrames(): Array<{ op: string; kind: string }> {
     return this.sent.map((raw) => JSON.parse(raw));
   }
+}
+
+/**
+ * Test-only Ed25519 over `node:crypto`. The SDK never signs; these stand in
+ * for the enclave and for the node's verifier in tests.
+ */
+
+const PKCS8_ED25519_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
+const SPKI_ED25519_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+
+/** Sign `message` with the Ed25519 secret key `seed` (32 bytes). */
+export function ed25519Sign(seed: Uint8Array, message: Uint8Array): Uint8Array {
+  const key = createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, seed]), format: 'der', type: 'pkcs8' });
+  return new Uint8Array(nodeSign(null, message, key));
+}
+
+/** The Ed25519 public key of the secret key `seed`. */
+export function ed25519PublicKey(seed: Uint8Array): Uint8Array {
+  const key = createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, seed]), format: 'der', type: 'pkcs8' });
+  const spki = createPublicKey(key).export({ format: 'der', type: 'spki' });
+  return new Uint8Array(spki.subarray(spki.length - 32));
+}
+
+/** Verify an Ed25519 signature over `message` for the 32-byte public key. */
+export function ed25519Verify(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
+  const key = createPublicKey({ key: Buffer.concat([SPKI_ED25519_PREFIX, publicKey]), format: 'der', type: 'spki' });
+  return nodeVerify(null, message, key, signature);
 }
