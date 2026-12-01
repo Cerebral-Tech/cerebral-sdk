@@ -4,7 +4,8 @@ React Native starter that demonstrates `@cerebral/sdk`.
 
 `App.tsx` shows the client lifecycle end to end:
 
-- Construct a `CerebralClient` with a platform attestation provider.
+- Construct a `CerebralClient` with the network's chain identifier and a
+  platform attestation provider.
 - Read chain status and account balance (reads need no signing capability).
 - Sign and submit a transfer through the device-local enclave.
 - Subscribe to `block.committed` events and refresh the height as blocks arrive.
@@ -23,8 +24,9 @@ a device you need two pieces that are specific to your app and platform:
   enclave challenge. Without it, reads work but signing fails with a
   `platform_unsupported` error.
 
-The account addresses in `App.tsx` are placeholders. A real app obtains them
-during enrollment.
+The account addresses and the chain identifier in `App.tsx` are placeholders. A
+real app obtains the addresses during enrollment and the chain identifier from
+the operator of the network it transacts on.
 
 ## Dependencies
 

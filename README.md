@@ -26,6 +26,9 @@ import { CerebralClient } from '@cerebral/sdk';
 import { myPlatformAttestation } from './attestation'; // app-supplied, see below
 
 const cerebral = new CerebralClient({
+  // The chain identifier of the network (see "Chain identifier" below).
+  // Required before any transfer is signed.
+  chainId: 'd2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351',
   // Defaults point at the standard loopback enclave endpoints.
   // Supply enclaveCertFingerprint in production to pin the enclave identity.
   enclaveCertFingerprint: 'abcdef0123...',
@@ -65,9 +68,26 @@ batching), split the step:
 
 ```typescript
 const signed = await cerebral.signTransfer({ from, to, amount: '1000000', nonce });
-// signed.raw is the hex-encoded canonical transaction the node accepts.
+// signed.raw is the hex-encoded signed transaction the node accepts.
+// signed.txId is its transaction id, the digest the enclave signed.
 const receipt = await cerebral.submitTx(signed);
 ```
+
+A transfer is an `InstantPayment` (kind `0x01` of cerebral-node ADR-011), final
+at commit. Pass `reference` (32 bytes, hex) to attach a payment reference; to
+bind an invoice number without publishing it, use
+`saltedReference(salt, 'INV-2026-0042')` with 16 random bytes of salt you keep.
+
+### Chain identifier
+
+Every transaction binds the chain identifier of the network it is for, so a
+transaction signed for one network is refused on another with `wrong_chain`.
+The chain identifier is the hash of the network's genesis file under
+`cerebral:genesis:v1`, 32 bytes. `cerebral-validator genesis build` prints it
+when the operator builds the file, and the node prints it at start. The node
+does not report it over REST or JSON-RPC yet, so configure it from the value the
+network operator publishes. Reads work without it; `signTransfer` and
+`transfer` fail with `invalid_argument` until it is set.
 
 ### Platform attestation
 
@@ -127,6 +147,31 @@ enforce.
 
 The SDK does not hold private keys. The enclave verifies the calling app's platform signature (Android package signature or iOS code-signing identity) before granting capability scopes. See [docs/adr/adr-003-sdk-signed-handshake.md](./docs/adr/adr-003-sdk-signed-handshake.md).
 
+## Transaction format
+
+The SDK encodes the signed transaction layout of cerebral-node ADR-011 under
+the format revision of ADR-010, byte for byte:
+
+```text
+version u16 = 2 | chain_id [32] | kind u8 | signer (scheme u8, key [32]) |
+nonce u64 | body (fixed length per kind) | signature (scheme u8, 64 bytes)
+```
+
+Integers are little-endian. Scheme `0` is Ed25519; scheme `1` (P-256) is
+assigned and refused until a genesis file enables it. The enclave signs
+`SHA-256("cerebral:tx:v2" || 0x00 || bytes before the signature)`, and that
+digest is the transaction id. Every kind encodes and decodes through
+`encodeTransaction`, `encodeSignedTx` and `decodeSignedTx`; the node applies
+`InstantPayment` only, and its genesis file enables no other kind yet.
+`decodeSignedTx` refuses what the node refuses before it checks the signature,
+with the node's reason code (`bad_tx_encoding`, `unknown_kind`,
+`kind_not_enabled`, `wrong_chain`, `signature_invalid`).
+
+The golden vectors of cerebral-node are vendored in `vectors/node/`, pinned to
+the commit in `vectors/SOURCE`, and `src/codec.test.ts` checks the encoder and
+decoder against them. See [`vectors/README.md`](./vectors/README.md) to refresh
+them.
+
 ## Examples
 
 A React Native starter lives under [`examples/fintech-sample-app/`](./examples/fintech-sample-app/). It shows the client lifecycle end to end: construction, reading chain state, signing and submitting a transfer through the enclave, and subscribing to block events. Running it against a device needs a Cerebral enclave on that device plus an app-supplied platform attestation module.
@@ -136,7 +181,9 @@ A React Native starter lives under [`examples/fintech-sample-app/`](./examples/f
 ```bash
 npm run build        # dual CJS + ESM build via tsup
 npm run typecheck    # tsc --noEmit
-npm run test         # vitest
+npm run test         # vitest, including the golden vectors
+scripts/refresh-vectors.sh <cerebral-node checkout> [<commit>]   # re-vendor the vectors
+scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the pinned commit
 ```
 
 ## License

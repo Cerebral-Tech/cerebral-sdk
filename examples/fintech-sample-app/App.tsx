@@ -31,7 +31,12 @@ const attestationProvider: AttestationProvider = {
   },
 };
 
-const cerebral = new CerebralClient({ attestation: attestationProvider });
+// The chain identifier of the network this app transacts on: the hash of the
+// network's genesis file, published by its operator. A transaction signed for
+// another network is refused with `wrong_chain`. Placeholder value.
+const CHAIN_ID = '00'.repeat(32);
+
+const cerebral = new CerebralClient({ chainId: CHAIN_ID, attestation: attestationProvider });
 
 // These addresses come from enrollment in a real app. They are placeholders.
 const MY_ADDRESS = '00'.repeat(32);

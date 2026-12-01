@@ -43,18 +43,23 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 
 ## Checks
 
-Last run on 2026-11-30 against `main` at `d63e00c`. The repository has no CI workflow on `main`.
+Last run on 2026-12-01 against branch `atticus/sdk-codec-v2` (codec v2 of cerebral-node ADR-010 and ADR-011). `.github/workflows/ci.yml` runs the first four rows; `lint.yml` runs shellcheck and actionlint.
 
-| Check | Command | Result on 2026-11-30 |
+| Check | Command | Result on 2026-12-01 |
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 63 tests in 6 files |
+| Tests | `npm test` | pass, 147 tests in 7 files, golden vectors included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
-
-Open pull request https://github.com/Cerebral-Tech/cerebral-sdk/pull/2 adds CI and changes `package.json`. Update this block when it merges.
+| Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
+| Shell lint | `shellcheck -x scripts/refresh-vectors.sh` | pass |
+| Vectors | `scripts/refresh-vectors.sh --check <cerebral-node checkout>` | pass at the commit in `vectors/SOURCE` |
 
 There is nothing to boot: the SDK needs an enclave on the device, which is not built yet. `examples/fintech-sample-app/` shows the intended use.
+
+## Golden vectors
+
+`vectors/node/` is a verbatim copy of cerebral-node's golden vectors, pinned in `vectors/SOURCE` and checksummed in `vectors/SHA256SUMS`. Never edit it by hand; refresh it with `scripts/refresh-vectors.sh` after a format change lands in cerebral-node (see `vectors/README.md`).
 
 ## Milestones
 
