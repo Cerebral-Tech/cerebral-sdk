@@ -512,6 +512,73 @@ function verifyEd25519Strict(signature: Uint8Array, message: Uint8Array, publicK
   return equalBytes(expected.toBytes(), rBytes);
 }
 
+/** Why an address cannot receive funds, in the order the node checks a key. */
+export type UnspendableAddressReason = 'not_a_point' | 'non_canonical' | 'small_order';
+
+const UNSPENDABLE_ADDRESS: Record<UnspendableAddressReason, string> = {
+  not_a_point: 'it is not an Ed25519 point (most often a typo or a truncated copy)',
+  non_canonical: 'it encodes its point non-canonically (y at or above the field prime, or the sign bit set on x = 0)',
+  small_order: 'it is a point of small order, such as the all-zero or the identity placeholder',
+};
+
+/**
+ * Check that `address` can receive funds that someone can later spend, and
+ * return it as lowercase hex.
+ *
+ * The node verifies every signature under a strict rule (cerebral-node
+ * ADR-010 note 17): a key must be a canonically encoded Ed25519 point of large
+ * order. The node still accepts a payment to any 32 bytes, but funds sent to an
+ * address that fails the rule can never be spent, because no key signs for it.
+ * This check refuses such an address before signing. It never refuses a
+ * spendable address: every key an enclave derives passes it.
+ *
+ * @param address The receiving address, 32-byte hex.
+ * @param label   Field name used in error messages, such as `to` or `payee`.
+ * @param scheme  The account scheme of the address (0, Ed25519, the only one enabled).
+ * @throws {CerebralError} `invalid_argument` naming the reason in the message, with
+ *   `details.reason` set to an {@link UnspendableAddressReason}, or for a scheme
+ *   this SDK cannot check.
+ */
+export function checkReceivingAddress(address: Address, label: string, scheme: number = SCHEME_ED25519): Address {
+  if (scheme === SCHEME_P256) {
+    throw CerebralError.invalidArgument(
+      `${label} is a scheme 1 (P-256) account, which no network enables yet; send to a scheme 0 (Ed25519) address.`,
+    );
+  }
+  if (scheme !== SCHEME_ED25519) {
+    throw CerebralError.invalidArgument(`${label} has account scheme ${scheme}, which is not assigned.`);
+  }
+  const bytes = fixedBytes(address, 32, label);
+  const reason = ed25519AddressProblem(bytes);
+  const hex = bytesToHex(bytes);
+  if (reason !== undefined) {
+    throw new CerebralError(
+      CerebralErrorCode.InvalidArgument,
+      `${label} ${hex} cannot receive funds: ${UNSPENDABLE_ADDRESS[reason]}. No key can sign for it under the network's verification rule, so a payment there could never be spent. Use the address the recipient enrolled.`,
+      { details: { reason } },
+    );
+  }
+  return hex;
+}
+
+/** The node's key checks of `VerifyingKey::from_bytes`, in its order. */
+function ed25519AddressProblem(bytes: Uint8Array): UnspendableAddressReason | undefined {
+  let point;
+  try {
+    // ZIP 215 decoding accepts a non-canonical y, so the next check can name it.
+    point = ed25519.Point.fromBytes(bytes, true);
+  } catch {
+    return 'not_a_point';
+  }
+  if (!equalBytes(point.toBytes(), bytes)) {
+    return 'non_canonical';
+  }
+  if (point.isSmallOrder()) {
+    return 'small_order';
+  }
+  return undefined;
+}
+
 /**
  * The {@link SignedTransaction} view of a signed `InstantPayment`, the shape
  * `signTransfer` returns.

@@ -23,6 +23,7 @@ import {
   encodeTransaction,
   toSignedTransaction,
   verifySignedTx,
+  checkReceivingAddress,
   type SignedTx,
   type Transaction,
 } from './tx.js';
@@ -258,7 +259,8 @@ export class CerebralClient {
       );
     }
     const from = normaliseAddress(intent.from, 'from');
-    const to = normaliseAddress(intent.to, 'to');
+    // Funds sent to an address no key can sign for are lost for good.
+    const to = checkReceivingAddress(normaliseAddress(intent.to, 'to'), 'to');
     if (from === to) {
       throw CerebralError.invalidArgument('A transfer must have different from and to addresses.');
     }

@@ -29,6 +29,7 @@ export {
   saltedReference,
   randomReference,
   verifySignedTx,
+  checkReceivingAddress,
   serialiseSignedTransaction,
   deserialiseSignedTransaction,
 } from './tx.js';
@@ -38,6 +39,7 @@ export type {
   TxBody,
   TxKindName,
   TxRules,
+  UnspendableAddressReason,
   TxRefusalReason,
   SaltedReference,
   InstantPaymentBody,
