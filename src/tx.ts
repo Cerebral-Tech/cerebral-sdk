@@ -344,10 +344,14 @@ export function encodeSignedTx(signed: SignedTx): Uint8Array {
  * - `unknown_kind`: a kind tag with no assigned kind.
  * - `kind_not_enabled`: with `rules.enabledKinds`, a kind left out.
  * - `wrong_chain`: with `rules.chainId`, another chain identifier.
- * - `signature_invalid`: a signature of scheme 1, which cannot match the
- *   signer's scheme 0.
+ * - `signature_invalid`: a signature scheme byte of 1, which cannot match the
+ *   signer's scheme 0 (rule G6). The node judges this byte after the chain
+ *   identifier, so a transaction for another chain is `wrong_chain` first.
+ *   Both signature schemes are 64 bytes, so the byte never changes the
+ *   length check.
  *
- * The decoder does not verify the signature itself (rule G6).
+ * The decoder does not verify the signature itself; {@link verifySignedTx}
+ * runs the rest of rule G6.
  *
  * @param bytes The signed transaction bytes.
  * @param rules Optional chain identifier and enabled kinds to check.
@@ -379,8 +383,9 @@ export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx
     throw refused('bad_tx_encoding', `a ${kind} has ${expected} bytes, the input has ${bytes.length}`);
   }
   let signed: SignedTx;
+  let signatureScheme: number;
   try {
-    signed = readSignedTx(new Reader(bytes), kind);
+    ({ signed, signatureScheme } = readSignedTx(new Reader(bytes), kind));
   } catch (error) {
     if (error instanceof DecodeError) {
       throw refused('bad_tx_encoding', error.message);
@@ -393,6 +398,11 @@ export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx
     if (signed.tx.chainId !== want) {
       throw refused('wrong_chain', `the transaction is for chain ${signed.tx.chainId}, not ${want}`);
     }
+  }
+  // Rule G6, the scheme byte: the signature's scheme must equal the signer's,
+  // which is scheme 0 for every account this SDK reads.
+  if (signatureScheme !== SCHEME_ED25519) {
+    throw refused('signature_invalid', `a scheme ${signatureScheme} signature cannot match a scheme 0 signer`);
   }
   return signed;
 }
@@ -700,7 +710,12 @@ function writeTransaction(w: Writer, tx: Transaction): void {
   }
 }
 
-function readSignedTx(r: Reader, kind: TxKindName): SignedTx {
+/**
+ * Read the fields and the signature, keeping the signature's scheme byte for
+ * rule G6. An unassigned scheme byte fails a decode check (rule G4); scheme 0
+ * and scheme 1 are both 64 bytes and are judged after rule G5.
+ */
+function readSignedTx(r: Reader, kind: TxKindName): { signed: SignedTx; signatureScheme: number } {
   r.u16('transaction version');
   const chainId = bytesToHex(r.take(32, 'chain id'));
   r.u8('transaction kind');
@@ -724,19 +739,13 @@ function readSignedTx(r: Reader, kind: TxKindName): SignedTx {
         break;
     }
   }
-  // The signature scheme must equal the signer's. An unknown scheme fails a
-  // decode check; scheme 1 is assigned and differs from the signer's scheme 0.
-  const scheme = r.u8('signature scheme');
-  if (scheme === SCHEME_P256) {
-    r.take(64, 'signature');
-    throw refused('signature_invalid', 'a scheme 1 signature cannot match a scheme 0 signer');
-  }
-  if (scheme !== SCHEME_ED25519) {
+  const signatureScheme = r.u8('signature scheme');
+  if (signatureScheme !== SCHEME_ED25519 && signatureScheme !== SCHEME_P256) {
     throw new DecodeError('scheme_unknown', 'signature scheme');
   }
   const signature = bytesToHex(r.take(64, 'signature'));
   r.finish('signed transaction');
-  return { tx: { chainId, signer, nonce, body: body as unknown as TxBody }, signature };
+  return { signed: { tx: { chainId, signer, nonce, body: body as unknown as TxBody }, signature }, signatureScheme };
 }
 
 function refused(reason: TxRefusalReason, detail: string): CerebralError {

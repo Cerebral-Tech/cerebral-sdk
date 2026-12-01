@@ -131,7 +131,7 @@ describe('vendored golden vectors', () => {
       expect(file.format).toBe('cerebral-golden-vectors/1');
     }
     expect(signedVectors.length).toBe(12);
-    expect(refusedVectors.length).toBe(13);
+    expect(refusedVectors.length).toBe(15);
     expect(signatures.chain_id).toBe(transactions.chain_id);
     expect(signatures.vectors.length).toBe(8);
   });
@@ -215,11 +215,44 @@ describe('golden vectors: refused transactions', () => {
     const bytes = hexToBytes(v['bytes_hex'] as string);
     const rules = v['reason'] === 'kind_not_enabled' || TEN_KIND_VECTORS.has(name) ? TEN_KINDS : ONE_KIND;
     if (v['reason'] === 'signature_invalid') {
-      // The bytes decode; rule G6 refuses them, as verifySignedTx does.
+      // Rule G6: the decoder refuses a signature scheme byte other than the
+      // signer's, and verifySignedTx refuses a signature that fails to verify.
+      const atDecode = refusalReason(() => decodeSignedTx(bytes, rules));
+      if (atDecode !== undefined) {
+        expect(atDecode, name).toBe('signature_invalid');
+        return;
+      }
       expect(verifySignedTx(decodeSignedTx(bytes, rules))).toBe(false);
       return;
     }
     expect(refusalReason(() => decodeSignedTx(bytes, rules))).toBe(v['reason']);
+  });
+});
+
+describe('golden vectors: signature scheme byte', () => {
+  // A scheme 0 payment with its signature scheme byte rewritten to 1, on the
+  // vectors' chain and on another (ADR-011 rule G6, judged after G5).
+  const find = (name: string) => {
+    const v = refusedVectors.find((x) => x.name === name);
+    if (!v) {
+      throw new Error(`${name} vector missing`);
+    }
+    return hexToBytes(v['bytes_hex'] as string);
+  };
+
+  it('tx_refused_signature_scheme_1 decodes past G4 and is refused at G6', () => {
+    const bytes = find('tx_refused_signature_scheme_1');
+    expect(bytes[bytes.length - 65]).toBe(1);
+    expect(refusalReason(() => decodeSignedTx(bytes, ONE_KIND))).toBe('signature_invalid');
+    expect(refusalReason(() => decodeSignedTx(bytes))).toBe('signature_invalid');
+  });
+
+  it('tx_refused_signature_scheme_1_wrong_chain is refused at G5 before G6', () => {
+    const bytes = find('tx_refused_signature_scheme_1_wrong_chain');
+    expect(bytes[bytes.length - 65]).toBe(1);
+    expect(refusalReason(() => decodeSignedTx(bytes, ONE_KIND))).toBe('wrong_chain');
+    // Without a chain to check, the scheme byte is what refuses it.
+    expect(refusalReason(() => decodeSignedTx(bytes))).toBe('signature_invalid');
   });
 });
 
