@@ -209,7 +209,7 @@ describe('commit certificate, its form', () => {
     expect(refusal(() => decodeCommitCertificate(bytes))?.reason).toBe('bad_block_encoding');
   });
 
-  it.fails('refuses signers out of index order or with an index twice, decoding and encoding', () => {
+  it.fails('c1_refuses signers out of index order or with an index twice, decoding and encoding', () => {
     const swapped = { ...CERT(), signers: [CERT().signers[1], CERT().signers[0]] } as CommitCertificate;
     const twice = { ...CERT(), signers: [CERT().signers[0], CERT().signers[0]] } as CommitCertificate;
     expect(() => encodeCommitCertificate(swapped)).toThrow(CerebralError);
@@ -358,12 +358,12 @@ describe('committed block, read and verified', () => {
     expect(refusal(() => decodeCommittedBlock(new Uint8Array([...bytes, 9]), NETWORK))?.reason).toBe('bad_block_encoding');
   });
 
-  it.fails('refuses a block whose certificate fails, with the certificate reason', () => {
+  it.fails('c2_q1_refuses a block whose certificate fails, with the certificate reason', () => {
     const bytes = encodeCommittedBlock(committedOf(BLOCK(), [0, 1]));
     expect(refusal(() => decodeCommittedBlock(bytes, NETWORK))?.reason).toBe('no_quorum');
   });
 
-  it.fails("g3_g5_refuses a payload transaction of another chain or of a kind the network leaves out, naming its index", () => {
+  it.fails("b3_b5_g3_g5_g12_refuses a payload transaction of another chain or of a kind the network leaves out, naming its index", () => {
     const foreign: SignedTx = { tx: { ...PAYMENT.tx, chainId: 'ee'.repeat(32) }, signature: PAYMENT.signature };
     const block: Block = { ...BLOCK(), payload: payloadOf(7n, [PAYMENT, foreign]) };
     expect(refusal(() => decodeCommittedBlock(encodeCommittedBlock(committedOf(block)), NETWORK))).toMatchObject({
@@ -377,7 +377,7 @@ describe('committed block, read and verified', () => {
     });
   });
 
-  it.fails('g6_refuses a payload transaction whose own signature does not verify, though its certificate passes (rule G6, a second check)', () => {
+  it.fails('b5_g6_g12_refuses a payload transaction whose own signature does not verify, though its certificate passes (rule G6, a second check)', () => {
     const flipped = `${PAYMENT.signature.slice(0, 2) === '00' ? '01' : '00'}${PAYMENT.signature.slice(2)}`;
     const forged: SignedTx = { tx: PAYMENT.tx, signature: flipped };
     const block: Block = { ...BLOCK(), payload: payloadOf(7n, [PAYMENT, forged]) };
@@ -468,7 +468,7 @@ describe('block sync', () => {
     });
   });
 
-  it.fails('a response holding one block whose certificate fails is refused whole', () => {
+  it.fails('c2_q1_a response holding one block whose certificate fails is refused whole', () => {
     const bytes = encodeBlockResponse({ blocks: [COMMITTED(), committedOf({ ...BLOCK(), parent: blockHash(BLOCK()), height: 8n }, [0])] });
     expect(refusal(() => decodeBlockResponse(bytes, NETWORK, ASKED))?.reason).toBe('no_quorum');
   });
@@ -523,7 +523,7 @@ describe('block payload v2', () => {
     expect(refusal(() => decodeBlockPayload(bytes, RULES))).toMatchObject({ reason: 'bad_block_encoding', index: undefined });
   });
 
-  it.fails('g1_g4_refuses a transaction of version 1 and a list that ends inside a transaction, naming its index', () => {
+  it.fails('b3_b4_g1_g12_refuses a transaction of version 1 and a list that ends inside a transaction, naming its index', () => {
     const oldVersion = encodeBlockPayload(payload);
     oldVersion[2 + 8 + 32 + 8] = 1;
     expect(refusal(() => decodeBlockPayload(oldVersion, RULES))).toMatchObject({ reason: 'bad_tx_encoding', index: 0 });
@@ -532,14 +532,14 @@ describe('block payload v2', () => {
     expect(refusal(() => decodeBlockPayload(cut, RULES))).toMatchObject({ reason: 'bad_tx_encoding', index: 0 });
   });
 
-  it.fails("g1_g2_g3_judges a transaction's version before its kind, in the node's order of rules G1 to G3", () => {
+  it.fails("b3_g1_g2_g3_g12_judges a transaction's version before its kind, in the node's order of rules G1 to G3", () => {
     const both = encodeBlockPayload(payload);
     both[2 + 8 + 32 + 8] = 1;
     both[2 + 8 + 32 + 8 + 34] = 0x50;
     expect(refusal(() => decodeBlockPayload(both, RULES))).toMatchObject({ reason: 'bad_tx_encoding', index: 0 });
   });
 
-  it.fails('g3_g5_checks every transaction against the rules it is given', () => {
+  it.fails('b3_b5_g3_g5_g12_checks every transaction against the rules it is given', () => {
     const bytes = encodeBlockPayload({ ...payload, transactions: [PAYMENT, PAYMENT] });
     expect(refusal(() => decodeBlockPayload(bytes, RULES))).toBeUndefined();
     expect(refusal(() => decodeBlockPayload(bytes, { ...RULES, chainId: 'ee'.repeat(32) }))).toMatchObject({
