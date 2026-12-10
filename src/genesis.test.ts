@@ -160,6 +160,16 @@ describe('networkFromGenesis: input refused before it is read, and each call cou
     expect(atLimit?.message).not.toMatch(/over its limit/);
   });
 
+  it.fails('refuses a file handed over without its chain identifier, before reading it', () => {
+    for (const missing of [undefined, null, ''] as unknown as string[]) {
+      const refused = failure(() => networkFromGenesis(bin, missing));
+      expect(refused?.code).toBe(CerebralErrorCode.InvalidArgument);
+      expect(refused?.message).toMatch(/^chainId /);
+    }
+    // Control: the same file reads under its own identifier.
+    expect(networkFromGenesis(bin, chain).chainId).toBe(chain);
+  });
+
   it.fails('counts each call under genesis: ok, or the refusal by its reason', () => {
     resetMeasurements();
     expect(networkFromGenesis(bin, chain).chainId).toBe(chain);

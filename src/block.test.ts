@@ -73,8 +73,8 @@ const SIX = [0x11, 0x12, 0x13, 0x14, 0x15, 0x16].map(key).sort(byId);
  * A network of test keys. These tests are the certificate check's, so their networks stand in for
  * ones networkFromGenesis read (src/genesis.test.ts holds that rule, on the node's own genesis files).
  */
-function network(keys: Key[], trusts: number[] = keys.map(() => 1), enabledKinds: number[] = [0x01, 0x02]): Network {
-  const made: Network = { chainId: CHAIN, validators: keys.map((k, i) => ({ id: k.id, trust: trusts[i] as number })), enabledKinds };
+function network(keys: Key[], trusts: bigint[] = keys.map(() => 1n), enabledKinds: number[] = [0x01, 0x02]): Network {
+  const made: Network = { chainId: CHAIN, validators: keys.map((k, i) => ({ id: k.id, trust: trusts[i] as bigint })), enabledKinds };
   GENESIS_NETWORKS.add(made);
   return made;
 }
@@ -287,6 +287,16 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
     expect(check(swapped)).toMatchObject({ reason: 'unknown_signer', index: 0 });
   });
 
+  it.fails('c1_c2_refuses a signer index given twice, so one validator never counts twice toward a quorum', () => {
+    // Validator 0's commit given twice beside validator 1's: three entries from two validators, which a
+    // check counting entries would take for three of four.
+    const cert = certify(BLOCK(), FOUR, [0, 1]);
+    const twice = { ...cert, signers: [cert.signers[0], cert.signers[0], cert.signers[1]] } as CommitCertificate;
+    expect(check(twice)).toMatchObject({ reason: 'unknown_signer', index: 0 });
+    // Control: the three validators' own commits pass.
+    expect(check(certify(BLOCK(), FOUR, [0, 1, 2]))).toBeUndefined();
+  });
+
   it.fails('c1_c2_refuses a signature that does not verify, naming its signer', () => {
     const cert = certify(BLOCK(), FOUR, [0, 1, 2]);
     const flipped = cert.signers.map((s, i) => (i === 1 ? { ...s, signature: `${s.signature.slice(0, 2) === '00' ? '01' : '00'}${s.signature.slice(2)}` } : s));
@@ -305,11 +315,11 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
 
   it.fails('c2_q1_weighs the signers by trust, and counts them when every trust is 0', () => {
     // Trust 3, 3, 3, 3 and 1: three signers hold 9 of 13, more than two thirds.
-    const weighted = network(FIVE, [3, 3, 3, 3, 1]);
+    const weighted = network(FIVE, [3n, 3n, 3n, 3n, 1n]);
     expect(check(certify(BLOCK(), FIVE, [0, 1, 2]), weighted)).toBeUndefined();
     expect(check(certify(BLOCK(), FIVE, [0, 1, 4]), weighted)?.reason).toBe('no_quorum');
     // Every trust 0: the count rule, so three of five fall short and four reach it.
-    const counted = network(FIVE, [0, 0, 0, 0, 0]);
+    const counted = network(FIVE, [0n, 0n, 0n, 0n, 0n]);
     expect(check(certify(BLOCK(), FIVE, [0, 1, 2]), counted)?.reason).toBe('no_quorum');
     expect(check(certify(BLOCK(), FIVE, [0, 1, 2, 3]), counted)).toBeUndefined();
   });
@@ -318,9 +328,15 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
     // Six validators of trust 1: four hold 4 of 6, exactly two thirds; five hold more.
     expect(check(certify(BLOCK(), SIX, [0, 1, 2, 3]), network(SIX))?.reason).toBe('no_quorum');
     expect(check(certify(BLOCK(), SIX, [0, 1, 2, 3, 4]), network(SIX))).toBeUndefined();
-    const counted = network(SIX, [0, 0, 0, 0, 0, 0]);
+    const counted = network(SIX, [0n, 0n, 0n, 0n, 0n, 0n]);
     expect(check(certify(BLOCK(), SIX, [0, 1, 2, 3]), counted)?.reason).toBe('no_quorum');
     expect(check(certify(BLOCK(), SIX, [0, 1, 2, 3, 4]), counted)).toBeUndefined();
+    // Trusts above 2^53, held exactly as bigint: four of six at 2^60 hold exactly two thirds, and one unit more
+    // on a signer passes, which a sum in Number rounding 2^60 + 1 down to 2^60 would refuse.
+    const big = network(SIX, SIX.map(() => 2n ** 60n));
+    expect(check(certify(BLOCK(), SIX, [0, 1, 2, 3]), big)?.reason).toBe('no_quorum');
+    const plusOne = network(SIX, SIX.map((_, i) => (i === 0 ? 2n ** 60n + 1n : 2n ** 60n)));
+    expect(check(certify(BLOCK(), SIX, [0, 1, 2, 3]), plusOne)).toBeUndefined();
   });
 
   it.fails('c2_refuses a network whose validator set the node refuses, and one with no rules', () => {
@@ -437,6 +453,9 @@ describe('block sync', () => {
     expect(encodeBlockResponse(read)).toEqual(bytes);
   });
 
+  // The answer rule is the node's for what it serves: BlockRequest::servable_range in cerebral-node
+  // crates/cerebral-state/src/sync.rs, from the first height asked (0 read as 1), heights one after another, and none
+  // past the last asked; the node also stops at its head and at 64 blocks, so an answer may be shorter.
   it.fails('a response must answer its request: the heights from its first, one after another, none above its last', () => {
     const at = (height: bigint): CommittedBlock => chained([height])[0] as CommittedBlock;
     const cases: Array<[string, bigint[], BlockRequest, number]> = [
@@ -456,6 +475,23 @@ describe('block sync', () => {
     expect(decodeBlockResponse(encodeBlockResponse({ blocks: chained([7n, 8n]) }), NETWORK, ASKED).blocks).toHaveLength(2);
     expect(decodeBlockResponse(encodeBlockResponse({ blocks: [at(7n)] }), NETWORK, { fromHeight: 7n, toHeight: 70n }).blocks).toHaveLength(1);
     expect(decodeBlockResponse(encodeBlockResponse({ blocks: [at(1n)] }), NETWORK, { fromHeight: 0n, toHeight: 3n }).blocks).toHaveLength(1);
+  });
+
+  it.fails('a response is refused without its request, before its bytes are read', () => {
+    for (const missing of [undefined, null] as unknown as BlockRequest[]) {
+      for (const bytes of [encodeBlockResponse({ blocks: [COMMITTED()] }), new Uint8Array([0xff])]) {
+        let error: unknown;
+        try {
+          decodeBlockResponse(bytes, NETWORK, missing);
+        } catch (e) {
+          error = e;
+        }
+        expect(CerebralError.is(error)).toBe(true);
+        expect((error as CerebralError).message).toMatch(/request it answers/);
+      }
+    }
+    // Control: the same response reads with its request.
+    expect(decodeBlockResponse(encodeBlockResponse({ blocks: [COMMITTED()] }), NETWORK, ASKED).blocks).toHaveLength(1);
   });
 
   it.fails('c2_a response whose blocks are not one chain is refused, though each certificate passes (the blocks of one response must hold together)', () => {

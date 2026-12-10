@@ -88,7 +88,7 @@ export interface Validator {
   /** Its id: the 32-byte Ed25519 public key it signs with, hex. */
   id: Hex;
   /** Its trust weight, a `u64`. Every validator of a testnet holds 1, the unit weight. */
-  trust: number | bigint;
+  trust: bigint;
 }
 
 /** What a reader of blocks takes from a network's genesis file. */
