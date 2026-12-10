@@ -161,10 +161,14 @@ describe('networkFromGenesis: input refused before it is read, and each call cou
   });
 
   it.fails('refuses a file handed over without its chain identifier, before reading it', () => {
-    for (const missing of [undefined, null, ''] as unknown as string[]) {
-      const refused = failure(() => networkFromGenesis(bin, missing));
-      expect(refused?.code).toBe(CerebralErrorCode.InvalidArgument);
-      expect(refused?.message).toMatch(/^chainId /);
+    // The file as built and bytes the genesis decoder refuses: a reader that read the file first would
+    // refuse the second for its encoding.
+    for (const bytes of [bin, new Uint8Array([0xff])]) {
+      for (const missing of [undefined, null, ''] as unknown as string[]) {
+        const refused = failure(() => networkFromGenesis(bytes, missing));
+        expect(refused?.code).toBe(CerebralErrorCode.InvalidArgument);
+        expect(refused?.message).toMatch(/^chainId /);
+      }
     }
     // Control: the same file reads under its own identifier.
     expect(networkFromGenesis(bin, chain).chainId).toBe(chain);

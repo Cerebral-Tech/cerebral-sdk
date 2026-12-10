@@ -72,6 +72,10 @@ const SIX = [0x11, 0x12, 0x13, 0x14, 0x15, 0x16].map(key).sort(byId);
 /**
  * A network of test keys. These tests are the certificate check's, so their networks stand in for
  * ones networkFromGenesis read (src/genesis.test.ts holds that rule, on the node's own genesis files).
+ * The write into GENESIS_NETWORKS below is a test seam: the certificate cases need networks of the
+ * trusts and sizes they choose, which no genesis file of the node holds, so they bypass
+ * networkFromGenesis and add each network to the set the readers accept. A change to how the readers
+ * hold a network's provenance changes this seam with it.
  */
 function network(keys: Key[], trusts: bigint[] = keys.map(() => 1n), enabledKinds: number[] = [0x01, 0x02]): Network {
   const made: Network = { chainId: CHAIN, validators: keys.map((k, i) => ({ id: k.id, trust: trusts[i] as bigint })), enabledKinds };
@@ -454,8 +458,9 @@ describe('block sync', () => {
   });
 
   // The answer rule is the node's for what it serves: BlockRequest::servable_range in cerebral-node
-  // crates/cerebral-state/src/sync.rs, from the first height asked (0 read as 1), heights one after another, and none
-  // past the last asked; the node also stops at its head and at 64 blocks, so an answer may be shorter.
+  // crates/cerebral-state/src/sync.rs at holiday 0a9868e, from the first height asked (0 read as 1), heights one
+  // after another, and none past the last asked; the node also stops at its head and at MAX_BLOCKS_PER_RESPONSE
+  // blocks, so an answer may be shorter.
   it.fails('a response must answer its request: the heights from its first, one after another, none above its last', () => {
     const at = (height: bigint): CommittedBlock => chained([height])[0] as CommittedBlock;
     const cases: Array<[string, bigint[], BlockRequest, number]> = [
