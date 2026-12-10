@@ -343,7 +343,7 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
 });
 
 describe('committed block, read and verified', () => {
-  it.fails('decodes, checks its certificate, decodes its payload, and re-encodes byte for byte', () => {
+  it.fails('c2_decodes, checks its certificate, decodes its payload, and re-encodes byte for byte', () => {
     const bytes = encodeCommittedBlock(COMMITTED());
     expect(bytes).toEqual(new Uint8Array([...encodeBlock(BLOCK()), ...encodeCommitCertificate(COMMITTED().certificate)]));
     const read = decodeCommittedBlock(bytes, NETWORK);
@@ -377,7 +377,7 @@ describe('committed block, read and verified', () => {
     });
   });
 
-  it.fails('b5_g6_g12_refuses a payload transaction whose own signature does not verify, though its certificate passes (rule G6, a second check)', () => {
+  it.fails('c2_b5_g6_g12_refuses a payload transaction whose own signature does not verify, though its certificate passes (rule G6, a second check)', () => {
     const flipped = `${PAYMENT.signature.slice(0, 2) === '00' ? '01' : '00'}${PAYMENT.signature.slice(2)}`;
     const forged: SignedTx = { tx: PAYMENT.tx, signature: flipped };
     const block: Block = { ...BLOCK(), payload: payloadOf(7n, [PAYMENT, forged]) };
@@ -427,7 +427,7 @@ describe('block sync', () => {
     });
   };
 
-  it.fails('a response round-trips with no block and with two, each verified', () => {
+  it.fails('c2_a response round-trips with no block and with two, each verified', () => {
     expect(decodeBlockResponse(encodeBlockResponse({ blocks: [] }), NETWORK, ASKED)).toEqual({ blocks: [] });
     const second = committedOf({ ...BLOCK(), parent: blockHash(BLOCK()), height: 8n, payload: payloadOf(8n, [PAYMENT]) });
     const bytes = encodeBlockResponse({ blocks: [COMMITTED(), second] });
@@ -458,7 +458,7 @@ describe('block sync', () => {
     expect(decodeBlockResponse(encodeBlockResponse({ blocks: [at(1n)] }), NETWORK, { fromHeight: 0n, toHeight: 3n }).blocks).toHaveLength(1);
   });
 
-  it.fails('a response whose blocks are not one chain is refused, though each certificate passes (the blocks of one response must hold together)', () => {
+  it.fails('c2_a response whose blocks are not one chain is refused, though each certificate passes (the blocks of one response must hold together)', () => {
     const [first, second] = chained([7n, 8n]) as [CommittedBlock, CommittedBlock];
     const elsewhere = committedOf({ ...second.block, parent: '22'.repeat(32) });
     expect(() => verifyCommittedBlock(elsewhere, NETWORK)).not.toThrow();
@@ -552,7 +552,7 @@ describe('block payload v2', () => {
     });
   });
 
-  it.fails('is refused without both rules, never decoded with fewer checks', () => {
+  it.fails('b5_is refused without both rules, never decoded with fewer checks', () => {
     const bytes = encodeBlockPayload(payload);
     const partial = [undefined, null, {}, { chainId: CHAIN }, { enabledKinds: [0x01] }] as unknown as PayloadRules[];
     for (const rules of partial) {
@@ -576,7 +576,7 @@ describe('block payload v2', () => {
 });
 
 describe("the certificate check's count of a refused network, and the request's height limit (G4, H7, H8)", () => {
-  it.fails('counts a network verifyCommittedBlock refuses under certificate, beside the outcomes the certificate check counts', () => {
+  it.fails('c2_counts a network verifyCommittedBlock refuses under certificate, beside the outcomes the certificate check counts', () => {
     resetMeasurements();
     const handed: Network = { ...NETWORK, validators: [...NETWORK.validators] };
     expect(refusal(() => verifyCommittedBlock(COMMITTED(), handed))?.reason).toBe('network_not_from_genesis');
@@ -620,7 +620,7 @@ describe("the certificate check's count of a refused network, and the request's 
 });
 
 describe('a block is read only with a network (H7)', () => {
-  it.fails('refuses a missing network before reading the bytes, in each reader', () => {
+  it.fails('c2_refuses a missing network before reading the bytes, in each reader', () => {
     const bytes = encodeCommittedBlock(COMMITTED());
     for (const missing of [undefined, null] as unknown as Network[]) {
       for (const call of [
@@ -646,7 +646,7 @@ describe('a block is read only with a network (H7)', () => {
     expect(decodeCommittedBlock(bytes, NETWORK).block.height).toBe(7n);
   });
 
-  it.fails('refuses in the response reader a network networkFromGenesis did not make, whatever the response holds', () => {
+  it.fails('c2_refuses in the response reader a network networkFromGenesis did not make, whatever the response holds', () => {
     const handed: Network = { ...NETWORK, validators: [...NETWORK.validators] };
     const asked = { fromHeight: 7n, toHeight: 7n };
     for (const bytes of [encodeBlockResponse({ blocks: [COMMITTED()] }), encodeBlockResponse({ blocks: [] }), new Uint8Array([0xff])]) {

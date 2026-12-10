@@ -75,17 +75,17 @@ describe('the block readers take a network only from networkFromGenesis (S2)', (
   const network = once(() => networkFromGenesis(hexToBytes(first['genesis_bin_hex'] as string), first['chain_id'] as string));
   const committed = hexToBytes(consensus.vectors.find((v) => v.name === 'committed_block')?.['bytes_hex'] as string);
 
-  it.fails("verifies the node's committed block against the network of its genesis file", () => {
+  it.fails("c2_verifies the node's committed block against the network of its genesis file", () => {
     expect(consensus.chain_id).toBe(first['chain_id']);
     expect(decodeCommittedBlock(committed, network()).block.height).toBeGreaterThan(0n);
   });
 
-  it.fails('refuses the same validators and chain identifier handed over any other way', () => {
+  it.fails('c2_refuses the same validators and chain identifier handed over any other way', () => {
     const copied: Network = { ...network(), validators: [...network().validators] };
     expect(reason(() => decodeCommittedBlock(committed, copied))).toBe('network_not_from_genesis');
   });
 
-  it.fails('cannot be changed after networkFromGenesis returns it: no other chain or validator set enters a network the readers accept', () => {
+  it.fails('c2_cannot be changed after networkFromGenesis returns it: no other chain or validator set enters a network the readers accept', () => {
     const stranger = { id: 'ab'.repeat(32), trust: 1n };
     const writable = network() as unknown as { chainId: string; validators: unknown[]; enabledKinds: number[] };
     expect(() => {
