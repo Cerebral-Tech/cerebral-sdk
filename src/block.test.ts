@@ -343,7 +343,7 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
 });
 
 describe('committed block, read and verified', () => {
-  it.fails('c2_decodes, checks its certificate, decodes its payload, and re-encodes byte for byte', () => {
+  it.fails('c2_i16_decodes, checks its certificate, decodes its payload, and re-encodes byte for byte', () => {
     const bytes = encodeCommittedBlock(COMMITTED());
     expect(bytes).toEqual(new Uint8Array([...encodeBlock(BLOCK()), ...encodeCommitCertificate(COMMITTED().certificate)]));
     const read = decodeCommittedBlock(bytes, NETWORK);
@@ -427,7 +427,7 @@ describe('block sync', () => {
     });
   };
 
-  it.fails('c2_a response round-trips with no block and with two, each verified', () => {
+  it.fails('c2_i16_a response round-trips with no block and with two, each verified', () => {
     expect(decodeBlockResponse(encodeBlockResponse({ blocks: [] }), NETWORK, ASKED)).toEqual({ blocks: [] });
     const second = committedOf({ ...BLOCK(), parent: blockHash(BLOCK()), height: 8n, payload: payloadOf(8n, [PAYMENT]) });
     const bytes = encodeBlockResponse({ blocks: [COMMITTED(), second] });
@@ -510,7 +510,7 @@ describe('block sync', () => {
 describe('block payload v2', () => {
   const payload: BlockPayload = { height: 1n, parentHash: '55'.repeat(32), transactions: [PAYMENT], postRoot: '66'.repeat(32) };
 
-  it.fails('round-trips with no transaction and with one', () => {
+  it.fails('i16_round-trips with no transaction and with one', () => {
     const empty = { ...payload, transactions: [] as SignedTx[] };
     expect(encodeBlockPayload(empty).length).toBe(2 + 8 + 32 + 8 + 32);
     expect(decodeBlockPayload(encodeBlockPayload(empty), RULES)).toEqual(empty);
