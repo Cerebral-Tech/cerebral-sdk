@@ -2,8 +2,8 @@
   "schema_version": 1,
   "repo": "cerebral-sdk",
   "pr": 11,
-  "round": 1,
-  "reviewed_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
+  "round": 2,
+  "reviewed_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
   "findings": [
     {
       "id": "F1",
@@ -20,7 +20,7 @@
       "raised_by": [
         "primary"
       ],
-      "note": "checks.txt, the checks on head 547733d20e5f9ae4f1c720d27568c9745d0232a0, holds one entry, attached: slice1_checks.txt in bucket pass, and none for ci or lint in any bucket. The Checks section of the description states that the ci and lint workflows run on every pull request, this one's too, so the head's checks and the description disagree. The attached output (g1 with tsc and vitest, the build, npm audit, actionlint, the shell-script listing, and g2, whose gitleaks row reads SKIP) is a run made before the push, outside the pull request's checks, and does not stand for either workflow. This review reads checks.txt and runs nothing, so it cannot tell whether the workflows never started on this pull request, for example because their triggers leave out a base of row/A11, or ran and were not collected; either way no green result of theirs is in evidence. The description names a provisional ruling for the founder on the checks the row's slices merge on, but decisions.md holds no row dated 2026-12-09, so no recorded ruling covers the gap here. To close: a green ci and lint run on this pull request at its head, or that ruling recorded in the decisions log as a provisional ruling for the founder, with the Checks section corrected to what ran."
+      "note": "checks.txt for head 8d20c6b, the pushed head under review, again lists one entry, attached: slice1_checks.txt in bucket pass, and no ci or lint result in any bucket, as at 547733d. The reply says both workflows run on this pull request once it is pushed, and the description's Checks section still says they run on every pull request, this one's too, but neither shows at this head, so no green result of either is in evidence and acceptance.md item 3 is still not shown met. Their absence at two pushed heads fits workflows that never started for this pull request (for example, triggers that leave out a base of row/A11) as well as a collection that omits them; this review cannot tell which, since it runs nothing and .github/workflows is not in its folder. The other close path is not met either: the provisional ruling on the checks the row's slices merge on, which the description's Decisions section names, is not in decisions.md as given to this review, and the Checks section is not corrected to what ran. Still missing: a green ci and lint result on this pull request at its head, or that ruling in the decisions log with the Checks section stating what ran."
     },
     {
       "id": "F2",
@@ -37,7 +37,7 @@
       "raised_by": [
         "primary"
       ],
-      "note": "The Decisions section of the description lists six decisions made without a human: the it.fails marks, the fixtures made on first use (src/block.test.ts lines 40 to 45, src/genesis.test.ts lines 10 to 15), the throwing stubs (src/block.ts lines 1 to 10, src/genesis.ts, src/measure.ts), the row's issue #10, and two provisional rulings for the founder, on the checks the row's slices merge on and on how row/A11 is made and moved. decisions.md, the decisions log given to this review, holds none of the six and no row dated 2026-12-09. The description places them in cerebral-collab#84 and says that pull request merges into holiday before this slice merges into row/A11; #84 is outside this review's folder, so its rows are not verified here, and until the log holds the two rulings this review cannot read them as provisional recorded deviations. The anchor line is the stubs' header comment, the place in the code of one of the six decisions. To close: the six rows in the decisions log, through the merge of #84, before this slice merges."
+      "note": "decisions.md as given to this review still holds no row dated 2026-12-09, nor any dated 2026-12-10, while the description's Decisions section now names seven decisions of this slice: the six of 9 December, which the reply places in cerebral-collab#84, and one added this round, the provisional ruling of 10 December on the block sync answer rule, whose source the new comment at src/block.test.ts lines 456 to 458 names, placed in cerebral-collab#85. The reply says both pull requests merge into holiday before this slice merges into row/A11; that is this finding's close path, not a fix at this head, and neither has reached the log this review reads, so acceptance.md item 5 is still not shown met. Still missing: every decision the description names, the ruling of 10 December included, recorded in the decisions log through the merge of cerebral-collab#84 and cerebral-collab#85 before this slice merges; this finding closes only when the log holds all seven."
     },
     {
       "id": "F3",
@@ -46,15 +46,15 @@
       "path": "src/block.ts",
       "line": 91,
       "summary": "Validator.trust at src/block.ts line 91 is typed number or bigint while its JSDoc calls it a u64, so the exported type admits a Number for a 64-bit weight that the certificate check sums, against TS2 (acceptance.md item 6).",
-      "status": "open",
+      "status": "closed",
       "opened_round": 1,
       "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
-      "closed_head": null,
+      "closed_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
       "issue": null,
       "raised_by": [
         "primary"
       ],
-      "note": "src/block.ts line 90 documents trust as a u64, and line 91 types it as the TypeScript union of number and bigint. A Number holds integers exactly only up to 2^53, so a weight above that reaches the two-thirds sum of the certificate check already rounded whenever a Number carries it. The tests specify that networkFromGenesis returns bigint weights (src/genesis.test.ts line 39, compared by toEqual at line 47) and that the readers refuse any network networkFromGenesis did not make (network_not_from_genesis, src/block.test.ts line 582), so the Number arm serves only the hand-made test networks of src/block.test.ts line 77, which write trust as a Number, while every reader of the exported Network type must handle two representations of one field. No runtime path in this slice reaches the field, since every function here is a stub, so the risk lies in the type the row's readers and their callers will be built against. The proposer and signer indexes typed number at lines 21 and 29 are u32 values and are not part of this finding. To close: type trust as bigint and write the test weights as bigint (1n and the rest), in this slice or in the row's slice that builds the readers, before the row merges."
+      "note": "src/block.ts line 91 now reads trust: bigint under its JSDoc at line 90, which calls the weight a u64, so the exported Validator type admits no Number. The test networks follow it: network() at src/block.test.ts lines 76 and 77 takes bigint trusts, 1n by default; the weights at lines 318, 322 and 331 are written as bigint (3n and 1n, then 0n); and lines 334 to 339 add a network of six trusts of 2n ** 60n, where four signers hold exactly two thirds and are refused, and one whose first trust is 2n ** 60n + 1n, where the same four pass, a pair that a sum in Number cannot tell apart, since 2^60 + 1 rounds to 2^60 there. The description's g1 output at 8d20c6b reports tsc PASS over these types. Read, not run."
     },
     {
       "id": "F4",
@@ -63,15 +63,15 @@
       "path": "src/block.test.ts",
       "line": 278,
       "summary": "No case gives the certificate check a signer list that repeats an index, so a check that refuses only a falling index and counts each entry passes all 62 cases while one validator's commit, repeated, makes a quorum.",
-      "status": "open",
+      "status": "closed",
       "opened_round": 1,
       "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
-      "closed_head": null,
+      "closed_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
       "issue": null,
       "raised_by": [
         "primary"
       ],
-      "note": "The cases of verifyCommittedBlock at src/block.test.ts:278-288 give it an index beyond the set (280-285) and indexes 1 and 0 swapped (286-287); no other case in src/block.test.ts or src/genesis.test.ts gives verifyCommittedBlock, decodeCommittedBlock or decodeBlockResponse a certificate whose signers repeat an index. Every certify and committedOf call names distinct indexes (the lists at 198, 262-267, 271-275, 279, 291, 302-303, 308-323, 327, 362 and 472, the default [0, 1, 2] at 98), and so do the signer lists built by hand at 280, 286, 292 and 295; the only repeated index is in the form case at 212-225, on encodeCommitCertificate and decodeCommitCertificate, which weigh no quorum, and no case requires a reader to decode its certificate through decodeCommitCertificate. The signers field's JSDoc at src/block.ts:48 states two halves (ascending order, no index twice), and the check's cases hold only the first. Traced by reading the 62 cases: a check written `index < previous` where `index <= previous` is meant still refuses the swap at 286-287 (0 is below 1) and passes every other case, and then certify(BLOCK(), FOUR, [0, 0, 0]) holds three valid signatures of validator 0 over one envelope, 3 of 4 trust, over two thirds, while [0, 1, 1] makes two validators a quorum; one validator could then certify a block of its choosing to an app. None of the twelve planted faults in the description is a repeated signer. The stubs at this head refuse every input, so the defect is in the cases this slice commits ahead of the code, not in code. Fix: add to the certificate check's cases check(certify(BLOCK(), FOUR, [0, 0, 0])) and check(certify(BLOCK(), FOUR, [0, 1, 1])) refused, and one such certificate on bytes written by hand through decodeCommittedBlock or decodeBlockResponse. Nothing was run."
+      "note": "src/block.test.ts:290-298 at 8d20c6b adds c1_c2_refuses a signer index given twice, so one validator never counts twice toward a quorum: through the check helper the swapped case at line 287 uses, it hands the certificate check validator 0's valid commit twice beside validator 1's (signers 0, 0, 1 on FOUR) and expects unknown_signer at index 0, as the swapped case names its refused signer, with three distinct signers passing as its control. Traced by reading: a check that refuses only a falling index (index < previous) takes the order 0, 0, 1 and counts three entries of trust 1, 3 of 4 and over two thirds, so it refuses nothing and the case fails; a check that sums distinct signers answers no_quorum and fails it as well. The readers answer with the certificate's own reason (src/block.test.ts:377-380), and the form case at line 212 refuses an index twice when a certificate is decoded or encoded. The description reports its planted fault a signer index given twice counted killed by one case, a run of the row's code not repeated here. Checked and not raised: no case repeats an index later in the list (signers 0, 1, 1), which would separate only a check whose previous index stays at the first entry, not the comparison the finding named. Read, nothing run."
     },
     {
       "id": "F5",
@@ -80,15 +80,15 @@
       "path": "src/genesis.test.ts",
       "line": 52,
       "summary": "No case calls networkFromGenesis with its chain identifier missing, so an implementation that compares the genesis hash only when an identifier is given would pass all 62 cases once unmarked, and any genesis file it is handed would become a network the block readers accept.",
-      "status": "open",
+      "status": "closed",
       "opened_round": 1,
       "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
-      "closed_head": null,
+      "closed_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
       "issue": null,
       "raised_by": [
         "primary"
       ],
-      "note": "networkFromGenesis(genesisBin, chainId) at src/genesis.ts:19 to 21 is where a genesis file is tied to the app's chain, and the S2 cases (src/genesis.test.ts:73 to 105) make its networks the only ones the readers take, so its chain identifier anchors every certificate check. All 16 calls in src/genesis.test.ts (lines 45, 55, 59, 61, 68, 75, 124, 131, 151, 154, 158, 165 to 168 and 193) pass one, so a guard that skips the comparison when chainId is undefined, null or empty keeps every case green, and none of the twelve planted faults in the description has that shape. The same reading finds the slice's cases for the sibling inputs (a missing network in each reader at src/block.test.ts:623, payload rules missing or partial at src/block.test.ts:555, a first argument that is no byte array at src/genesis.test.ts:150), so this input belongs to a class the slice already pins. Traced by reading, not run: the row's code is not in this diff, and a plain comparison would refuse an absent identifier as wrong_chain, so the defect is that nothing holds the refusal, not that the row is known to skip it; the stub refuses at this head (src/genesis.ts:21) but the description says no stub reaches holiday, so it is no evidence for the path that ships. One case marked it.fails, calling networkFromGenesis with undefined, null and an empty string in place of chainId and expecting a CerebralError refusal, closes it before the code lands."
+      "note": "At 8d20c6b, src/genesis.test.ts:163 to 171 adds the case 'refuses a file handed over without its chain identifier, before reading it', marked it.fails like the rest: it calls networkFromGenesis(bin, missing) with the identifier undefined, null and the empty string, asserts that the refusal's code is CerebralErrorCode.InvalidArgument and that its message starts with chainId, and then reads the same file under its own identifier as the control. A guard that skipped the hash comparison for an absent identifier would return a network, throw nothing, and fail the case once it is unmarked. The description lists the case failing at this head on an assertion that receives the stub's plain Error, and the planted fault 'a genesis file read without its chain identifier' killed on the row's whole code (Tests first); read, not run here. The case reads a valid file, so it holds the refusal and its reason but not that the refusal comes before decoding, which F5 did not ask."
     },
     {
       "id": "F6",
@@ -97,15 +97,15 @@
       "path": "src/block.test.ts",
       "line": 440,
       "summary": "No case calls decodeBlockResponse with its request missing, so a reader that checks the heights only when a request is given would pass all 62 cases once unmarked while returning whichever certified blocks a peer sends in place of the heights asked.",
-      "status": "open",
+      "status": "closed",
       "opened_round": 1,
       "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
-      "closed_head": null,
+      "closed_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
       "issue": null,
       "raised_by": [
         "primary"
       ],
-      "note": "decodeBlockResponse(bytes, network, request) at src/block.ts:134 to 136 verifies a response against the request it answers, refusing any other as response_mismatch (src/block.test.ts:440 to 459). All 15 calls in src/block.test.ts (lines 387, 431, 434, 452, 456 to 458, 465, 473, 486, 504, 629, 633, 653 and 656) pass a request, so a guard that skips the height check when request is undefined or null keeps every case green; the description's planted fault 'a response not answering its request passes' removes the check whole, so it cannot see this narrower shape. The case for a missing network (src/block.test.ts:623) already hands each reader input it cannot read and asserts a CerebralError; the same shape with the network present and the request undefined or null closes this one, marked it.fails like the rest. Traced by reading, not run; the stub at src/block.ts:136 refuses at this head but does not ship. Every block such a reader returned would still pass its certificate and the chain check, so the exposure is a peer choosing which committed blocks an app receives, smaller than the genesis gap of the finding above."
+      "note": "At 8d20c6b, src/block.test.ts:480 to 495 adds the case 'a response is refused without its request, before its bytes are read', marked it.fails like the rest: it calls decodeBlockResponse with NETWORK and the request undefined and then null, on a valid response of one block and on the single byte 0xff, asserts that what it throws passes CerebralError.is and carries a message matching 'request it answers', and then reads the same response under ASKED as the control. A reader that checked the heights only when handed a request would return the block, throw nothing, and fail the case once it is unmarked, and the 0xff input holds the refusal ahead of decoding. The description reports the planted fault 'a response read without its request' killed on the row's whole code (Tests first); read from the diff and the description, nothing run."
     },
     {
       "id": "F7",
@@ -122,7 +122,7 @@
       "raised_by": [
         "primary"
       ],
-      "note": "src/block.test.ts lines 440 to 459 refuse as response_mismatch an answer that starts below or above the request, skips or repeats a height, puts heights out of order or goes past the last, and their controls (lines 454 and 455) take the heights an answer may hold from what the node serves: 'the node stops at its head and its budget' and 'a request from height 0, which the node serves from height 1'; src/block.ts line 134 gives decodeBlockResponse that contract. The limits the rule reads are generated from the node (src/node.generated.ts), but the rule itself is neither imported nor generated: every answer the cases read is built by the SDK's own encoders from blocks the cases make (the chained helper, lines 421 to 428), block.test.ts reads no node vector but transactions.json (line 49), and the one consensus vector the slice reads is a single committed block (src/genesis.test.ts line 76). The description names the cases that check an ADR rule by c1, c2, q1 and g1 to g6 (replies.md line 15), and this case is not among them, so no written rule holds it either. Should the node change what it serves for a request (for example, from a later height), an app reading blocks through the SDK would refuse honest answers, and no case here could see it, since none reads an answer the node made. No D row of checklist.md covers this second definition and decisions.md line 76 does not reach it, so this part of G7 deviates without record. To close it: pin the rule with a node vector that pairs a request with the heights the node serves for it, read by a case of decodeBlockResponse, or record the second definition in the decisions log as a provisional ruling."
+      "note": "The diff adds at src/block.test.ts lines 456 to 458 a comment naming the node's BlockRequest::servable_range in crates/cerebral-state/src/sync.rs as the source of the answer rule; that shows where the rule comes from, but the comment states the rule once more by hand (the node's limit of 64 blocks typed as a literal, and no node commit named), so the case, now at line 459, still holds decodeBlockResponse to a statement that is neither imported nor generated, and no case reads a node vector that pairs a request with the heights the node serves for it. The description (replies.md lines 243 and 260) places a provisional ruling for the founder on this second statement in cerebral-collab#85, but the decisions log this review reads, decisions.md, holds no row of 9 or 10 December, and no row of it, lines 56 and 76 among them, is a needs-juan ruling that reaches the answer rule, so this part of G7 still deviates without record. Still missing: that ruling in the decisions log, through the merge of cerebral-collab#85 that the description places before this slice merges (replies.md line 248), or such a node vector read by a case of decodeBlockResponse."
     },
     {
       "id": "F8",
@@ -139,7 +139,7 @@
       "raised_by": [
         "primary"
       ],
-      "note": "Every network the certificate cases hand to verifyCommittedBlock, decodeCommittedBlock or decodeBlockResponse is made by the helper network() at src/block.test.ts:76-81 or is a spread of one, and that helper gives each validator a number trust and adds the object straight to GENESIS_NETWORKS (src/genesis.ts:17), which by its own comment (src/genesis.ts:11-16) holds the networks networkFromGenesis returned and is the only set the readers accept. src/genesis.test.ts:37-47 pins the validators networkFromGenesis returns to bigint trusts (vitest's toEqual does not count 1n equal to 1), so every network a reader accepts in an app carries bigint trusts, while Validator.trust is declared number or bigint (src/block.ts:91) and only these fixtures supply a number. The cases that refuse for quorum, among them the bound of exactly two thirds by trust and by count, the weighting by trust and the count rule when every trust is 0 (src/block.test.ts:301-324, with the no_quorum cases at 361-364 and 471-474), all run on number trusts; the cases that run the check on a network from networkFromGenesis (src/genesis.test.ts:78-81 and the control at 103) are passes of the node's one committed block. A later fix that behaves differently on bigint trusts at the strict bound or in the count rule therefore fails no case: a bound of >= in place of > on that path lets exactly two thirds pass, and a count rule written as total === 0 is false for 0n, which leaves a network whose trusts are all 0 refusing every certificate. The planted fault the description lists as 'a quorum of exactly two thirds passes' can only have been caught by a number trust case, since no other case reaches that bound, so it shows the cases hold the path they drive, not the one an app drives. Because the fixtures enter through the registry and not through networkFromGenesis, a redesign of how the readers hold a network's provenance also changes these tests though the readers' interface does not. Fix: give network() the trust type networkFromGenesis returns (BigInt of each trust), or run the refusal and boundary cases on both types, and say in the helper's comment that its registry write is a test seam and why. Traced by reading the diff and the description; nothing was run."
+      "note": "The trust half of the round 1 fix is met: network() at src/block.test.ts lines 76 to 77 now takes bigint trusts with a default of 1n, the quorum cases at lines 318, 322 and 331 pass bigint trusts, lines 334 to 339 add the strict bound at 2^60 and one unit over it, and src/block.ts line 91 types trust as bigint alone, so a later fix that differs at the bound or in the count rule on the type an app's networks carry now fails a case. Still missing is the other half that fix asked for: the helper's comment, which ends at line 75, is unchanged since 547733d (this round's first hunk of the file changes lines 76 and 77 only); it says these networks stand in for ones networkFromGenesis read, but it does not name the write into GENESIS_NETWORKS at line 78 as a test seam or say why the cases bypass networkFromGenesis, so a redesign of how the readers hold a network's provenance still meets that write unmarked. A sentence or two in that comment closes it; traced by reading the diff, nothing was run."
     },
     {
       "id": "F9",
@@ -152,11 +152,28 @@
       "opened_round": 1,
       "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
       "closed_head": null,
+      "issue": "https://github.com/Cerebral-Tech/cerebral-sdk/issues/9",
+      "raised_by": [
+        "primary"
+      ],
+      "note": "This round's diff does not touch src/node.generated.ts, so its header at lines 1 to 2 still names scripts/refresh-vectors.sh as the file's generator while that script does not write it at this head, and every case that reads its values is still marked it.fails; the file can be regenerated and checked only once the row's vectors slice brings the script that writes it and a check that runs, the slice the description's Review section says #9 carries. The issue's own text was not read in this review."
+    },
+    {
+      "id": "F10",
+      "row": "L4",
+      "severity": "minor",
+      "path": "src/genesis.test.ts",
+      "line": 163,
+      "summary": "The case added at line 163 is named to refuse a missing chain identifier before reading the file, yet every call passes valid genesis bytes, so a reader that decodes the file first and refuses afterwards passes it and the stated order is not held.",
+      "status": "open",
+      "opened_round": 2,
+      "opened_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
+      "closed_head": null,
       "issue": null,
       "raised_by": [
         "primary"
       ],
-      "note": "src/node.generated.ts:1-2 names scripts/refresh-vectors.sh as the generator of this file from cerebral-node b7416fa and asks for the script to be run, not the file edited, while the description's What changes section says the script at this head does not write the file and that the version which does comes in a later slice of the row with the vectors. Until that slice lands, the constants, RULE_REASONS and NODE_REASONS here are a placed copy marked Do not edit, and every case that reads them is marked it.fails, so no check that runs would show a value that differs from the node, or a hand edit. It can wait for that slice: carry it on cerebral-sdk#9, whose vectors slice the description says brings the script, or name in the header the slice that brings the generator and its check. Read from the diff and the description; nothing was run."
+      "note": "Lines 164 to 168 loop over undefined, null and an empty string with bin, the genesis file that the control at line 170 reads under its own identifier, and assert the code InvalidArgument and a message that starts with chainId. On those valid bytes a reader that checks the identifier first and one that decodes and hashes the whole file before refusing give the same code and message, so a later change that moves the check after decoding fails no case although the name says the check comes first. The twin case this round adds for block responses holds its order: src/block.test.ts line 482 adds new Uint8Array([0xff]) to its inputs, so a reader that read those bytes first would refuse with the encoding's message and fail the match at line 490. The stub at this head throws for every call, so the gap is in what the case holds for the row's code, not in code. Either add bytes the genesis decoder refuses to the loop, as the twin does, or take before reading it out of the name. Traced by reading the diff; nothing was run."
     }
   ],
   "tier": 2
