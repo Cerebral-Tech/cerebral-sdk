@@ -398,6 +398,18 @@ describe('Writer and Reader', () => {
     expect(() => new Writer().u128(-1n)).toThrow(RangeError);
   });
 
+  it('write a little-endian u32, and refuse a number that is not one', () => {
+    const w = new Writer();
+    w.u32(0x01020304);
+    w.u32(0xffffffff);
+    w.u32(0);
+    expect(bytesToHex(w.bytes())).toBe('04030201' + 'ffffffff' + '00000000');
+    expect(() => new Writer().u32(0x100000000)).toThrow('value 4294967296 does not fit 4 bytes');
+    expect(() => new Writer().u32(-1)).toThrow('value -1 does not fit 4 bytes');
+    expect(() => new Writer().u32(1.5)).toThrow('value 1.5 is not an integer');
+    expect(() => new Writer().u32(Number.NaN)).toThrow('value NaN is not an integer');
+  });
+
   it('refuse to read past the end', () => {
     expect(() => new Reader(new Uint8Array(7)).u64('nonce')).toThrow(DecodeError);
   });

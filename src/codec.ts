@@ -172,6 +172,14 @@ export class Writer {
     this.uint(BigInt(value), 2, 0xffffn);
   }
 
+  /** A little-endian `u32`. */
+  u32(value: number): void {
+    if (!Number.isInteger(value)) {
+      throw new RangeError(`value ${value} is not an integer`);
+    }
+    this.uint(BigInt(value), 4, 0xffffffffn);
+  }
+
   /** A little-endian `u64`. */
   u64(value: bigint): void {
     this.uint(value, 8, U64_MAX);
