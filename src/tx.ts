@@ -474,6 +474,13 @@ export function randomReference(): Hex {
   return bytesToHex(randomBytes(32));
 }
 
+// Stubs for the cases of queue row A11's slice 7: its code replaces them.
+export const MADE_REFERENCES = new Set<Hex>();
+export const MAX_MADE_REFERENCES = 0;
+export function checkOpaqueReference(_value: Hex): Hex {
+  throw new Error('A11: checkOpaqueReference is not built yet');
+}
+
 /**
  * Whether `signed.signature` is a valid Ed25519 signature by `signed.tx.signer`
  * over the transaction id, the check the node runs as rule G6. It applies the
