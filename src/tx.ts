@@ -335,6 +335,30 @@ export function encodeSignedTx(signed: SignedTx): Uint8Array {
 }
 
 /**
+ * The kind of the signed transaction `bytes` begin with, which fixes its length
+ * (see {@link signedTxLength}): the version, then the kind tag, judged in the
+ * node's order (rules G1 and G2). Internal: the package does not export it.
+ *
+ * @throws {CerebralError} `invalid_argument` with `details.reason` `bad_tx_encoding`
+ *   or `unknown_kind`, as {@link decodeSignedTx} names them.
+ */
+export function signedTxKind(bytes: Uint8Array): TxKindName {
+  if (bytes.length < TX_KIND_OFFSET + 1) {
+    throw refused('bad_tx_encoding', `the input has ${bytes.length} bytes, shorter than a transaction header`);
+  }
+  const version = (bytes[0] as number) | ((bytes[1] as number) << 8);
+  if (version !== TX_VERSION) {
+    throw refused('bad_tx_encoding', `transaction version ${version} is not ${TX_VERSION}`);
+  }
+  const tag = bytes[TX_KIND_OFFSET] as number;
+  const kind = KIND_BY_TAG.get(tag);
+  if (kind === undefined) {
+    throw refused('unknown_kind', `kind tag 0x${hex2(tag)} has no assigned kind`);
+  }
+  return kind;
+}
+
+/**
  * Decode exactly one signed transaction, refusing what the node refuses
  * before it checks the signature, with the same reason code:
  *
@@ -362,18 +386,8 @@ export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx
     throw CerebralError.invalidArgument('decodeSignedTx takes a Uint8Array; decode hex with hexToBytes first.');
   }
   // Rules G1 to G3 on the header, in the node's order.
-  if (bytes.length < TX_KIND_OFFSET + 1) {
-    throw refused('bad_tx_encoding', `the input has ${bytes.length} bytes, shorter than a transaction header`);
-  }
-  const version = (bytes[0] as number) | ((bytes[1] as number) << 8);
-  if (version !== TX_VERSION) {
-    throw refused('bad_tx_encoding', `transaction version ${version} is not ${TX_VERSION}`);
-  }
-  const tag = bytes[TX_KIND_OFFSET] as number;
-  const kind = KIND_BY_TAG.get(tag);
-  if (kind === undefined) {
-    throw refused('unknown_kind', `kind tag 0x${hex2(tag)} has no assigned kind`);
-  }
+  const kind = signedTxKind(bytes);
+  const tag = TxKind[kind];
   if (rules.enabledKinds && !rules.enabledKinds.includes(tag)) {
     throw refused('kind_not_enabled', `kind ${kind} (0x${hex2(tag)}) is not enabled on this network`);
   }

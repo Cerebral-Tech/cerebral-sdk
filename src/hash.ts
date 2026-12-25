@@ -21,6 +21,8 @@ export const HashTag = {
   Reference: 'cerebral:reference:v1',
   /** Chain identifier: the hash of a network's genesis bytes (ADR-010, genesis and membership file). */
   Genesis: 'cerebral:genesis:v1',
+  /** Block hash: the hash of a block's encoding (ADR-010). */
+  Block: 'cerebral:block:v1',
 } as const;
 
 /**

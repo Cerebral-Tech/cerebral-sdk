@@ -139,7 +139,7 @@ export function checkUnsigned(value: bigint, max: bigint, label: string): bigint
   }
   if (value < 0n || value > max) {
     throw CerebralError.invalidArgument(
-      `${label} must be between 0 and ${max.toString()}; got ${value.toString()}.`,
+      `${label} must be between 0 and ${max.toString()}.`,
     );
   }
   return value;
@@ -252,6 +252,11 @@ export class Reader {
   /** Bytes not yet read. */
   remaining(): number {
     return this.input.length - this.offset;
+  }
+
+  /** The next `n` bytes, or as many as remain, without reading them. */
+  peek(n: number): Uint8Array {
+    return this.input.slice(this.offset, this.offset + n);
   }
 
   /** `n` bytes. */

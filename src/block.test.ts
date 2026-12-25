@@ -35,7 +35,7 @@ import { GENESIS_NETWORKS } from './genesis.js';
 import { measurements, resetMeasurements } from './measure.js';
 import { domainHash } from './hash.js';
 import { ed25519PublicKey, ed25519Sign } from './test-helpers.js';
-import { decodeSignedTx, type SignedTx } from './tx.js';
+import { TxKind, decodeSignedTx, type SignedTx } from './tx.js';
 
 // A fixture made on its first use inside a test, so this file loads before the code it tests exists
 // (the brief's rule 7, tests first); a fixture whose making throws throws again at each use.
@@ -45,9 +45,9 @@ const once = <T>(make: () => T): (() => T) => {
 };
 
 // One signed transaction of each length class, from the node's vectors.
-const transactions = JSON.parse(
-  readFileSync(new URL('../vectors/node/transactions.json', import.meta.url), 'utf8'),
-) as { chain_id: string; vectors: Array<Record<string, unknown> & { name: string }> };
+type Vectors = { chain_id: string; vectors: Array<Record<string, unknown> & { name: string }> };
+const vectorFile = (name: string): Vectors => JSON.parse(readFileSync(new URL(`../vectors/node/${name}.json`, import.meta.url), 'utf8')) as Vectors;
+const transactions = vectorFile('transactions');
 const signedBytes = (name: string): Uint8Array =>
   hexToBytes(transactions.vectors.find((v) => v.name === name)?.['bytes_hex'] as string);
 const PAYMENT = decodeSignedTx(signedBytes('tx_instant_payment'));
@@ -84,8 +84,8 @@ function network(keys: Key[], trusts: bigint[] = keys.map(() => 1n), enabledKind
 }
 const NETWORK = network(FOUR);
 
-function payloadOf(height: bigint, txs: SignedTx[]): string {
-  return bytesToHex(encodeBlockPayload({ height, parentHash: '11'.repeat(32), transactions: txs, postRoot: '66'.repeat(32) }));
+function payloadOf(height: bigint, txs: SignedTx[], parentHash = '11'.repeat(32)): string {
+  return bytesToHex(encodeBlockPayload({ height, parentHash, transactions: txs, postRoot: '66'.repeat(32) }));
 }
 const BLOCK = once((): Block => ({ parent: '11'.repeat(32), height: 7n, proposerIndex: 3, payload: payloadOf(7n, [PAYMENT]) }));
 
@@ -137,26 +137,49 @@ function repeated(bytes: Uint8Array, n: number): Uint8Array {
 
 const HEADER = 32 + 8 + 4 + 8;
 
+/** `decode` must refuse `bytes` cut short at every length, naming the field each cut ends in: `fields`, each with its bytes, in their order. */
+function namesTheFieldItEndsIn(bytes: Uint8Array, decode: (cut: Uint8Array) => unknown, fields: Array<[string, number]>): void {
+  let length = 0;
+  for (const [field, size] of fields) {
+    for (const end = length + size; length < end; length++) {
+      expect(refusal(() => decode(bytes.slice(0, length)))?.detail, `${length} bytes`).toContain(field);
+    }
+  }
+  expect(length).toBe(bytes.length);
+}
+
+/** `encode` must refuse with a message that opens with the name of the malformed field. */
+function namesTheField(field: string, encode: () => unknown): void {
+  let message = '';
+  try {
+    encode();
+  } catch (error) {
+    expect(CerebralError.is(error)).toBe(true);
+    message = (error as CerebralError).message;
+  }
+  expect(message.slice(0, field.length + 6)).toBe(`${field} must `);
+}
+
 describe('block', () => {
-  it.fails('round-trips, and its hash is the cerebral:block:v1 hash of its bytes', () => {
+  it('round-trips, and its hash is the cerebral:block:v1 hash of its bytes', () => {
     const bytes = encodeBlock(BLOCK());
     expect(bytes.length).toBe(HEADER + BLOCK().payload.length / 2);
     expect(decodeBlock(bytes)).toEqual(BLOCK());
     expect(blockHash(BLOCK())).toBe(bytesToHex(domainHash('cerebral:block:v1', bytes)));
   });
 
-  it.fails('round-trips with an empty payload, as a genesis block has', () => {
+  it('round-trips with an empty payload, as a genesis block has', () => {
     const genesis: Block = { parent: '77'.repeat(32), height: 0n, proposerIndex: 0, payload: '' };
     expect(decodeBlock(encodeBlock(genesis))).toEqual(genesis);
   });
 
-  it.fails('refuses a truncated block and trailing bytes', () => {
+  it('refuses a truncated block and trailing bytes', () => {
     const bytes = encodeBlock(BLOCK());
     expect(refusal(() => decodeBlock(bytes.slice(0, -1)))?.reason).toBe('bad_block_encoding');
     expect(refusal(() => decodeBlock(new Uint8Array([...bytes, 0])))?.reason).toBe('bad_block_encoding');
   });
 
-  it.fails('refuses a declared payload length over the frame limit, by that limit', () => {
+  it('refuses a declared payload length over the frame limit, by that limit', () => {
     const w = new Writer();
     w.raw(hexToBytes(BLOCK().parent));
     w.u64(1n);
@@ -165,9 +188,13 @@ describe('block', () => {
     const got = refusal(() => decodeBlock(w.bytes()));
     expect(got?.reason).toBe('bad_block_encoding');
     expect(got?.detail).toBe(`a block payload of ${MAX_FRAME_BYTES + 1} bytes is over the frame limit of ${MAX_FRAME_BYTES}`);
+    // Control: a declared length of the limit itself passes that check and meets the next.
+    const at = w.bytes();
+    new DataView(at.buffer).setBigUint64(HEADER - 8, BigInt(MAX_FRAME_BYTES), true);
+    expect(refusal(() => decodeBlock(at))?.detail).toBe('truncated while reading block payload');
   });
 
-  it.fails('decodes a block of the frame limit, and refuses one byte more by the input limit alone', () => {
+  it('decodes a block of the frame limit, and refuses one byte more by the input limit alone', () => {
     const at: Block = { ...BLOCK(), payload: '00'.repeat(MAX_FRAME_BYTES - HEADER) };
     expect(decodeBlock(encodeBlock(at))).toEqual(at);
     const over: Block = { ...BLOCK(), payload: '00'.repeat(MAX_FRAME_BYTES - HEADER + 1) };
@@ -175,14 +202,14 @@ describe('block', () => {
     expect(got?.detail).toBe(`a block of ${MAX_FRAME_BYTES + 1} bytes is over its limit of ${MAX_FRAME_BYTES}`);
   });
 
-  it.fails('encodes a payload of the frame limit, and refuses one byte more', () => {
+  it('encodes a payload of the frame limit, and refuses one byte more', () => {
     expect(encodeBlock({ ...BLOCK(), payload: '00'.repeat(MAX_FRAME_BYTES) }).length).toBe(HEADER + MAX_FRAME_BYTES);
     expect(() => encodeBlock({ ...BLOCK(), payload: '00'.repeat(MAX_FRAME_BYTES + 1) })).toThrow(
       `block.payload holds ${MAX_FRAME_BYTES + 1} bytes, over the frame limit of ${MAX_FRAME_BYTES}.`,
     );
   });
 
-  it.fails('refuses to encode a proposer index outside u32', () => {
+  it('refuses to encode a proposer index outside u32', () => {
     expect(refusal(() => encodeBlock({ ...BLOCK(), proposerIndex: 2 ** 32 }))).toEqual({
       reason: undefined,
       index: undefined,
@@ -191,7 +218,26 @@ describe('block', () => {
     expect(() => encodeBlock({ ...BLOCK(), proposerIndex: 1.5 })).toThrow(CerebralError);
   });
 
-  it.fails('a decoder refuses input that is not a Uint8Array', () => {
+  it('encodes the largest proposer index a u32 holds', () => {
+    const block: Block = { ...BLOCK(), proposerIndex: 2 ** 32 - 1 };
+    expect(decodeBlock(encodeBlock(block))).toEqual(block);
+    expect(() => encodeBlock({ ...block, proposerIndex: 2 ** 32 })).toThrow('block.proposerIndex must be an integer between 0 and 4294967295.');
+  });
+
+  it('is refused cut short at every length, naming the field it ends in, and encodes no malformed field', () => {
+    const bytes = encodeBlock(BLOCK());
+    namesTheFieldItEndsIn(bytes, decodeBlock, [
+      ['block parent', 32], ['block height', 8], ['block proposer index', 4], ['block payload', bytes.length - 32 - 8 - 4],
+    ]);
+    expect(() => decodeBlock(new Uint8Array([...bytes, 0]))).toThrow('The node would refuse these bytes (bad_block_encoding): trailing_bytes while reading block.');
+    expect(() => decodeBlock('00' as unknown as Uint8Array)).toThrow('A block decodes from a Uint8Array; decode hex with hexToBytes first.');
+    namesTheField('block.parent', () => encodeBlock({ ...BLOCK(), parent: 'ab' }));
+    namesTheField('block.height', () => encodeBlock({ ...BLOCK(), height: -1n }));
+    namesTheField('block.proposerIndex', () => encodeBlock({ ...BLOCK(), proposerIndex: -1 }));
+    namesTheField('block.payload', () => encodeBlock({ ...BLOCK(), payload: 'xy' }));
+  });
+
+  it('a decoder refuses input that is not a Uint8Array', () => {
     const got = refusal(() => decodeBlock(bytesToHex(encodeBlock(BLOCK())) as unknown as Uint8Array));
     expect(got).toEqual({ reason: undefined, index: undefined, detail: undefined });
     expect(() => decodeBlockRequest('00' as unknown as Uint8Array)).toThrow('decodes from a Uint8Array');
@@ -424,7 +470,7 @@ describe('committed block, read and verified', () => {
 });
 
 describe('block sync', () => {
-  it.fails('a request round-trips in exactly 16 bytes, and refuses a short one and a longer one by its size', () => {
+  it('a request round-trips in exactly 16 bytes, and refuses a short one and a longer one by its size', () => {
     const request = { fromHeight: 5n, toHeight: 68n };
     const bytes = encodeBlockRequest(request);
     expect(bytes.length).toBe(BLOCK_REQUEST_BYTES);
@@ -437,11 +483,11 @@ describe('block sync', () => {
 
   const ASKED: BlockRequest = { fromHeight: 7n, toHeight: 8n };
 
-  /** Certified blocks at `heights`, each block's parent the hash of the one before, as the node's chain holds them. */
-  const chained = (heights: bigint[]): CommittedBlock[] => {
+  /** Certified blocks at `heights`, each block's parent the hash of the one before, as the node's chain holds them; `named` gives the height a block's payload names. */
+  const chained = (heights: bigint[], named = (height: bigint): bigint => height): CommittedBlock[] => {
     let parent = BLOCK().parent;
     return heights.map((height) => {
-      const committed = committedOf({ ...BLOCK(), parent, height, payload: payloadOf(height, [PAYMENT]) });
+      const committed = committedOf({ ...BLOCK(), parent, height, payload: payloadOf(named(height), [PAYMENT], parent) });
       parent = blockHash(committed.block);
       return committed;
     });
@@ -449,7 +495,8 @@ describe('block sync', () => {
 
   it.fails('c2_i16_a response round-trips with no block and with two, each verified', () => {
     expect(decodeBlockResponse(encodeBlockResponse({ blocks: [] }), NETWORK, ASKED)).toEqual({ blocks: [] });
-    const second = committedOf({ ...BLOCK(), parent: blockHash(BLOCK()), height: 8n, payload: payloadOf(8n, [PAYMENT]) });
+    const parent = blockHash(BLOCK());
+    const second = committedOf({ ...BLOCK(), parent, height: 8n, payload: payloadOf(8n, [PAYMENT], parent) });
     const bytes = encodeBlockResponse({ blocks: [COMMITTED(), second] });
     const read = decodeBlockResponse(bytes, NETWORK, ASKED);
     expect(read.blocks.map((b) => b.block.height)).toEqual([7n, 8n]);
@@ -551,20 +598,20 @@ describe('block sync', () => {
 describe('block payload v2', () => {
   const payload: BlockPayload = { height: 1n, parentHash: '55'.repeat(32), transactions: [PAYMENT], postRoot: '66'.repeat(32) };
 
-  it.fails('i16_round-trips with no transaction and with one', () => {
+  it('i16_round-trips with no transaction and with one', () => {
     const empty = { ...payload, transactions: [] as SignedTx[] };
     expect(encodeBlockPayload(empty).length).toBe(2 + 8 + 32 + 8 + 32);
     expect(decodeBlockPayload(encodeBlockPayload(empty), RULES)).toEqual(empty);
     expect(decodeBlockPayload(encodeBlockPayload(payload), RULES)).toEqual(payload);
   });
 
-  it.fails('refuses a payload version other than 2', () => {
+  it('refuses a payload version other than 2', () => {
     const bytes = encodeBlockPayload(payload);
     bytes[0] = 1;
     expect(refusal(() => decodeBlockPayload(bytes, RULES))).toMatchObject({ reason: 'bad_block_encoding', index: undefined });
   });
 
-  it.fails('b3_b4_g1_g12_refuses a transaction of version 1 and a list that ends inside a transaction, naming its index', () => {
+  it('b3_b4_g1_g12_refuses a transaction of version 1 and a list that ends inside a transaction, naming its index', () => {
     const oldVersion = encodeBlockPayload(payload);
     oldVersion[2 + 8 + 32 + 8] = 1;
     expect(refusal(() => decodeBlockPayload(oldVersion, RULES))).toMatchObject({ reason: 'bad_tx_encoding', index: 0 });
@@ -573,14 +620,14 @@ describe('block payload v2', () => {
     expect(refusal(() => decodeBlockPayload(cut, RULES))).toMatchObject({ reason: 'bad_tx_encoding', index: 0 });
   });
 
-  it.fails("b3_g1_g2_g3_g12_judges a transaction's version before its kind, in the node's order of rules G1 to G3", () => {
+  it("b3_g1_g2_g3_g12_judges a transaction's version before its kind, in the node's order of rules G1 to G3", () => {
     const both = encodeBlockPayload(payload);
     both[2 + 8 + 32 + 8] = 1;
     both[2 + 8 + 32 + 8 + 34] = 0x50;
     expect(refusal(() => decodeBlockPayload(both, RULES))).toMatchObject({ reason: 'bad_tx_encoding', index: 0 });
   });
 
-  it.fails('b3_b5_g3_g5_g12_checks every transaction against the rules it is given', () => {
+  it('b3_b5_g3_g5_g12_checks every transaction against the rules it is given', () => {
     const bytes = encodeBlockPayload({ ...payload, transactions: [PAYMENT, PAYMENT] });
     expect(refusal(() => decodeBlockPayload(bytes, RULES))).toBeUndefined();
     expect(refusal(() => decodeBlockPayload(bytes, { ...RULES, chainId: 'ee'.repeat(32) }))).toMatchObject({
@@ -593,7 +640,7 @@ describe('block payload v2', () => {
     });
   });
 
-  it.fails('b5_is refused without both rules, never decoded with fewer checks', () => {
+  it('b5_is refused without both rules, never decoded with fewer checks', () => {
     const bytes = encodeBlockPayload(payload);
     const partial = [undefined, null, {}, { chainId: CHAIN }, { enabledKinds: [0x01] }] as unknown as PayloadRules[];
     for (const rules of partial) {
@@ -601,7 +648,7 @@ describe('block payload v2', () => {
     }
   });
 
-  it.fails('refuses input over the frame limit by that limit alone, encoding and decoding', () => {
+  it('refuses input over the frame limit by that limit alone, encoding and decoding', () => {
     // 4,723 payments make a payload 12 bytes over the limit that every other check passes.
     const count = 4723;
     const bytes = payloadBytes({ count: BigInt(count) }, repeated(PAYMENT_BYTES, count));
@@ -614,6 +661,103 @@ describe('block payload v2', () => {
       `a block payload of ${bytes.length} bytes is over its limit of ${MAX_FRAME_BYTES}`,
     );
   });
+
+  it('b3_g4_refuses a transaction of a scheme 1 account, as the node does whatever its genesis file enables', () => {
+    // The scheme byte of the signer, then of the receiver: 35 and 76 bytes into the transaction.
+    for (const [at, field] of [[35, 'signer'], [76, 'transaction body to']] as const) {
+      const bytes = encodeBlockPayload(payload);
+      expect(bytes[50 + at]).toBe(0);
+      bytes[50 + at] = 1;
+      expect(refusal(() => decodeBlockPayload(bytes, RULES))).toEqual({ reason: 'bad_tx_encoding', index: 0, detail: `scheme_disabled while reading ${field}` });
+      expect(() => decodeBlockPayload(bytes, RULES)).toThrow(`transaction 0 (bad_tx_encoding): scheme_disabled while reading ${field}.`);
+    }
+  });
+
+  it('b4_is refused cut short at every length, naming the field it ends in, and encodes no malformed field', () => {
+    // The count of the list is held to the bytes left before the transaction is read, at 173 bytes, the shortest kind.
+    namesTheFieldItEndsIn(encodeBlockPayload(payload), (cut) => decodeBlockPayload(cut, RULES), [
+      ['block payload version', 2], ['block payload height', 8], ['block payload parent hash', 32], ['block payload transactions', 8 + 173],
+      ['a InstantPayment has 222 bytes, the input has', 222 - 173], ['block payload post-state root', 32],
+    ]);
+    namesTheField('payload.height', () => encodeBlockPayload({ ...payload, height: -1n }));
+    namesTheField('payload.parentHash', () => encodeBlockPayload({ ...payload, parentHash: 'ab' }));
+    namesTheField('payload.postRoot', () => encodeBlockPayload({ ...payload, postRoot: 'ab' }));
+  });
+
+  it('throws on an error that is no refusal of the SDK as it was', () => {
+    const odd = new Error('raised by the list of kinds');
+    const enabledKinds = Object.assign([0x01], {
+      includes: () => {
+        throw odd;
+      },
+    });
+    expect(() => decodeBlockPayload(encodeBlockPayload(payload), { chainId: CHAIN, enabledKinds })).toThrow(odd);
+  });
+
+  it("b3_g1_g2_says what is wrong with a transaction's first bytes: its version, its kind, or that they end", () => {
+    const said = (bytes: Uint8Array): unknown => refusal(() => decodeBlockPayload(bytes, RULES));
+    const version = encodeBlockPayload(payload);
+    version[50 + 1] = 1;
+    expect(said(version)).toEqual({ reason: 'bad_tx_encoding', index: 0, detail: 'transaction version 258 is not 2' });
+    const kind = encodeBlockPayload(payload);
+    kind[50 + 34] = 0x50;
+    expect(said(kind)).toEqual({ reason: 'unknown_kind', index: 0, detail: 'kind tag 0x50 has no assigned kind' });
+    // Two refunds of 254 bytes and the first bytes of a third: enough for three transactions of the shortest kind, 173 bytes.
+    const two = payloadBytes({ count: 3n }, repeated(REFUND_BYTES, 2)).slice(0, 50 + 2 * 254);
+    for (const [there, detail] of [
+      [20, 'the input has 20 bytes, shorter than a transaction header'],
+      [34, 'the input has 34 bytes, shorter than a transaction header'],
+      [35, 'a Refund has 254 bytes, the input has 35'],
+    ] as const) {
+      expect(said(new Uint8Array([...two, ...REFUND_BYTES.slice(0, there)]))).toEqual({ reason: 'bad_tx_encoding', index: 2, detail });
+    }
+  });
+});
+
+describe("the node's golden vectors of a block, its payload, its certificate and block sync", () => {
+  const consensus = vectorFile('consensus');
+  const vector = (file: Vectors, name: string): Record<string, unknown> => {
+    const found = file.vectors.find((v) => v.name === name);
+    expect(found, `the node has no vector ${name}`).toBeDefined();
+    return found as Record<string, unknown>;
+  };
+  const vectorBytes = (file: Vectors, name: string): Uint8Array => hexToBytes(vector(file, name)['bytes_hex'] as string);
+
+  it('i16_block decodes, re-encodes byte for byte, and hashes to its block hash', () => {
+    const bytes = vectorBytes(consensus, 'block');
+    const block = decodeBlock(bytes);
+    expect(encodeBlock(block)).toEqual(bytes);
+    expect(blockHash(block)).toBe(vector(consensus, 'block')['block_hash']);
+    const payload = decodeBlockPayload(hexToBytes(block.payload), RULES);
+    expect(encodeBlockPayload(payload)).toEqual(hexToBytes(block.payload));
+    expect([payload.height, payload.parentHash]).toEqual([block.height, block.parent]);
+  });
+
+  it('i16_block_request decodes to heights 1 to 64 and re-encodes byte for byte', () => {
+    const bytes = vectorBytes(consensus, 'block_request');
+    expect(decodeBlockRequest(bytes)).toEqual({ fromHeight: 1n, toHeight: 64n });
+    expect(encodeBlockRequest({ fromHeight: 1n, toHeight: 64n })).toEqual(bytes);
+  });
+
+  // Every kind the node's genesis files can enable: all but the two reserved ones.
+  const TEN_KINDS: PayloadRules = { chainId: CHAIN, enabledKinds: Object.values(TxKind).filter((tag) => tag < TxKind.IdentityAttest) };
+
+  it('i16_b2_block_payload_v2_mixed_kinds decodes, re-encodes byte for byte, and frames its three transactions by their kinds', () => {
+    const bytes = vectorBytes(transactions, 'block_payload_v2_mixed_kinds');
+    const payload = decodeBlockPayload(bytes, TEN_KINDS);
+    expect(encodeBlockPayload(payload)).toEqual(bytes);
+    expect(payload).toMatchObject({ height: 1n, parentHash: '0b'.repeat(32), postRoot: '0c'.repeat(32) });
+    expect(payload.transactions.map((signed) => signed.tx.body.type)).toEqual(['MandateCancel', 'MandateCreate', 'InstantPayment']);
+  });
+
+  it.each([
+    ['block_refused_unknown_kind', 'unknown_kind', 1],
+    ['block_refused_reserved_kind', 'kind_not_enabled', 1],
+    ['block_refused_trailing_bytes', 'bad_block_encoding', undefined],
+    ['block_refused_count_over', 'bad_block_encoding', undefined],
+  ])('b3_b4_%s is refused as %s', (name, reason, index) => {
+    expect(refusal(() => decodeBlockPayload(vectorBytes(transactions, name), TEN_KINDS))).toMatchObject({ reason, index });
+  });
 });
 
 describe("the certificate check's count of a refused network, and the request's height limit (G4, H7, H8)", () => {
@@ -625,7 +769,7 @@ describe("the certificate check's count of a refused network, and the request's 
     expect(measurements()).toEqual({ 'certificate:network_not_from_genesis': 1, 'certificate:ok': 1 });
   });
 
-  it.fails('refuses a request height outside u64, naming the field and not the height', () => {
+  it('refuses a request height outside u64, naming the field and not the height', () => {
     for (const request of [
       { fromHeight: 2n ** 64n + 9n, toHeight: 1n },
       { fromHeight: 1n, toHeight: -9n },
@@ -646,7 +790,12 @@ describe("the certificate check's count of a refused network, and the request's 
     expect(encodeBlockRequest({ fromHeight: 2n ** 64n - 1n, toHeight: 2n ** 64n - 1n })).toHaveLength(16);
   });
 
-  it.fails('refuses a proposer index outside u32 without repeating it', () => {
+  it('names the field a request cut short ends in, and the bounds of a height', () => {
+    namesTheFieldItEndsIn(encodeBlockRequest({ fromHeight: 1n, toHeight: 2n }), decodeBlockRequest, [['block request from height', 8], ['block request to height', 8]]);
+    expect(() => encodeBlockRequest({ fromHeight: 2n ** 64n, toHeight: 0n })).toThrow('request.fromHeight must be between 0 and 18446744073709551615.');
+  });
+
+  it('refuses a proposer index outside u32 without repeating it', () => {
     const message = (() => {
       try {
         blockHash({ ...BLOCK(), proposerIndex: 4294967296 + 777 });
