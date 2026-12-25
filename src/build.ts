@@ -110,6 +110,48 @@ export interface DisputeResolveIntent extends NoReferenceIntent {
   amountToSender: Balance;
 }
 
+/** A `MandateCreate` (0x20): a debit order, signed by its payer. */
+export interface MandateCreateIntent extends NoReferenceIntent {
+  /** Who may collect. Must differ from `from`. */
+  payee: Address;
+  /** The most the payee may collect in one period, as a decimal string. Must be greater than 0. */
+  capPerPeriod: Balance;
+  /** Blocks in one period. Must be greater than 0. */
+  periodBlocks: number | bigint;
+  /** Blocks the mandate lasts: from 1 to the network's `max_mandate_blocks`. */
+  termBlocks: number | bigint;
+}
+
+/** A `MandateCollect` (0x21) by the payee of a mandate. */
+export interface MandateCollectIntent extends NoReferenceIntent {
+  /** Transaction id of the mandate's `MandateCreate`. */
+  mandateId: Hex;
+  /** Amount collected, as a decimal string. Must be greater than 0. */
+  amount: Balance;
+}
+
+/** A `MandateCancel` (0x22) by the payer of a mandate. */
+export interface MandateCancelIntent extends SignerIntent {
+  /** Transaction id of the mandate's `MandateCreate`. */
+  mandateId: Hex;
+}
+
+/** The reserved `IdentityAttest` (0x30), which no network enables yet. */
+export interface IdentityAttestIntent extends SignerIntent {
+  /** The account attested. */
+  subject: Address;
+  /** The issuer's 32-byte commitment. */
+  commitment: Hex;
+  /** Height at which the attestation expires. */
+  expiresAt: number | bigint;
+}
+
+/** The reserved `NameRegister` (0x40), which no network enables yet. */
+export interface NameRegisterIntent extends SignerIntent {
+  /** The name. */
+  name: string;
+}
+
 /**
  * Build an `InstantPayment` (0x01), a payment final at commit.
  *
@@ -177,6 +219,57 @@ export function buildDisputeResolve(chainId: ChainId, intent: DisputeResolveInte
     amountToSender: parseAmount(intent.amountToSender, 'amountToSender'),
     reference: noReference(intent.reference),
   }));
+}
+
+// Stubs for the cases of queue row A11's slice 9: its code replaces them.
+
+/** Build a `MandateCreate` (0x20), by which a payer lets a payee collect. */
+export function buildMandateCreate(_chainId: ChainId, _intent: MandateCreateIntent): Transaction {
+  throw new Error('A11: buildMandateCreate is not built yet');
+}
+
+/** Build a `MandateCollect` (0x21), by which the payee of a mandate collects. */
+export function buildMandateCollect(_chainId: ChainId, _intent: MandateCollectIntent): Transaction {
+  throw new Error('A11: buildMandateCollect is not built yet');
+}
+
+/** Build a `MandateCancel` (0x22), by which the payer of a mandate ends it. */
+export function buildMandateCancel(_chainId: ChainId, _intent: MandateCancelIntent): Transaction {
+  throw new Error('A11: buildMandateCancel is not built yet');
+}
+
+/**
+ * The builder of the reserved `IdentityAttest` (0x30): it refuses every call,
+ * as every network refuses the kind (`kind_not_enabled`). No check can tell an
+ * issuer's commitment from a hash of personal data, so the SDK builds no
+ * attestation until the kind's design settles what it may hold.
+ */
+export function buildIdentityAttest(_chainId: ChainId, _intent: IdentityAttestIntent): Transaction {
+  throw new Error('A11: buildIdentityAttest is not built yet');
+}
+
+/**
+ * The builder of the reserved `NameRegister` (0x40): it refuses every call, as
+ * every network refuses the kind (`kind_not_enabled`). A name is text, which a
+ * user can fill with a legal name or an identity number, so the SDK builds no
+ * registration until the kind's design settles what it may hold.
+ */
+export function buildNameRegister(_chainId: ChainId, _intent: NameRegisterIntent): Transaction {
+  throw new Error('A11: buildNameRegister is not built yet');
+}
+
+/**
+ * The checks that keep funds and personal data safe, on a transaction however
+ * it was made: a receiver it names is one a key can sign for, and a reference
+ * it holds is all zero where the node asks that, and opaque or all zero
+ * elsewhere. A reserved kind is refused as its builder refuses it. The checks
+ * are for what the client asks the enclave to sign, so that a transaction
+ * written by hand meets them too. Internal: the package does not export them.
+ *
+ * @throws {CerebralError} `invalid_argument`, with the builders' `details.reason`.
+ */
+export function checkBeforeSigning(_tx: Transaction): void {
+  throw new Error('A11: checkBeforeSigning is not built yet');
 }
 
 /** Check the fields every kind shares, then make the body, and count the outcome. */
