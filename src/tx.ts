@@ -358,6 +358,19 @@ export function signedTxKind(bytes: Uint8Array): TxKindName {
   return kind;
 }
 
+// A stub for the cases of queue row A11's slice 10: its code replaces it.
+/**
+ * Read the bytes a signer signs, a transaction without its signature, as
+ * {@link encodeTransaction} writes them. The client reads so what it asks the
+ * enclave to sign. Internal: the package does not export it.
+ *
+ * @throws {CerebralError} `invalid_argument` with `details.reason` `bad_tx_encoding`
+ *   or `unknown_kind`, as {@link decodeSignedTx} names them.
+ */
+export function decodeTransaction(_bytes: Uint8Array): Transaction {
+  throw new Error('A11: decodeTransaction is not built yet');
+}
+
 /**
  * Decode exactly one signed transaction, refusing what the node refuses
  * before it checks the signature, with the same reason code:

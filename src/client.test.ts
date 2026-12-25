@@ -1,9 +1,11 @@
 import { ed25519ph } from '@noble/curves/ed25519';
 import { describe, expect, it } from 'vitest';
+import { buildInstantPayment, buildMandateCreate, buildProtectedPayment } from './build.js';
 import { CerebralClient } from './client.js';
 import { CerebralErrorCode } from './errors.js';
 import { bytesToHex, hexToBytes } from './codec.js';
 import { domainHash } from './hash.js';
+import { measurements, resetMeasurements } from './measure.js';
 import {
   ed25519PublicKey,
   ed25519Sign,
@@ -14,8 +16,8 @@ import {
   type FetchHandler,
   type RecordedRequest,
 } from './test-helpers.js';
-import { decodeSignedTx } from './tx.js';
-import type { AppAttestation, AttestationProvider, CerebralClientOptions } from './types.js';
+import { MADE_REFERENCES, TX_KIND_OFFSET, decodeSignedTx, encodeSignedTx, encodeTransaction, type Transaction } from './tx.js';
+import { DomainTag, type AppAttestation, type AttestationProvider, type CerebralClientOptions, type SignPayload } from './types.js';
 
 // The signer, recipient and chain of the node golden vector `tx_instant_payment`
 // (vectors/node/transactions.json), so a transfer built by the client can be
@@ -28,6 +30,8 @@ const VECTOR_REFERENCE = 'a332d294dcd745320568f8c1d97d1db278ef83785698170aa5fe54
 const VECTOR_BYTES =
   '0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3510100884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b000000000000000000a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0e2040000000000000000000000000000a332d294dcd745320568f8c1d97d1db278ef83785698170aa5fe54bba34f999f005a9fe0187d67b6b963dcf6b0e372604d0efc12d44e1ab9f5a0d806fb23f816e49642065adafef574f7904bc61e357b8a6f62dc2037cdf0114d51d50ca43fd909';
 const VECTOR_TX_ID = 'd6dd1ebaec37dccdef55feb656e6cd3bc5011c61431853ecaec9a4da8fa9247f';
+// The vector's reference stands in for one that this process made, the only kind a transfer carries.
+MADE_REFERENCES.add(VECTOR_REFERENCE);
 
 /** What the fake enclave was asked to sign. */
 interface SignRequest {
@@ -191,6 +195,7 @@ describe('CerebralClient reads', () => {
     await expect(cerebral.getAccount('xyz')).rejects.toMatchObject({
       code: CerebralErrorCode.InvalidArgument,
     });
+    await expect(cerebral.getAccount('5a'.repeat(31))).rejects.toThrowError(/^address must be a 32-byte hex string/);
   });
 });
 
@@ -351,14 +356,14 @@ describe('CerebralClient signing and submission', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('accepts a bigint nonce up to the u64 maximum and refuses unsafe numbers', async () => {
+  it.fails('accepts a bigint nonce up to the u64 maximum and refuses unsafe numbers', async () => {
     const cerebral = client(enclave());
     const max = (1n << 64n) - 1n;
     const tx = await cerebral.signTransfer({ from: FROM, to: TO, amount: '1', nonce: max });
     expect(decodeSignedTx(hexToBytes(tx.raw)).tx.nonce).toBe(max);
     await expect(
       cerebral.signTransfer({ from: FROM, to: TO, amount: '1', nonce: 2 ** 53 }),
-    ).rejects.toThrowError(/safe integer/);
+    ).rejects.toThrowError(/as a bigint/);
     await expect(
       cerebral.signTransfer({ from: FROM, to: TO, amount: '1', nonce: max + 1n }),
     ).rejects.toThrowError(/nonce/);
@@ -393,11 +398,11 @@ describe('CerebralClient signing and submission', () => {
     ).rejects.toMatchObject({ code: CerebralErrorCode.InvalidArgument });
   });
 
-  it('rejects a self-transfer', async () => {
+  it.fails('rejects a self-transfer', async () => {
     const cerebral = client(enclave());
     await expect(
       cerebral.signTransfer({ from: FROM, to: FROM, amount: '250', nonce: 3 }),
-    ).rejects.toThrowError(/different from and to/);
+    ).rejects.toThrowError(/another account than from/);
   });
 
   it('rejects a zero amount', async () => {
@@ -441,6 +446,152 @@ describe('CerebralClient signing and submission', () => {
     await expect(
       client(handler).transfer({ from: FROM, to: TO, amount: '250', nonce: 3 }),
     ).rejects.toMatchObject({ code: CerebralErrorCode.InvalidArgument, details: { reason: 'bad_tx_encoding' } });
+  });
+});
+
+describe('CerebralClient: what it asks the enclave to sign, and what it counts', () => {
+  /** A client whose requests and signing requests are both kept. */
+  function watched(): { cerebral: CerebralClient; calls: RecordedRequest[]; signed: SignRequest[] } {
+    const signed: SignRequest[] = [];
+    const { fetch, calls } = fakeFetch(enclave({ signed }));
+    return { cerebral: new CerebralClient({ fetch, attestation: new StubAttestation(), chainId: CHAIN_ID }), calls, signed };
+  }
+  const payment = buildInstantPayment(CHAIN_ID, { from: FROM, to: TO, amount: '250', nonce: 3 });
+  const held = buildProtectedPayment(CHAIN_ID, { from: FROM, to: TO, amount: '250', windowBlocks: 10, nonce: 3 });
+  /** The bytes to sign of a transaction with some fields of its body written by hand. */
+  const bytesOf = (tx: Transaction, changed: Record<string, unknown> = {}): string =>
+    bytesToHex(encodeTransaction({ ...tx, body: { ...tx.body, ...changed } as Transaction['body'] }));
+  const GOOD = bytesOf(payment);
+  const KIND = 2 * TX_KIND_OFFSET;
+  /** 'John Smith' and zero bytes. */
+  const NAME_AS_TEXT = '4a6f686e20536d697468'.padEnd(64, '0');
+
+  it.fails.each([
+    ['ip1_an amount of 0', { amount: '0' }, 'zero_amount'],
+    ['ip2_a payment to its own signer', { to: FROM }, 'self_payment'],
+    ['pd3_a reference this process did not make', { reference: 'c1'.repeat(32) }, 'reference_not_made'],
+  ])('%s is refused by signTransfer as by the builder, before any request', async (_, changed, reason) => {
+    const { cerebral, calls } = watched();
+    await expect(cerebral.signTransfer({ from: FROM, to: TO, amount: '250', nonce: 3, ...changed })).rejects.toMatchObject({
+      code: CerebralErrorCode.InvalidArgument,
+      details: { reason },
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it.fails.each([
+    ['h8_an amount', { amount: '12a5' }, '12a5'],
+    ['h8_a nonce', { nonce: -7231 }, '7231'],
+  ])('%s is refused by signTransfer and never repeated', async (_, changed, value) => {
+    const refusal = watched().cerebral.signTransfer({ from: FROM, to: TO, amount: '250', nonce: 3, ...changed });
+    await expect(refusal).rejects.toMatchObject({ code: CerebralErrorCode.InvalidArgument, message: expect.not.stringContaining(value) as string });
+  });
+
+  it.fails.each([
+    ['one that pays an address no key can sign for', bytesOf(payment, { to: '00'.repeat(32) }), 'small_order'],
+    ['one whose reference is text', bytesOf(payment, { reference: NAME_AS_TEXT }), 'not_opaque'],
+    ['one with a reference the node refuses', bytesOf(held, { reference: VECTOR_REFERENCE }), 'reference_not_zero'],
+    ['one of a reserved kind', bytesOf(payment, { type: 'NameRegister', name: '61'.repeat(32) }), 'kind_not_enabled'],
+    ['one of another version', `0100${GOOD.slice(4)}`, 'bad_tx_encoding'],
+    ['one of an unassigned kind', `${GOOD.slice(0, KIND)}7f${GOOD.slice(KIND + 2)}`, 'unknown_kind'],
+    ['one with a byte more', `${GOOD}00`, 'bad_tx_encoding'],
+    ['one with a byte less', GOOD.slice(0, -2), 'bad_tx_encoding'],
+    ['bytes that are none', 'abcd', 'bad_tx_encoding'],
+  ])('sign refuses, of the transactions written by hand, %s, before any request', async (_, bytes, reason) => {
+    const { cerebral, calls } = watched();
+    await expect(cerebral.sign({ domain: DomainTag.Transaction, bytes })).rejects.toMatchObject({
+      code: CerebralErrorCode.InvalidArgument,
+      details: { reason },
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it.fails('sign refuses a domain that DomainTag does not define, before any request, and signs the same bytes under its own', async () => {
+    const { cerebral, calls, signed } = watched();
+    for (const domain of ['cerebral:transfer:v1', 'cerebral:envelope:v2', '', undefined]) {
+      await expect(cerebral.sign({ domain: domain as DomainTag, bytes: GOOD })).rejects.toMatchObject({
+        code: CerebralErrorCode.InvalidArgument,
+        message: expect.stringMatching(/^domain must be DomainTag\.Transaction/) as string,
+        details: { reason: 'unknown_domain' },
+      });
+    }
+    expect(calls).toHaveLength(0);
+    await cerebral.sign({ domain: DomainTag.Transaction, bytes: GOOD });
+    expect(signed).toEqual([{ domain: 'cerebral:tx:v2', bytes: GOOD }]);
+  });
+
+  it.fails('asks the enclave for the domain and the bytes it checked, whatever becomes of the object it was handed', async () => {
+    const { cerebral, signed } = watched();
+    const payload: { domain: string; bytes: string } = { domain: DomainTag.Transaction, bytes: GOOD };
+    const asked = cerebral.sign(payload as SignPayload);
+    Object.assign(payload, { domain: 'cerebral:envelope:v2', bytes: 'abcd' });
+    await asked;
+    expect(signed).toEqual([{ domain: 'cerebral:tx:v2', bytes: GOOD }]);
+  });
+
+  it.fails("submits a builder's transaction, signed with sign, by its bytes alone", async () => {
+    let posted: string | undefined;
+    const cerebral = client((request) => {
+      if (request.url.endsWith('/v1/submit_tx')) {
+        posted = (request.body as { tx: string }).tx;
+        return httpResponse(202, { mempool_size: 1 });
+      }
+      return enclave()(request);
+    });
+    const tx = buildMandateCreate(CHAIN_ID, { from: FROM, payee: TO, capPerPeriod: '5000', periodBlocks: 1000, termBlocks: 12000, nonce: 3 });
+    const { signature } = await cerebral.sign({ domain: DomainTag.Transaction, bytes: bytesOf(tx) });
+    const raw = bytesToHex(encodeSignedTx({ tx, signature }));
+    resetMeasurements();
+    expect(await cerebral.submitTx({ raw })).toEqual({ accepted: true, mempoolSize: 1 });
+    expect(posted).toBe(raw);
+    expect(measurements()).toEqual({ 'node:accepted': 1 });
+  });
+
+  it.fails('g4_counts what the builder, the check before signing and the node answered, each by its reason', async () => {
+    const cerebral = client((request) =>
+      request.url.endsWith('/v1/submit_tx') ? httpResponse(400, { reason: 'nonce_too_low', detail: 'expected 4 got 3' }) : enclave()(request),
+    );
+    resetMeasurements();
+    expect((await cerebral.transfer({ from: FROM, to: TO, amount: '250', nonce: 3 })).accepted).toBe(false);
+    await expect(cerebral.signTransfer({ from: FROM, to: TO, amount: '0', nonce: 3 })).rejects.toThrow();
+    await expect(cerebral.sign({ domain: DomainTag.Transaction, bytes: 'abcd' })).rejects.toThrow();
+    expect(measurements()).toEqual({
+      'builder:ok': 1,
+      'builder:zero_amount': 1,
+      'node:nonce_too_low': 1,
+      'signing:bad_tx_encoding': 1,
+      'signing:ok': 1,
+    });
+  });
+
+  it.fails("h8_counts a reason the node's interface does not define as unknown_reason, never by what the node wrote", async () => {
+    // `enclave_error` and `enclave_unreachable` are error codes of the SDK, here written by a node.
+    const refused = ['Mrs Example, account 8001015009087', 'mempool_full', 'enclave_error'];
+    const answers = [
+      ...refused.map((reason) => httpResponse(400, { reason, detail: '' })),
+      httpResponse(503, { reason: 'busy', detail: 'too many requests in flight' }),
+      httpResponse(503, { reason: 'a reason no node defines', detail: '' }),
+      httpResponse(503, { reason: 'enclave_unreachable', detail: '' }),
+      httpResponse(400, { reason: 'bad_tx_encoding', detail: '' }),
+      httpResponse(200, 'no JSON'),
+      { ...httpResponse(200, ''), text: () => Promise.reject(new TypeError('the connection closed')) },
+    ];
+    const { fetch } = fakeFetch(() => answers.shift() as ReturnType<typeof httpResponse>);
+    const cerebral = new CerebralClient({ fetch });
+    resetMeasurements();
+    for (const reason of refused) {
+      expect(await cerebral.submitTx({ raw: VECTOR_BYTES })).toMatchObject({ accepted: false, reason });
+    }
+    while (answers.length > 0) {
+      await expect(cerebral.submitTx({ raw: VECTOR_BYTES })).rejects.toThrow();
+    }
+    expect(measurements()).toEqual({
+      'node:bad_tx_encoding': 1,
+      'node:busy': 1,
+      'node:enclave_error': 1,
+      'node:mempool_full': 1,
+      'node:unknown_reason': 5,
+    });
   });
 });
 

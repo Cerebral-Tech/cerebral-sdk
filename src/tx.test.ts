@@ -11,6 +11,7 @@ import {
   TxKind,
   ZERO_REFERENCE,
   decodeSignedTx,
+  decodeTransaction,
   deserialiseSignedTransaction,
   encodeSignedTx,
   encodeTransaction,
@@ -24,6 +25,7 @@ import {
   checkReceivingAddress,
   type SignedTx,
   type Transaction,
+  type TxBody,
   type TxKindName,
 } from './tx.js';
 
@@ -237,6 +239,54 @@ describe('strict decoder', () => {
     const accept = signedBytes(payment({ body: { type: 'ReversalAccept', paymentId: '03'.repeat(32) } }));
     accept[TX_KIND_OFFSET] = 0x22;
     expect(decodeSignedTx(accept).tx.body.type).toBe('MandateCancel');
+  });
+});
+
+describe('the bytes to sign, read back (decodeTransaction)', () => {
+  const ID = '5a'.repeat(32);
+  const REFERENCE = '7e'.repeat(32);
+  const BODIES: { [Kind in TxKindName]: Omit<Extract<TxBody, { type: Kind }>, 'type'> } = {
+    InstantPayment: { to: TO, amount: 1n, reference: REFERENCE },
+    Refund: { paymentId: ID, to: TO, amount: 2n, reference: REFERENCE },
+    ProtectedPayment: { to: TO, amount: 3n, windowBlocks: 4n, reference: REFERENCE },
+    ReversalRequest: { paymentId: ID, reference: REFERENCE },
+    ReversalAccept: { paymentId: ID },
+    ReversalRefuse: { paymentId: ID, reference: REFERENCE },
+    DisputeResolve: { paymentId: ID, amountToSender: 5n, reference: REFERENCE },
+    MandateCreate: { payee: TO, capPerPeriod: 6n, periodBlocks: 7n, termBlocks: 8n, reference: REFERENCE },
+    MandateCollect: { mandateId: ID, amount: 9n, reference: REFERENCE },
+    MandateCancel: { mandateId: ID },
+    IdentityAttest: { subject: TO, commitment: ID, expiresAt: 10n },
+    NameRegister: { name: ID },
+  };
+
+  it.fails.each(Object.entries(BODIES))('i16_gives back a %s, and refuses its bytes cut short, with one more, or signed', (type, fields) => {
+    const tx = payment({ nonce: 11n, body: { type, ...fields } as TxBody });
+    const bytes = encodeTransaction(tx);
+    expect(decodeTransaction(bytes)).toEqual(tx);
+    for (let length = 0; length < bytes.length; length++) {
+      expect(reason(() => decodeTransaction(bytes.slice(0, length)))).toBe('bad_tx_encoding');
+    }
+    expect(reason(() => decodeTransaction(new Uint8Array([...bytes, 0])))).toBe('bad_tx_encoding');
+    expect(reason(() => decodeTransaction(signedBytes(tx)))).toBe('bad_tx_encoding');
+  });
+
+  it.fails('names the bytes that are left over, and throws on an error that is no refusal of a read as it was', () => {
+    const bytes = encodeTransaction(payment());
+    expect(() => decodeTransaction(new Uint8Array([...bytes, 0]))).toThrowError(/: trailing_bytes while reading transaction\.$/);
+    Object.defineProperty(bytes, 'slice', { value: () => { throw new TypeError('odd'); } });
+    expect(() => decodeTransaction(bytes)).toThrowError(new TypeError('odd'));
+  });
+
+  it.fails('g1_g2_g4_refuses another version, an unassigned kind and a scheme 1 account, by the reasons of the node', () => {
+    const changed = (at: number, value: number): string | undefined => {
+      const bytes = encodeTransaction(payment());
+      bytes[at] = value;
+      return reason(() => decodeTransaction(bytes));
+    };
+    expect([changed(0, 1), changed(1, 1)]).toEqual(['bad_tx_encoding', 'bad_tx_encoding']);
+    expect(changed(TX_KIND_OFFSET, 0x7f)).toBe('unknown_kind');
+    expect([changed(TX_KIND_OFFSET + 1, 1), changed(TX_KIND_OFFSET + 42, 1)]).toEqual(['bad_tx_encoding', 'bad_tx_encoding']);
   });
 });
 

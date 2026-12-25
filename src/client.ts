@@ -308,7 +308,7 @@ export class CerebralClient {
    * @returns A receipt. A business-rule rejection returns `accepted: false` with a reason.
    * @throws {CerebralError} on transport failure, timeout, or a malformed transaction.
    */
-  async submitTx(signed: SignedTransaction): Promise<TransactionReceipt> {
+  async submitTx(signed: Pick<SignedTransaction, 'raw'>): Promise<TransactionReceipt> {
     return this.rpc.submitRawTx(signed.raw);
   }
 
