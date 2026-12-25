@@ -178,7 +178,7 @@ export interface CerebralClientOptions {
 export interface SignPayload {
   /** Domain-separation tag hashed in front of the bytes. See {@link DomainTag}. */
   domain: DomainTag;
-  /** Raw bytes to sign, hex-encoded. The enclave hashes them under `domain` and signs the digest. */
+  /** The bytes to sign, hex-encoded: a transaction's, as `encodeTransaction` writes them. The enclave hashes them under `domain` and signs the digest. */
   bytes: Hex;
 }
 
@@ -207,9 +207,10 @@ export interface TransferIntent {
   /** Sender nonce this transfer is valid at. Must equal the account's current nonce. */
   nonce: number | bigint;
   /**
-   * Optional 32-byte payment reference, hex. Defaults to all zero, the value
-   * for none. To bind an invoice number without publishing it, pass
-   * `saltedReference(salt, text)`.
+   * Optional 32-byte payment reference, hex: one that `randomReference()` or
+   * `saltedReference(text)` made in this process, and no other. Defaults to all
+   * zero, the value for none. The reference of `saltedReference(text)` binds an
+   * invoice number without publishing it.
    */
   reference?: Hex;
 }

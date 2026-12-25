@@ -358,19 +358,6 @@ export function signedTxKind(bytes: Uint8Array): TxKindName {
   return kind;
 }
 
-// A stub for the cases of queue row A11's slice 10: its code replaces it.
-/**
- * Read the bytes a signer signs, a transaction without its signature, as
- * {@link encodeTransaction} writes them. The client reads so what it asks the
- * enclave to sign. Internal: the package does not export it.
- *
- * @throws {CerebralError} `invalid_argument` with `details.reason` `bad_tx_encoding`
- *   or `unknown_kind`, as {@link decodeSignedTx} names them.
- */
-export function decodeTransaction(_bytes: Uint8Array): Transaction {
-  throw new Error('A11: decodeTransaction is not built yet');
-}
-
 /**
  * Decode exactly one signed transaction, refusing what the node refuses
  * before it checks the signature, with the same reason code:
@@ -409,16 +396,7 @@ export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx
   if (bytes.length !== expected) {
     throw refused('bad_tx_encoding', `a ${kind} has ${expected} bytes, the input has ${bytes.length}`);
   }
-  let signed: SignedTx;
-  let signatureScheme: number;
-  try {
-    ({ signed, signatureScheme } = readSignedTx(new Reader(bytes), kind));
-  } catch (error) {
-    if (error instanceof DecodeError) {
-      throw refused('bad_tx_encoding', error.message);
-    }
-    throw error;
-  }
+  const { signed, signatureScheme } = asRefusal(() => readSignedTx(new Reader(bytes), kind));
   // Rule G5.
   if (rules.chainId !== undefined) {
     const want = bytesToHex(fixedBytes(rules.chainId, 32, 'chainId'));
@@ -432,6 +410,36 @@ export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx
     throw refused('signature_invalid', `a scheme ${signatureScheme} signature cannot match a scheme 0 signer`);
   }
   return signed;
+}
+
+/**
+ * Read the bytes a signer signs, a transaction without its signature, as
+ * {@link encodeTransaction} writes them. The client reads so what it asks the
+ * enclave to sign. Internal: the package does not export it.
+ *
+ * @throws {CerebralError} `invalid_argument` with `details.reason` `bad_tx_encoding`
+ *   or `unknown_kind`, as {@link decodeSignedTx} names them.
+ */
+export function decodeTransaction(bytes: Uint8Array): Transaction {
+  const kind = signedTxKind(bytes);
+  return asRefusal(() => {
+    const r = new Reader(bytes);
+    const tx = readTransaction(r, kind);
+    r.finish('transaction');
+    return tx;
+  });
+}
+
+/** Run a read, its failure turned into the node's refusal of bytes that are no transaction. */
+function asRefusal<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof DecodeError) {
+      throw refused('bad_tx_encoding', error.message);
+    }
+    throw error;
+  }
 }
 
 /** A salted reference with the salt that proves it. */
@@ -823,12 +831,8 @@ function writeTransaction(w: Writer, tx: Transaction): void {
   }
 }
 
-/**
- * Read the fields and the signature, keeping the signature's scheme byte for
- * rule G6. An unassigned scheme byte fails a decode check (rule G4); scheme 0
- * and scheme 1 are both 64 bytes and are judged after rule G5.
- */
-function readSignedTx(r: Reader, kind: TxKindName): { signed: SignedTx; signatureScheme: number } {
+/** Read the fields before the signature: the header, then the body of `kind`. */
+function readTransaction(r: Reader, kind: TxKindName): Transaction {
   r.u16('transaction version');
   const chainId = bytesToHex(r.take(32, 'chain id'));
   r.u8('transaction kind');
@@ -852,13 +856,23 @@ function readSignedTx(r: Reader, kind: TxKindName): { signed: SignedTx; signatur
         break;
     }
   }
+  return { chainId, signer, nonce, body: body as unknown as TxBody };
+}
+
+/**
+ * Read the fields and the signature, keeping the signature's scheme byte for
+ * rule G6. An unassigned scheme byte fails a decode check (rule G4); scheme 0
+ * and scheme 1 are both 64 bytes and are judged after rule G5.
+ */
+function readSignedTx(r: Reader, kind: TxKindName): { signed: SignedTx; signatureScheme: number } {
+  const tx = readTransaction(r, kind);
   const signatureScheme = r.u8('signature scheme');
   if (signatureScheme !== SCHEME_ED25519 && signatureScheme !== SCHEME_P256) {
     throw new DecodeError('scheme_unknown', 'signature scheme');
   }
   const signature = bytesToHex(r.take(64, 'signature'));
   r.finish('signed transaction');
-  return { signed: { tx: { chainId, signer, nonce, body: body as unknown as TxBody }, signature }, signatureScheme };
+  return { signed: { tx, signature }, signatureScheme };
 }
 
 function refused(reason: TxRefusalReason, detail: string): CerebralError {

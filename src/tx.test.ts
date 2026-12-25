@@ -260,7 +260,7 @@ describe('the bytes to sign, read back (decodeTransaction)', () => {
     NameRegister: { name: ID },
   };
 
-  it.fails.each(Object.entries(BODIES))('i16_gives back a %s, and refuses its bytes cut short, with one more, or signed', (type, fields) => {
+  it.each(Object.entries(BODIES))('i16_gives back a %s, and refuses its bytes cut short, with one more, or signed', (type, fields) => {
     const tx = payment({ nonce: 11n, body: { type, ...fields } as TxBody });
     const bytes = encodeTransaction(tx);
     expect(decodeTransaction(bytes)).toEqual(tx);
@@ -271,14 +271,14 @@ describe('the bytes to sign, read back (decodeTransaction)', () => {
     expect(reason(() => decodeTransaction(signedBytes(tx)))).toBe('bad_tx_encoding');
   });
 
-  it.fails('names the bytes that are left over, and throws on an error that is no refusal of a read as it was', () => {
+  it('names the bytes that are left over, and throws on an error that is no refusal of a read as it was', () => {
     const bytes = encodeTransaction(payment());
     expect(() => decodeTransaction(new Uint8Array([...bytes, 0]))).toThrowError(/: trailing_bytes while reading transaction\.$/);
     Object.defineProperty(bytes, 'slice', { value: () => { throw new TypeError('odd'); } });
     expect(() => decodeTransaction(bytes)).toThrowError(new TypeError('odd'));
   });
 
-  it.fails('g1_g2_g4_refuses another version, an unassigned kind and a scheme 1 account, by the reasons of the node', () => {
+  it('g1_g2_g4_refuses another version, an unassigned kind and a scheme 1 account, by the reasons of the node', () => {
     const changed = (at: number, value: number): string | undefined => {
       const bytes = encodeTransaction(payment());
       bytes[at] = value;

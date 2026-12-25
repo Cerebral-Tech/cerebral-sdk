@@ -13,21 +13,16 @@
  * public fields and the returned signature.
  */
 
-import { U128_MAX, U64_MAX, bytesToHex, fixedBytes, normaliseHex } from './codec.js';
+import { buildInstantPayment, checkBeforeSigning } from './build.js';
+import { bytesToHex, hexToBytes, normaliseHex } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { EventsTransport, type EventHandler } from './events.js';
 import { HandshakeManager, UnconfiguredAttestationProvider } from './handshake.js';
-import { ZERO_CHAIN_ID, checkChainId } from './intent.js';
+import { ZERO_CHAIN_ID, checkChainId, parseHex32 } from './intent.js';
+import { measure, measured, outcomeOf } from './measure.js';
+import { NODE_REASONS } from './node.generated.js';
 import { RpcTransport } from './rpc.js';
-import {
-  ZERO_REFERENCE,
-  encodeTransaction,
-  toSignedTransaction,
-  verifySignedTx,
-  checkReceivingAddress,
-  type SignedTx,
-  type Transaction,
-} from './tx.js';
+import { decodeTransaction, encodeTransaction, toSignedTransaction, verifySignedTx, type SignedTx } from './tx.js';
 import { DomainTag } from './types.js';
 import type {
   AccountView,
@@ -38,6 +33,7 @@ import type {
   ChainStatus,
   CerebralClientOptions,
   FetchLike,
+  Hex,
   SignPayload,
   SignedPayload,
   SignedTransaction,
@@ -126,7 +122,7 @@ export class CerebralClient {
    * @throws {CerebralError} `invalid_argument` if the address is malformed, or on transport failure.
    */
   async getAccount(address: Address): Promise<AccountView> {
-    const normalised = normaliseAddress(address, 'address');
+    const normalised = parseHex32(address, 'address');
     return this.rpc.getAccount(normalised);
   }
 
@@ -142,24 +138,34 @@ export class CerebralClient {
   }
 
   /**
-   * Ask the enclave to sign domain-tagged bytes.
+   * Ask the enclave to sign the bytes of a transaction.
    *
    * The private key stays in the enclave; only the signature and signer address
    * return. A capability token is obtained via the signed handshake (ADR-003)
    * before the request, and the handshake is retried once if the enclave
    * reports the token expired.
    *
+   * However the transaction was made, by a builder or by hand, the client reads
+   * it before the enclave sees it. It refuses one that names a receiver no key
+   * can sign for, one whose reference is text, a padded value or one that the
+   * node refuses, and one of a reserved kind.
+   *
    * @param payload Domain tag plus the hex-encoded bytes to sign.
    * @returns The signer address and the signature.
-   * @throws {CerebralError} `platform_unsupported` if no attestation provider is configured,
-   *   `handshake_rejected` if the handshake fails, or `capability_denied` if the scope is refused.
+   * @throws {CerebralError} `invalid_argument` for a domain that is none of {@link DomainTag}, for
+   *   bytes that are no transaction, or for one that check refuses; `platform_unsupported` if no
+   *   attestation provider is configured, `handshake_rejected` if the handshake fails, or
+   *   `capability_denied` if the scope is refused.
    */
   async sign(payload: SignPayload): Promise<SignedPayload> {
+    // Each is read once, so the enclave is asked for what the check saw, though the object changes while the handshake runs.
+    const { domain } = payload;
     const bytes = normaliseHex(payload.bytes, 'bytes');
+    measured('signing', () => checkPayload(domain, bytes));
     return this.withHandshakeRetry(async (token) => {
       const result = await this.rpc.call<SignedPayload>(
         SIGN_METHOD,
-        { domain: payload.domain, bytes },
+        { domain, bytes },
         { token },
       );
       if (!result || typeof result.signer !== 'string' || typeof result.signature !== 'string') {
@@ -259,26 +265,8 @@ export class CerebralClient {
         'Set chainId in CerebralClientOptions before signing. It is the 32-byte chain identifier of the network (the hash of its genesis file), which the network operator publishes; a transaction without the right one is refused with wrong_chain.',
       );
     }
-    const from = normaliseAddress(intent.from, 'from');
-    // Funds sent to an address no key can sign for are lost for good.
-    const to = checkReceivingAddress(normaliseAddress(intent.to, 'to'), 'to');
-    if (from === to) {
-      throw CerebralError.invalidArgument('A transfer must have different from and to addresses.');
-    }
-    const amount = parseBounded(assertDecimal(intent.amount, 'amount'), U128_MAX, 'amount');
-    if (amount <= 0n) {
-      throw CerebralError.invalidArgument('A transfer amount must be greater than 0.');
-    }
-    const nonce = parseNonce(intent.nonce);
-    const reference =
-      intent.reference === undefined ? ZERO_REFERENCE : bytesToHex(fixedBytes(intent.reference, 32, 'reference'));
-
-    const tx: Transaction = {
-      chainId,
-      signer: from,
-      nonce,
-      body: { type: 'InstantPayment', to, amount, reference },
-    };
+    const tx = buildInstantPayment(chainId, intent);
+    const from = tx.signer;
     const signed = await this.sign({ domain: DomainTag.Transaction, bytes: bytesToHex(encodeTransaction(tx)) });
 
     if (signed.signer !== from) {
@@ -304,12 +292,24 @@ export class CerebralClient {
   /**
    * Submit a signed transaction to the node for propagation.
    *
-   * @param signed A transaction produced by {@link signTransfer}.
+   * What came of it is counted under `node`: `accepted`, the node's reason code,
+   * the SDK's error code when the node gave no reason, or `unknown_reason` for
+   * anything else.
+   *
+   * @param signed What {@link signTransfer} returned, or any object whose `raw` is the hex of a
+   *   signed transaction's bytes, of any kind (`encodeSignedTx`).
    * @returns A receipt. A business-rule rejection returns `accepted: false` with a reason.
    * @throws {CerebralError} on transport failure, timeout, or a malformed transaction.
    */
   async submitTx(signed: Pick<SignedTransaction, 'raw'>): Promise<TransactionReceipt> {
-    return this.rpc.submitRawTx(signed.raw);
+    try {
+      const receipt = await this.rpc.submitRawTx(signed.raw);
+      measure('node', receipt.accepted ? 'accepted' : nodeReason(receipt.reason));
+      return receipt;
+    } catch (error) {
+      measure('node', failedSubmission(error));
+      throw error;
+    }
   }
 
   /**
@@ -372,6 +372,18 @@ export class CerebralClient {
   }
 }
 
+/** Refuse what the enclave must not sign: bytes under any other domain, and a transaction that {@link checkBeforeSigning} refuses. */
+function checkPayload(domain: DomainTag, bytes: Hex): void {
+  if (domain !== DomainTag.Transaction) {
+    throw new CerebralError(
+      CerebralErrorCode.InvalidArgument,
+      'domain must be DomainTag.Transaction: the client asks the enclave to sign only what it can check first.',
+      { details: { reason: 'unknown_domain' } },
+    );
+  }
+  checkBeforeSigning(decodeTransaction(hexToBytes(bytes)));
+}
+
 /** True when the enclave rejected a call because the capability token expired. */
 function isExpiredCapability(error: unknown): boolean {
   if (!CerebralError.is(error) || error.code !== CerebralErrorCode.CapabilityDenied) {
@@ -381,52 +393,19 @@ function isExpiredCapability(error: unknown): boolean {
   return reason === 'token_expired' || reason === 'expired';
 }
 
-/** Normalise and validate a 32-byte hex address. */
-function normaliseAddress(address: Address, label: string): Address {
-  const normalised = normaliseHex(address, label);
-  if (normalised.length !== 64) {
-    throw CerebralError.invalidArgument(
-      `${label} must be a 32-byte hex string (64 hex digits); got ${normalised.length} digits.`,
-    );
-  }
-  return normalised;
-}
-
-/** Assert a decimal-string amount and return it, for a pre-flight sign check. */
-function assertDecimal(value: Balance, label: string): string {
-  if (typeof value !== 'string' || !/^[0-9]+$/.test(value)) {
-    throw CerebralError.invalidArgument(
-      `${label} must be a non-negative decimal integer string; got ${JSON.stringify(value)}.`,
-    );
-  }
-  return value;
-}
-
 const CHAIN_ID_RE = /^[0-9a-f]{64}$/;
 
-/** Parse a decimal string into a bigint no larger than `max`. */
-function parseBounded(value: string, max: bigint, label: string): bigint {
-  const parsed = BigInt(value);
-  if (parsed > max) {
-    throw CerebralError.invalidArgument(`${label} exceeds its maximum of ${max.toString()}.`);
-  }
-  return parsed;
+/** The reason codes of the node's interface, the only text of a node that a count keeps. */
+const KNOWN_REASONS: ReadonlySet<string | undefined> = new Set(NODE_REASONS);
+
+/** The outcome a count keeps for a reason of the node: its code, and `unknown_reason` for any other text. */
+function nodeReason(reason: string | undefined): string {
+  return KNOWN_REASONS.has(reason) ? (reason as string) : 'unknown_reason';
 }
 
-/** Convert a nonce to a bigint, refusing non-integers and values outside u64. */
-function parseNonce(nonce: number | bigint): bigint {
-  if (typeof nonce === 'number') {
-    if (!Number.isSafeInteger(nonce) || nonce < 0) {
-      throw CerebralError.invalidArgument(
-        `nonce must be a non-negative safe integer (pass a bigint above 2^53); got ${JSON.stringify(nonce)}.`,
-      );
-    }
-    return BigInt(nonce);
-  }
-  if (typeof nonce !== 'bigint' || nonce < 0n || nonce > U64_MAX) {
-    throw CerebralError.invalidArgument(`nonce must be between 0 and ${U64_MAX.toString()}.`);
-  }
-  return nonce;
+/** The outcome a count keeps for a submission that threw. */
+function failedSubmission(error: unknown): string {
+  return CerebralError.is(error) && error.details?.reason === undefined ? error.code : nodeReason(outcomeOf(error));
 }
 
 /** Derive a `wss://.../events` URL from an HTTP base URL. Returns undefined if the base URL is unparseable. */

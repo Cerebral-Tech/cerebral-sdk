@@ -356,7 +356,7 @@ describe('CerebralClient signing and submission', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it.fails('accepts a bigint nonce up to the u64 maximum and refuses unsafe numbers', async () => {
+  it('accepts a bigint nonce up to the u64 maximum and refuses unsafe numbers', async () => {
     const cerebral = client(enclave());
     const max = (1n << 64n) - 1n;
     const tx = await cerebral.signTransfer({ from: FROM, to: TO, amount: '1', nonce: max });
@@ -398,7 +398,7 @@ describe('CerebralClient signing and submission', () => {
     ).rejects.toMatchObject({ code: CerebralErrorCode.InvalidArgument });
   });
 
-  it.fails('rejects a self-transfer', async () => {
+  it('rejects a self-transfer', async () => {
     const cerebral = client(enclave());
     await expect(
       cerebral.signTransfer({ from: FROM, to: FROM, amount: '250', nonce: 3 }),
@@ -466,7 +466,7 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
   /** 'John Smith' and zero bytes. */
   const NAME_AS_TEXT = '4a6f686e20536d697468'.padEnd(64, '0');
 
-  it.fails.each([
+  it.each([
     ['ip1_an amount of 0', { amount: '0' }, 'zero_amount'],
     ['ip2_a payment to its own signer', { to: FROM }, 'self_payment'],
     ['pd3_a reference this process did not make', { reference: 'c1'.repeat(32) }, 'reference_not_made'],
@@ -479,7 +479,7 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
     expect(calls).toHaveLength(0);
   });
 
-  it.fails.each([
+  it.each([
     ['h8_an amount', { amount: '12a5' }, '12a5'],
     ['h8_a nonce', { nonce: -7231 }, '7231'],
   ])('%s is refused by signTransfer and never repeated', async (_, changed, value) => {
@@ -487,7 +487,7 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
     await expect(refusal).rejects.toMatchObject({ code: CerebralErrorCode.InvalidArgument, message: expect.not.stringContaining(value) as string });
   });
 
-  it.fails.each([
+  it.each([
     ['one that pays an address no key can sign for', bytesOf(payment, { to: '00'.repeat(32) }), 'small_order'],
     ['one whose reference is text', bytesOf(payment, { reference: NAME_AS_TEXT }), 'not_opaque'],
     ['one with a reference the node refuses', bytesOf(held, { reference: VECTOR_REFERENCE }), 'reference_not_zero'],
@@ -506,7 +506,7 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
     expect(calls).toHaveLength(0);
   });
 
-  it.fails('sign refuses a domain that DomainTag does not define, before any request, and signs the same bytes under its own', async () => {
+  it('sign refuses a domain that DomainTag does not define, before any request, and signs the same bytes under its own', async () => {
     const { cerebral, calls, signed } = watched();
     for (const domain of ['cerebral:transfer:v1', 'cerebral:envelope:v2', '', undefined]) {
       await expect(cerebral.sign({ domain: domain as DomainTag, bytes: GOOD })).rejects.toMatchObject({
@@ -520,7 +520,7 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
     expect(signed).toEqual([{ domain: 'cerebral:tx:v2', bytes: GOOD }]);
   });
 
-  it.fails('asks the enclave for the domain and the bytes it checked, whatever becomes of the object it was handed', async () => {
+  it('asks the enclave for the domain and the bytes it checked, whatever becomes of the object it was handed', async () => {
     const { cerebral, signed } = watched();
     const payload: { domain: string; bytes: string } = { domain: DomainTag.Transaction, bytes: GOOD };
     const asked = cerebral.sign(payload as SignPayload);
@@ -529,7 +529,7 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
     expect(signed).toEqual([{ domain: 'cerebral:tx:v2', bytes: GOOD }]);
   });
 
-  it.fails("submits a builder's transaction, signed with sign, by its bytes alone", async () => {
+  it("submits a builder's transaction, signed with sign, by its bytes alone", async () => {
     let posted: string | undefined;
     const cerebral = client((request) => {
       if (request.url.endsWith('/v1/submit_tx')) {
@@ -547,7 +547,7 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
     expect(measurements()).toEqual({ 'node:accepted': 1 });
   });
 
-  it.fails('g4_counts what the builder, the check before signing and the node answered, each by its reason', async () => {
+  it('g4_counts what the builder, the check before signing and the node answered, each by its reason', async () => {
     const cerebral = client((request) =>
       request.url.endsWith('/v1/submit_tx') ? httpResponse(400, { reason: 'nonce_too_low', detail: 'expected 4 got 3' }) : enclave()(request),
     );
@@ -564,7 +564,7 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
     });
   });
 
-  it.fails("h8_counts a reason the node's interface does not define as unknown_reason, never by what the node wrote", async () => {
+  it("h8_counts a reason the node's interface does not define as unknown_reason, never by what the node wrote", async () => {
     // `enclave_error` and `enclave_unreachable` are error codes of the SDK, here written by a node.
     const refused = ['Mrs Example, account 8001015009087', 'mempool_full', 'enclave_error'];
     const answers = [

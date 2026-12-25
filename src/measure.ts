@@ -27,9 +27,19 @@ export type MeasuredSource =
   /** A committed block or a block sync response read, by `decodeCommittedBlock` or `decodeBlockResponse`. */
   | 'block'
   /** A commit certificate checked, in either of those reads or by `verifyCommittedBlock`. */
-  | 'certificate';
+  | 'certificate'
+  /** The check of what the client asks the enclave to sign. */
+  | 'signing'
+  /** What came of a submission: `accepted`, the node's reason code, the SDK's error code when the node gave no reason, or `unknown_reason` for anything else. */
+  | 'node';
 
 const counts = new Map<string, number>();
+
+/** Add one to the count of `source` and `outcome`. Internal: the package does not export it. */
+export function measure(source: MeasuredSource, outcome: string): void {
+  const key = `${source}:${outcome}`;
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+}
 
 /**
  * Run `work` and count its outcome under `source`: `ok` when it returns, the
@@ -44,13 +54,12 @@ export function measured<T>(source: MeasuredSource, work: () => T): T {
     outcome = outcomeOf(error);
     throw error;
   } finally {
-    const key = `${source}:${outcome}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+    measure(source, outcome);
   }
 }
 
-/** The reason code of a refusal, its error code when it has none, or `error` for anything the SDK did not raise. */
-function outcomeOf(error: unknown): string {
+/** The reason code of a refusal, its error code when it has none, or `error` for anything the SDK did not raise. Internal. */
+export function outcomeOf(error: unknown): string {
   return CerebralError.is(error) ? (error.details?.reason ?? error.code) : 'error';
 }
 
