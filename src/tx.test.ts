@@ -276,7 +276,7 @@ describe('encoder validation', () => {
 });
 
 describe('body type lookup', () => {
-  it.fails('h8_names the kinds in its error and never the refused one, which may be what a user typed', () => {
+  it('h8_names the kinds in its error and never the refused one, which may be what a user typed', () => {
     const encode = (): unknown => encodeTransaction(payment({ body: { type: 'JohnSmith' } as unknown as Transaction['body'] }));
     expect(encode).toThrowError(/^body\.type must name a transaction kind \(InstantPayment, .*NameRegister\)\.$/);
   });
@@ -326,13 +326,13 @@ describe('random references', () => {
 });
 
 describe('the references this process made (rule PD3)', () => {
-  it.fails('pd3_holds what randomReference and saltedReference(text) made, and not one reproduced from a salt', () => {
+  it('pd3_holds what randomReference and saltedReference(text) made, and not one reproduced from a salt', () => {
     const made = [randomReference(), saltedReference('INV-2026-0042').reference];
     expect(made.map((reference) => MADE_REFERENCES.has(reference))).toEqual([true, true]);
     expect(MADE_REFERENCES.has(saltedReference('5a'.repeat(16), 'INV-2026-0042'))).toBe(false);
   });
 
-  it.fails('pd3_holds the newest 65,536, the oldest dropped first', () => {
+  it('pd3_holds the newest 65,536, the oldest dropped first', () => {
     expect(MAX_MADE_REFERENCES).toBe(65_536);
     MADE_REFERENCES.clear();
     for (let i = 1; i < MAX_MADE_REFERENCES; i++) {
@@ -363,7 +363,7 @@ function padded(text: string, utf16?: 'LE' | 'BE'): string {
 const withZeros = (zeros: number): string => `${'c1'.repeat(16)}${'00'.repeat(zeros)}`.padEnd(64, 'c1');
 
 describe('checkOpaqueReference (rule PD3)', () => {
-  it.fails.each([
+  it.each([
     ['a name', padded('John Smith'), 'reads_as_text'],
     ['a phone number', padded('+27 82 123 4567'), 'reads_as_text'],
     ['an identity number', padded('8001015009087'), 'reads_as_text'],
@@ -391,7 +391,7 @@ describe('checkOpaqueReference (rule PD3)', () => {
     expect(refuses).not.toThrowError(new RegExp(`${value.slice(0, 12)}|John|4567|8001015009087|Cape Town`));
   });
 
-  it.fails.each([
+  it.each([
     ['all zero, the value for none', ZERO_REFERENCE],
     ['every byte 0xff', 'ff'.repeat(32)],
     ['a salted hash made elsewhere', saltedReference('5a'.repeat(16), 'INV-2026-0042')],
@@ -402,7 +402,7 @@ describe('checkOpaqueReference (rule PD3)', () => {
     expect(checkOpaqueReference(value)).toBe(value);
   });
 
-  it.fails('pd3_reads as text what holds no control character but a tab, a line feed and a carriage return', () => {
+  it('pd3_reads as text what holds no control character but a tab, a line feed and a carriage return', () => {
     for (let code = 1; code <= 0xa1; code++) {
       const value = bytesToHex(new TextEncoder().encode(String.fromCharCode(code))).padEnd(64, '41');
       const control = (code < 0x20 && ![0x09, 0x0a, 0x0d].includes(code)) || (code >= 0x7f && code < 0xa0);
@@ -410,7 +410,7 @@ describe('checkOpaqueReference (rule PD3)', () => {
     }
   });
 
-  it.fails('pd3_takes a reference this process made whatever its bytes, and gives lower case with no prefix', () => {
+  it('pd3_takes a reference this process made whatever its bytes, and gives lower case with no prefix', () => {
     vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(0x41) });
     try {
       const made = randomReference();
@@ -424,7 +424,7 @@ describe('checkOpaqueReference (rule PD3)', () => {
     expect(checkOpaqueReference(`0x${'FE'.repeat(32)}`)).toBe('fe'.repeat(32));
   });
 
-  it.fails('pd1_refuses a value that is not 32 bytes of hex, naming the field and never the value', () => {
+  it('pd1_refuses a value that is not 32 bytes of hex, naming the field and never the value', () => {
     for (const value of ['7e'.repeat(31), '7e'.repeat(33), 'John Smith', 8001015009087 as unknown as string]) {
       expect(() => checkOpaqueReference(value)).toThrowError(/^reference must /);
       expect(() => checkOpaqueReference(value)).not.toThrowError(/7e7e|John|8001015009087/);

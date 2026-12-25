@@ -438,7 +438,7 @@ export interface SaltedReference {
  * Called with the text alone, it draws a random 16-byte salt from
  * `crypto.getRandomValues` and returns it with the reference. Called with an
  * explicit salt, it returns the reference only, which reproduces a reference
- * from a stored salt.
+ * from a stored salt to prove it.
  *
  * @throws {CerebralError} `platform_unsupported` if the runtime has no
  *   `crypto.getRandomValues` (on React Native, install a polyfill such as
@@ -454,7 +454,7 @@ export function saltedReference(salt: Hex, text: string): Hex;
 export function saltedReference(saltOrText: string, text?: string): Hex | SaltedReference {
   if (text === undefined) {
     const salt = bytesToHex(randomBytes(16));
-    return { salt, reference: saltedReference(salt, saltOrText) };
+    return { salt, reference: made(saltedReference(salt, saltOrText)) };
   }
   const saltBytes = fixedBytes(saltOrText, 16, 'salt');
   const textBytes = utf8Bytes(text);
@@ -465,20 +465,98 @@ export function saltedReference(saltOrText: string, text?: string): Hex | Salted
 }
 
 /**
- * A random 32-byte reference (ADR-011 rule PD2), hex. Use it when the
+ * A random 32-byte reference (ADR-011 rule PD3), hex. Use it when the
  * reference only has to tell payments apart.
  *
  * @throws {CerebralError} `platform_unsupported` if the runtime has no `crypto.getRandomValues`.
  */
 export function randomReference(): Hex {
-  return bytesToHex(randomBytes(32));
+  return made(bytesToHex(randomBytes(32)));
 }
 
-// Stubs for the cases of queue row A11's slice 7: its code replaces them.
+/**
+ * The references this process made, by {@link randomReference} or by
+ * {@link saltedReference} called with the text alone, so under a salt it drew:
+ * the newest {@link MAX_MADE_REFERENCES} of them. Any other reference may be
+ * the hash of a personal value that can be guessed, which looks like any other
+ * 32 bytes. One reproduced from a stored salt is not among them, since that
+ * salt may not be random. The set belongs to the loaded module: a second copy
+ * of the package, such as the CommonJS one beside the ES module, has its own.
+ * Internal: the package does not export it.
+ */
 export const MADE_REFERENCES = new Set<Hex>();
-export const MAX_MADE_REFERENCES = 0;
-export function checkOpaqueReference(_value: Hex): Hex {
-  throw new Error('A11: checkOpaqueReference is not built yet');
+
+/** How many made references are kept, the oldest dropped first. */
+export const MAX_MADE_REFERENCES = 65_536;
+
+function made(reference: Hex): Hex {
+  MADE_REFERENCES.add(reference);
+  if (MADE_REFERENCES.size > MAX_MADE_REFERENCES) {
+    MADE_REFERENCES.delete(MADE_REFERENCES.values().next().value as Hex);
+  }
+  return reference;
+}
+
+/**
+ * Why a reference is neither of the two values ADR-011 rule PD3 allows, 32
+ * random bytes or a salted hash:
+ *
+ * - `reads_as_text`: its bytes, the zero bytes left out, are UTF-8 text with no
+ *   control character but a tab, a line feed or a carriage return. Zero bytes
+ *   pad a short text, and stand beside each letter of ASCII text in UTF-16.
+ * - `zero_padded`: 8 or more of its bytes in a row are zero, the mark of a
+ *   short value, such as a number, padded to 32 bytes.
+ */
+export type ReferenceProblem = 'reads_as_text' | 'zero_padded';
+
+const REFERENCE_PROBLEM: Record<ReferenceProblem, string> = {
+  reads_as_text: 'reads as text',
+  zero_padded: 'holds 8 or more zero bytes in a row, the mark of a short value padded to 32 bytes',
+};
+
+/** 8 zero bytes in a row, in hex and counted from a whole byte. */
+const ZERO_RUN = /^(?:..)*(?:00){8}/;
+
+/** Every control character but the tab, the line feed and the carriage return. */
+const CONTROL_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+
+/**
+ * Check that a reference may be one that ADR-011 rule PD3 allows, and return it
+ * as lowercase hex. All zero, the value for none, passes, and so does every
+ * reference in {@link MADE_REFERENCES}, whatever its bytes. It finds text and
+ * padded values alone: no check can tell a hash of a personal value from a
+ * salted one. Internal: the package does not export it.
+ *
+ * @throws {CerebralError} `invalid_argument` for a value that is not 32 bytes, or with
+ *   `details.reason` `not_opaque` and `details.detail` a {@link ReferenceProblem}. The
+ *   message never holds the value, which may be personal data, since messages reach logs.
+ */
+export function checkOpaqueReference(value: Hex): Hex {
+  const reference = bytesToHex(fixedBytes(value, 32, 'reference'));
+  const problem = referenceProblem(reference);
+  if (problem !== undefined) {
+    throw new CerebralError(
+      CerebralErrorCode.InvalidArgument,
+      `reference ${REFERENCE_PROBLEM[problem]}. A block is public and permanent, so a reference is 32 random bytes or a salted hash (ADR-011 rule PD3): pass randomReference(), or the reference of saltedReference(text), and keep the text and its salt in the app.`,
+      { details: { reason: 'not_opaque', detail: problem } },
+    );
+  }
+  return reference;
+}
+
+function referenceProblem(reference: Hex): ReferenceProblem | undefined {
+  if (reference === ZERO_REFERENCE || MADE_REFERENCES.has(reference)) {
+    return undefined;
+  }
+  try {
+    const text = decodeURIComponent(reference.replace(/../g, (byte) => (byte === '00' ? '' : `%${byte}`)));
+    if (!CONTROL_CHARACTER.test(text)) {
+      return 'reads_as_text';
+    }
+  } catch {
+    // The bytes are no UTF-8, so no text.
+  }
+  return ZERO_RUN.test(reference) ? 'zero_padded' : undefined;
 }
 
 /**
@@ -703,7 +781,7 @@ function writeTransaction(w: Writer, tx: Transaction): void {
   const kind = tx.body?.type;
   if (typeof kind !== 'string' || !Object.hasOwn(LAYOUT, kind)) {
     throw CerebralError.invalidArgument(
-      `body.type must name a transaction kind (${Object.keys(TxKind).join(', ')}); got ${JSON.stringify(kind)}.`,
+      `body.type must name a transaction kind (${Object.keys(TxKind).join(', ')}).`,
     );
   }
   w.u16(TX_VERSION);
