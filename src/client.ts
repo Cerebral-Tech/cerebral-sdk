@@ -17,6 +17,7 @@ import { U128_MAX, U64_MAX, bytesToHex, fixedBytes, normaliseHex } from './codec
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { EventsTransport, type EventHandler } from './events.js';
 import { HandshakeManager, UnconfiguredAttestationProvider } from './handshake.js';
+import { ZERO_CHAIN_ID, checkChainId } from './intent.js';
 import { RpcTransport } from './rpc.js';
 import {
   ZERO_REFERENCE,
@@ -402,18 +403,6 @@ function assertDecimal(value: Balance, label: string): string {
 }
 
 const CHAIN_ID_RE = /^[0-9a-f]{64}$/;
-const ZERO_CHAIN_ID = '00'.repeat(32);
-
-/** Normalise a configured chain identifier, refusing a wrong length and the all-zero value. */
-function checkChainId(chainId: ChainId, label: string): ChainId {
-  const normalised = bytesToHex(fixedBytes(chainId, 32, label));
-  if (normalised === ZERO_CHAIN_ID) {
-    throw CerebralError.invalidArgument(
-      `${label} is all zero, a placeholder rather than a network. Set it to the chain identifier of the network (the hash of its genesis file).`,
-    );
-  }
-  return normalised;
-}
 
 /** Parse a decimal string into a bigint no larger than `max`. */
 function parseBounded(value: string, max: bigint, label: string): bigint {

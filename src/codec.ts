@@ -6,10 +6,11 @@
  *
  * - Integers are fixed-width little-endian.
  * - A fixed array (a digest, a reference) is its raw bytes.
+ * - A byte string is its `u64` length, then its bytes; a list is its `u64`
+ *   count, then its items.
  * - A public key or a signature is a one-byte scheme, then the key or the
  *   64 signature bytes. Scheme 0 is Ed25519. Scheme 1 (ECDSA P-256) is
- *   assigned and refused until a genesis file enables it, and every other
- *   scheme value is unknown and refused.
+ *   assigned and refused, and every other scheme value is unknown and refused.
  *
  * The {@link Reader} is strict: it never reads past the end of its input and
  * names the field it was reading when it fails. Callers that decode a whole
@@ -23,7 +24,12 @@ import type { Hex } from './types.js';
 
 /** Scheme byte of an Ed25519 key or signature. */
 export const SCHEME_ED25519 = 0;
-/** Scheme byte of an ECDSA P-256 key or signature. Assigned, refused until a genesis file enables it. */
+/**
+ * Scheme byte of an ECDSA P-256 key or signature. Assigned, and refused before
+ * every key and signature this SDK reads, as cerebral-node refuses it in every
+ * account field at the commit `node.generated.ts` names, whether or not its
+ * genesis file enables it.
+ */
 export const SCHEME_P256 = 1;
 /** Bytes of an encoded Ed25519 account: the scheme byte then the 32-byte public key. */
 export const ACCOUNT_BYTES = 33;
@@ -140,19 +146,21 @@ export function checkUnsigned(value: bigint, max: bigint, label: string): bigint
 }
 
 /** Why a {@link Reader} refused its input. Carried as the error's `reason` detail. */
-export type DecodeFailure = 'truncated' | 'scheme_disabled' | 'scheme_unknown' | 'trailing_bytes';
+export type DecodeFailure = 'truncated' | 'scheme_disabled' | 'scheme_unknown' | 'trailing_bytes' | 'version' | 'count';
 
 /** Error raised by a {@link Reader}. Callers map it to the refusal reason of their type. */
 export class DecodeError extends Error {
   /**
    * @param failure What went wrong.
    * @param what    The field being read.
+   * @param detail  What was wrong with it, where the failure alone does not say.
    */
   constructor(
     readonly failure: DecodeFailure,
     readonly what: string,
+    detail = `${failure} while reading ${what}`,
   ) {
-    super(`${failure} while reading ${what}`);
+    super(detail);
     this.name = 'DecodeError';
     Object.setPrototypeOf(this, DecodeError.prototype);
   }
@@ -266,6 +274,11 @@ export class Reader {
     return Number(this.uint(2, what));
   }
 
+  /** A little-endian `u32`. */
+  u32(what: string): number {
+    return Number(this.uint(4, what));
+  }
+
   /** A little-endian `u64`. */
   u64(what: string): bigint {
     return this.uint(8, what);
@@ -276,10 +289,54 @@ export class Reader {
     return this.uint(16, what);
   }
 
+  /** A version field, a `u16` that must equal `expected`. */
+  version(expected: number, what: string): void {
+    const got = this.u16(what);
+    if (got !== expected) {
+      throw new DecodeError('version', what, `${what} ${got} is not ${expected}`);
+    }
+  }
+
+  /**
+   * The count of a list of at most `max` items, each at least `minItem` bytes
+   * long. It is checked against the bytes that remain before any item is read,
+   * so a forged count makes a reader do no work.
+   */
+  lenPrefix(max: number, minItem: number, what: string): number {
+    const count = this.u64(what);
+    if (count > BigInt(max)) {
+      throw new DecodeError('count', what, `${what}: a count of ${count} is over the limit of ${max}`);
+    }
+    if (count * BigInt(minItem) > BigInt(this.remaining())) {
+      throw new DecodeError('count', what, `${what}: a count of ${count} is more than the remaining ${this.remaining()} bytes can hold`);
+    }
+    return Number(count);
+  }
+
+  /** A byte string of at most `max` bytes. */
+  varBytes(max: number, what: string): Uint8Array {
+    return this.take(this.lenPrefix(max, 1, what), what);
+  }
+
+  /** A list of at most `max` items, each at least `minItem` bytes long and read by `item`, which is given its position. */
+  seq<T>(max: number, minItem: number, what: string, item: (index: number) => T): T[] {
+    const items: T[] = [];
+    for (let left = this.lenPrefix(max, minItem, what); left > 0; left--) {
+      items.push(item(items.length));
+    }
+    return items;
+  }
+
   /** An Ed25519 public key behind its scheme byte. */
   ed25519Key(what: string): Uint8Array {
     this.scheme(what);
     return this.take(KEY_BYTES, what);
+  }
+
+  /** An Ed25519 signature behind its scheme byte. */
+  ed25519Signature(what: string): Uint8Array {
+    this.scheme(what);
+    return this.take(RAW_SIGNATURE_BYTES, what);
   }
 
   /** Refuse trailing bytes. */

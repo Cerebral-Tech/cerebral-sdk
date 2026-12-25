@@ -1,16 +1,62 @@
-// A stub for A11's tests slice: the names and types this slice's tests use from measure, each function
-// throwing until A11's implementation slices land (the brief's rules 6 and 7).
+/**
+ * Counts of the SDK's checks in operation: how often each check passed, and
+ * how often it refused and why.
+ *
+ * A check adds one to the count of its source and its outcome. An app reads the
+ * counts with {@link measurements} and sends them to its own monitoring, where
+ * a rise in a refusal shows a fault in operation, such as a genesis file that
+ * is not the configured network's. A count holds its source and its outcome
+ * only, never an address, an amount or any other value of the input, and an
+ * outcome is one of the SDK's own codes, so the number of counts stays bounded.
+ * In an app on a phone the counts still describe one user's activity, so an app
+ * sends them only where it may send that activity, and as totals over its users
+ * where it can.
+ *
+ * The counts belong to the loaded module and start at 0.
+ */
 
-function notBuilt(name: string, ..._inputs: unknown[]): Error {
-  return new Error(`A11: ${name} is not built yet`);
+import { CerebralError } from './errors.js';
+
+/** Where a count comes from. */
+export type MeasuredSource =
+  /** A genesis file read by `networkFromGenesis`. */
+  'genesis';
+
+const counts = new Map<string, number>();
+
+/**
+ * Run `work` and count its outcome under `source`: `ok` when it returns, the
+ * code of the refusal when it throws. It then returns or throws as `work` did.
+ * Internal: the package does not export it.
+ */
+export function measured<T>(source: MeasuredSource, work: () => T): T {
+  let outcome = 'ok';
+  try {
+    return work();
+  } catch (error) {
+    outcome = outcomeOf(error);
+    throw error;
+  } finally {
+    const key = `${source}:${outcome}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
 }
 
-/** Every count since the module loaded or the last {@link resetMeasurements}, keyed `source:outcome` and sorted by key, for example `builder:ok`, `builder:zero_amount`, `certificate:no_quorum` or `node:nonce_too_low`. */
+/** The reason code of a refusal, its error code when it has none, or `error` for anything the SDK did not raise. */
+function outcomeOf(error: unknown): string {
+  return CerebralError.is(error) ? (error.details?.reason ?? error.code) : 'error';
+}
+
+/**
+ * Every count since the module loaded or the last {@link resetMeasurements},
+ * keyed `source:outcome` and sorted by key, for example `genesis:ok` or
+ * `genesis:wrong_chain`.
+ */
 export function measurements(): Record<string, number> {
-  throw notBuilt('measurements');
+  return Object.fromEntries([...counts].sort());
 }
 
 /** Set every count back to 0. */
 export function resetMeasurements(): void {
-  throw notBuilt('resetMeasurements');
+  counts.clear();
 }
