@@ -5,12 +5,12 @@
  * A check adds one to the count of its source and its outcome. An app reads the
  * counts with {@link measurements} and sends them to its own monitoring, where
  * a rise in a refusal shows a fault in operation, such as a genesis file that
- * is not the configured network's. A count holds its source and its outcome
- * only, never an address, an amount or any other value of the input, and an
- * outcome is one of the SDK's own codes, so the number of counts stays bounded.
- * In an app on a phone the counts still describe one user's activity, so an app
- * sends them only where it may send that activity, and as totals over its users
- * where it can.
+ * is not the configured network's or a peer that serves false blocks. A count
+ * holds its source and its outcome only, never an address, an amount or any
+ * other value of the input, and an outcome is one of the SDK's own codes, so
+ * the number of counts stays bounded. In an app on a phone the counts still
+ * describe one user's activity, so an app sends them only where it may send
+ * that activity, and as totals over its users where it can.
  *
  * The counts belong to the loaded module and start at 0.
  */
@@ -20,7 +20,9 @@ import { CerebralError } from './errors.js';
 /** Where a count comes from. */
 export type MeasuredSource =
   /** A genesis file read by `networkFromGenesis`. */
-  'genesis';
+  | 'genesis'
+  /** A commit certificate checked by `verifyCommittedBlock`. */
+  | 'certificate';
 
 const counts = new Map<string, number>();
 
@@ -49,8 +51,8 @@ function outcomeOf(error: unknown): string {
 
 /**
  * Every count since the module loaded or the last {@link resetMeasurements},
- * keyed `source:outcome` and sorted by key, for example `genesis:ok` or
- * `genesis:wrong_chain`.
+ * keyed `source:outcome` and sorted by key, for example
+ * `certificate:no_quorum` or `genesis:wrong_chain`.
  */
 export function measurements(): Record<string, number> {
   return Object.fromEntries([...counts].sort());

@@ -31,7 +31,7 @@ import {
 } from './block.js';
 import { Writer, bytesToHex, hexToBytes } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
-import { GENESIS_NETWORKS } from './genesis.js';
+import { GENESIS_NETWORKS, networkFromGenesis } from './genesis.js';
 import { measurements, resetMeasurements } from './measure.js';
 import { domainHash } from './hash.js';
 import { ed25519PublicKey, ed25519Sign } from './test-helpers.js';
@@ -247,19 +247,19 @@ describe('block', () => {
 describe('commit certificate, its form', () => {
   const CERT = once(() => certify(BLOCK(), FOUR, [0, 2]));
 
-  it.fails('round-trips', () => {
+  it('round-trips', () => {
     const bytes = encodeCommitCertificate(CERT());
     expect(bytes.length).toBe(2 + 32 + 8 + 8 + 32 + 8 + 2 * (4 + 65));
     expect(decodeCommitCertificate(bytes)).toEqual(CERT());
   });
 
-  it.fails('refuses a version other than 2', () => {
+  it('refuses a version other than 2', () => {
     const bytes = encodeCommitCertificate(CERT());
     bytes[0] = 1;
     expect(refusal(() => decodeCommitCertificate(bytes))?.reason).toBe('bad_block_encoding');
   });
 
-  it.fails('c1_refuses signers out of index order or with an index twice, decoding and encoding', () => {
+  it('c1_refuses signers out of index order or with an index twice, decoding and encoding', () => {
     const swapped = { ...CERT(), signers: [CERT().signers[1], CERT().signers[0]] } as CommitCertificate;
     const twice = { ...CERT(), signers: [CERT().signers[0], CERT().signers[0]] } as CommitCertificate;
     expect(() => encodeCommitCertificate(swapped)).toThrow(CerebralError);
@@ -274,7 +274,7 @@ describe('commit certificate, its form', () => {
     expect(refusal(() => decodeCommitCertificate(handTwice))?.reason).toBe('bad_block_encoding');
   });
 
-  it.fails('refuses more signers than the limit, and a count the bytes cannot hold', () => {
+  it('refuses more signers than the limit, and a count the bytes cannot hold', () => {
     const over = encodeCommitCertificate(CERT());
     new DataView(over.buffer).setBigUint64(82, BigInt(MAX_CERTIFICATE_SIGNERS + 1), true);
     expect(refusal(() => decodeCommitCertificate(over))?.detail).toBe(
@@ -285,7 +285,7 @@ describe('commit certificate, its form', () => {
     expect(refusal(() => decodeCommitCertificate(short))?.reason).toBe('bad_block_encoding');
   });
 
-  it.fails('encodes the most signers the limit allows, and refuses one more', () => {
+  it('encodes the most signers the limit allows, and refuses one more', () => {
     const signature = CERT().signers[0]?.signature as string;
     const most = Array.from({ length: MAX_CERTIFICATE_SIGNERS }, (_, index) => ({ index, signature }));
     expect(decodeCommitCertificate(encodeCommitCertificate({ ...CERT(), signers: most })).signers).toHaveLength(MAX_CERTIFICATE_SIGNERS);
@@ -295,12 +295,51 @@ describe('commit certificate, its form', () => {
     );
   });
 
-  it.fails('refuses a signature of scheme 1 and of an unknown scheme', () => {
+  it('refuses a signature of scheme 1 and of an unknown scheme', () => {
     for (const scheme of [1, 7]) {
       const bytes = encodeCommitCertificate(CERT());
       bytes[90 + 4] = scheme;
       expect(refusal(() => decodeCommitCertificate(bytes))?.reason).toBe('bad_block_encoding');
     }
+  });
+
+  it('refuses one byte over the certificate of the most signers by its size', () => {
+    const signature = CERT().signers[0]?.signature as string;
+    const most = encodeCommitCertificate({ ...CERT(), signers: Array.from({ length: MAX_CERTIFICATE_SIGNERS }, (_, index) => ({ index, signature })) });
+    expect(refusal(() => decodeCommitCertificate(new Uint8Array([...most, 0])))?.detail).toBe(
+      `a commit certificate of ${most.length + 1} bytes is over its limit of ${90 + MAX_CERTIFICATE_SIGNERS * 69}`,
+    );
+  });
+
+  it('is refused cut short at every length, naming the field it ends in, and encodes no malformed field', () => {
+    namesTheFieldItEndsIn(encodeCommitCertificate(CERT()), decodeCommitCertificate, [
+      ['commit certificate version', 2], ['certificate chain id', 32], ['certificate height', 8], ['certificate view', 8],
+      ['certificate digest', 32], ['certificate signers', 8 + 2 * 69],
+    ]);
+    const said = (at: number, byte: number): string | undefined => {
+      const bytes = encodeCommitCertificate(CERT());
+      bytes[at] = byte;
+      return refusal(() => decodeCommitCertificate(bytes))?.detail;
+    };
+    expect(said(0, 1)).toBe('commit certificate version 1 is not 2');
+    expect(said(90 + 4, 1)).toBe('scheme_disabled while reading certificate signature');
+    expect(said(90, 2)).toBe('the certificate signers are not sorted by index without duplicates');
+    const [first, second] = CERT().signers as [CommitCertificate['signers'][0], CommitCertificate['signers'][0]];
+    const malformed: Array<[string, Partial<CommitCertificate>]> = [
+      ['certificate.chainId', { chainId: 'ab' }], ['certificate.height', { height: -1n }], ['certificate.view', { view: -1n }],
+      ['certificate.digest', { digest: 'ab' }], ['certificate.signers[1].index', { signers: [first, { ...second, index: -1 }] }],
+      ['certificate.signers[1].signature', { signers: [first, { ...second, signature: 'ab' }] }],
+    ];
+    for (const [field, over] of malformed) {
+      namesTheField(field, () => encodeCommitCertificate({ ...CERT(), ...over }));
+      if (over.signers === undefined) {
+        namesTheField(field, () => encodeCommitEnvelope({ ...CERT(), ...over }, 'ab'.repeat(32)));
+      }
+    }
+    namesTheField('sender', () => encodeCommitEnvelope(CERT(), 'ab'));
+    expect(() => encodeCommitCertificate({ ...CERT(), signers: [second, first] })).toThrow(
+      'certificate.signers must be in ascending order of index with no index twice; index 0 follows 2.',
+    );
   });
 });
 
@@ -308,7 +347,7 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
   const check = (certificate: CommitCertificate, net: Network = NETWORK, block: Block = BLOCK()) =>
     refusal(() => verifyCommittedBlock({ block, certificate }, net));
 
-  it.fails('c2_q1_passes three of four validators, the node sample certificate shape, in any order of the set', () => {
+  it('c2_q1_passes three of four validators, the node sample certificate shape, in any order of the set', () => {
     expect(check(certify(BLOCK(), FOUR, [0, 1, 2]))).toBeUndefined();
     expect(check(certify(BLOCK(), FOUR, [1, 2, 3]))).toBeUndefined();
     expect(check(certify(BLOCK(), FOUR, [0, 1, 2, 3]))).toBeUndefined();
@@ -317,7 +356,7 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
     expect(check(certify(BLOCK(), FOUR, [0, 1, 2]), reversed)).toBeUndefined();
   });
 
-  it.fails('c1_c2_refuses a certificate of another chain, height or block', () => {
+  it('c1_c2_refuses a certificate of another chain, height or block', () => {
     expect(check(certify(BLOCK(), FOUR, [0, 1, 2], { chainId: 'ee'.repeat(32) }))?.reason).toBe('wrong_chain');
     const higher = { ...certify(BLOCK(), FOUR, [0, 1, 2]), height: 8n };
     expect(check(higher)?.reason).toBe('wrong_height');
@@ -325,7 +364,7 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
     expect(check(certify(other, FOUR, [0, 1, 2]))?.reason).toBe('wrong_digest');
   });
 
-  it.fails('c1_c2_refuses a signer index that names no validator, and signers out of order', () => {
+  it('c1_c2_refuses a signer index that names no validator, and signers out of order', () => {
     const cert = certify(BLOCK(), FOUR, [0, 1, 2]);
     const beyond = { ...cert, signers: [...cert.signers.slice(0, 2), { index: 4, signature: cert.signers[2]?.signature as string }] };
     expect(check(beyond)).toEqual({
@@ -337,7 +376,7 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
     expect(check(swapped)).toMatchObject({ reason: 'unknown_signer', index: 0 });
   });
 
-  it.fails('c1_c2_refuses a signer index given twice, so one validator never counts twice toward a quorum', () => {
+  it('c1_c2_refuses a signer index given twice, so one validator never counts twice toward a quorum', () => {
     // Validator 0's commit given twice beside validator 1's: three entries from two validators, which a
     // check counting entries would take for three of four.
     const cert = certify(BLOCK(), FOUR, [0, 1]);
@@ -347,7 +386,7 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
     expect(check(certify(BLOCK(), FOUR, [0, 1, 2]))).toBeUndefined();
   });
 
-  it.fails('c1_c2_refuses a signature that does not verify, naming its signer', () => {
+  it('c1_c2_refuses a signature that does not verify, naming its signer', () => {
     const cert = certify(BLOCK(), FOUR, [0, 1, 2]);
     const flipped = cert.signers.map((s, i) => (i === 1 ? { ...s, signature: `${s.signature.slice(0, 2) === '00' ? '01' : '00'}${s.signature.slice(2)}` } : s));
     expect(check({ ...cert, signers: flipped })).toMatchObject({ reason: 'bad_signature', index: 1 });
@@ -358,12 +397,38 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
     expect(check({ ...cert, view: 1n })).toMatchObject({ reason: 'bad_signature', index: 0 });
   });
 
-  it.fails('c2_q1_refuses signers that hold no more than two thirds of the trust', () => {
+  it('c1_c2_checks every signer listed, so a bad signature after a quorum is refused too', () => {
+    const cert = certify(BLOCK(), FOUR, [0, 1, 2, 3]);
+    const [a, b, c, d] = cert.signers as [CommitCertificate['signers'][0], CommitCertificate['signers'][0], CommitCertificate['signers'][0], CommitCertificate['signers'][0]];
+    // Control: the first three are a quorum, alone and with the fourth.
+    expect(check({ ...cert, signers: [a, b, c] })).toBeUndefined();
+    expect(check(cert)).toBeUndefined();
+    expect(check({ ...cert, signers: [a, b, c, { ...d, signature: a.signature }] })).toMatchObject({ reason: 'bad_signature', index: 3 });
+    expect(check({ ...cert, signers: [a, b, c, { ...d, index: 4 }] })).toMatchObject({ reason: 'unknown_signer', index: 4 });
+  });
+
+  it('c1_c2_q1_names the first fault of a certificate that has several, in the order of the node: chain, height, hash, each signer, quorum', () => {
+    const cert = certify(BLOCK(), FOUR, [0, 1]);
+    const [a, b] = cert.signers as [CommitCertificate['signers'][0], CommitCertificate['signers'][0]];
+    const forged = { ...a, signature: b.signature };
+    const beyond = { ...b, index: 4 };
+    const digest = 'dd'.repeat(32);
+    expect(check({ ...cert, chainId: 'ee'.repeat(32), height: 8n, digest, signers: [forged] })?.reason).toBe('wrong_chain');
+    expect(check({ ...cert, height: 8n, digest, signers: [forged] })?.reason).toBe('wrong_height');
+    expect(check({ ...cert, digest, signers: [forged] })?.reason).toBe('wrong_digest');
+    expect(check({ ...cert, signers: [forged, beyond] })).toMatchObject({ reason: 'bad_signature', index: 0 });
+    expect(check({ ...cert, signers: [beyond, forged] })).toMatchObject({ reason: 'unknown_signer', index: 4 });
+    expect(check({ ...cert, signers: [b, forged] })).toMatchObject({ reason: 'unknown_signer', index: 0 });
+    // Control: with every other fault mended, too few signers is what is left.
+    expect(check(cert)?.reason).toBe('no_quorum');
+  });
+
+  it('c2_q1_refuses signers that hold no more than two thirds of the trust', () => {
     expect(check(certify(BLOCK(), FOUR, [0, 1]))).toMatchObject({ reason: 'no_quorum', index: undefined });
     expect(check(certify(BLOCK(), FOUR, []))?.reason).toBe('no_quorum');
   });
 
-  it.fails('c2_q1_weighs the signers by trust, and counts them when every trust is 0', () => {
+  it('c2_q1_weighs the signers by trust, and counts them when every trust is 0', () => {
     // Trust 3, 3, 3, 3 and 1: three signers hold 9 of 13, more than two thirds.
     const weighted = network(FIVE, [3n, 3n, 3n, 3n, 1n]);
     expect(check(certify(BLOCK(), FIVE, [0, 1, 2]), weighted)).toBeUndefined();
@@ -374,7 +439,7 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
     expect(check(certify(BLOCK(), FIVE, [0, 1, 2, 3]), counted)).toBeUndefined();
   });
 
-  it.fails('c2_q1_refuses signers holding exactly two thirds, since the bound is strict, by trust and by count', () => {
+  it('c2_q1_refuses signers holding exactly two thirds, since the bound is strict, by trust and by count', () => {
     // Six validators of trust 1: four hold 4 of 6, exactly two thirds; five hold more.
     expect(check(certify(BLOCK(), SIX, [0, 1, 2, 3]), network(SIX))?.reason).toBe('no_quorum');
     expect(check(certify(BLOCK(), SIX, [0, 1, 2, 3, 4]), network(SIX))).toBeUndefined();
@@ -389,7 +454,7 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
     expect(check(certify(BLOCK(), SIX, [0, 1, 2, 3]), plusOne)).toBeUndefined();
   });
 
-  it.fails('c2_refuses a network whose validator set the node refuses, and one with no rules', () => {
+  it('c2_refuses a network whose validator set the node refuses, and one with no rules', () => {
     const cert = certify(BLOCK(), FOUR, [0, 1, 2]);
     expect(() => verifyCommittedBlock({ block: BLOCK(), certificate: cert }, { ...NETWORK, validators: [] })).toThrow(
       'network.validators must list the validators of the genesis file',
@@ -405,6 +470,66 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
     );
     const noKinds = { chainId: CHAIN, validators: NETWORK.validators } as unknown as Network;
     expect(() => verifyCommittedBlock({ block: BLOCK(), certificate: cert }, noKinds)).toThrow('pass both');
+  });
+
+  it('c1_refuses the commit of a validator whose id is no key, as the node does', () => {
+    const noKey = network([...FOUR.slice(0, 3), { ...(FOUR[3] as Key), id: 'ff'.repeat(32) }]);
+    expect(check(certify(BLOCK(), FOUR, [0, 1, 3]), noKey)).toMatchObject({ reason: 'bad_signature', index: 3 });
+    // Control: the three validators with keys certify the block without it.
+    expect(check(certify(BLOCK(), FOUR, [0, 1, 2]), noKey)).toBeUndefined();
+  });
+
+  it('q1_counts nothing for a validator of trust 0 beside others that hold some', () => {
+    const oneOfNone = network(FIVE, [0n, 1n, 1n, 1n, 1n]);
+    expect(check(certify(BLOCK(), FIVE, [0, 1, 2]), oneOfNone)).toMatchObject({ reason: 'no_quorum', detail: 'its signers hold 2 of 4, not more than two thirds' });
+    expect(check(certify(BLOCK(), FIVE, [1, 2, 3]), oneOfNone)).toBeUndefined();
+  });
+
+  it('c1_c2_refuses a signer index that is no whole number, and a network whose trust is no bigint', () => {
+    const cert = certify(BLOCK(), FOUR, [0, 1, 2]);
+    for (const index of [0.5, Number.NaN, '0', -1] as number[]) {
+      const odd = { ...cert, signers: cert.signers.map((s, i) => (i === 0 ? { ...s, index } : s)) };
+      expect(check(odd)?.reason, `${index}`).toBe('unknown_signer');
+    }
+    const numbers = { ...NETWORK, validators: NETWORK.validators.map((v) => ({ ...v, trust: 1 })) } as unknown as Network;
+    GENESIS_NETWORKS.add(numbers);
+    expect(() => verifyCommittedBlock({ block: BLOCK(), certificate: cert }, numbers)).toThrow('network.validators[0].trust must be a bigint');
+  });
+
+  it('c1_c2_q1_says which check the certificate fails, with the values that tell it', () => {
+    const cert = certify(BLOCK(), FOUR, [0, 1, 2]);
+    const [a, b, c] = cert.signers as [CommitCertificate['signers'][0], CommitCertificate['signers'][0], CommitCertificate['signers'][0]];
+    const cases: Array<[CommitCertificate, string, string]> = [
+      [{ ...cert, chainId: 'ee'.repeat(32) }, 'wrong_chain', `it is for chain ${'ee'.repeat(32)}, not ${CHAIN}`],
+      [{ ...cert, height: 8n }, 'wrong_height', 'its height 8 differs from the block height 7'],
+      [{ ...cert, digest: 'dd'.repeat(32) }, 'wrong_digest', `its digest ${'dd'.repeat(32)} differs from the block hash ${blockHash(BLOCK())}`],
+      [{ ...cert, signers: [b, a, c] }, 'unknown_signer', 'signer index 0 is out of ascending order'],
+      [{ ...cert, signers: [{ ...a, index: -1 }, b, c] }, 'unknown_signer', 'signer index -1 is out of ascending order'],
+      [{ ...cert, signers: [a, { ...b, signature: a.signature }, c] }, 'bad_signature', 'the signature of signer index 1 does not verify'],
+      [{ ...cert, signers: [a, b] }, 'no_quorum', 'its signers hold 2 of 4, not more than two thirds'],
+    ];
+    for (const [certificate, reason, detail] of cases) {
+      expect(check(certificate)).toMatchObject({ reason, detail });
+      expect(() => verifyCommittedBlock({ block: BLOCK(), certificate }, NETWORK)).toThrow(
+        `The commit certificate fails its check (${reason}): ${detail}. A block whose certificate fails is not known to be committed; read it from another peer.`,
+      );
+    }
+    namesTheField('certificate.chainId', () => verifyCommittedBlock({ block: BLOCK(), certificate: { ...cert, chainId: 'ab' } }, NETWORK));
+    namesTheField('certificate.digest', () => verifyCommittedBlock({ block: BLOCK(), certificate: { ...cert, digest: 'ab' } }, NETWORK));
+    namesTheField('signature', () => verifyCommittedBlock({ block: BLOCK(), certificate: { ...cert, signers: [{ ...a, signature: 'ab' }, b, c] } }, NETWORK));
+  });
+
+  it('c2_says what is wrong with a network, with the values that tell it', () => {
+    const committed = { block: BLOCK(), certificate: certify(BLOCK(), FOUR, [0, 1, 2]) };
+    const said = (net: Network) => expect(() => verifyCommittedBlock(committed, net));
+    const [first, ...rest] = NETWORK.validators as [Network['validators'][0], ...Network['validators']];
+    said({ ...NETWORK, validators: undefined } as unknown as Network).toThrow('network.validators must list the validators of the genesis file');
+    said({ ...NETWORK, validators: [first, ...rest, first] }).toThrow(`network.validators lists validator ${first.id} twice; the node refuses such a set.`);
+    said(network(FOUR, [1n, 0n, 0n, 0n])).toThrow(`Validator ${first.id} holds 1 of a total trust of 1, a third or more, which the node refuses as unsafe for the quorum.`);
+    said(network(FOUR, [0n, 0n, 0n, 1n])).toThrow(`Validator ${FOUR[3]?.id} holds 1 of a total trust of 1, a third or more`);
+    said({ ...NETWORK, chainId: '00'.repeat(32) }).toThrow(/^chainId is all zero/);
+    said({ ...NETWORK }).toThrow(/^A block is checked only against a network read with networkFromGenesis\(genesisBin, chainId\): /);
+    namesTheField('network.validators[1].id', () => verifyCommittedBlock(committed, { ...NETWORK, validators: [first, { id: 'ab', trust: 1n }] }));
   });
 });
 
@@ -723,6 +848,13 @@ describe("the node's golden vectors of a block, its payload, its certificate and
   };
   const vectorBytes = (file: Vectors, name: string): Uint8Array => hexToBytes(vector(file, name)['bytes_hex'] as string);
 
+  /** The network of the node's genesis.bin build 0, whose chain every vector is signed for, or of build 1, the same validators under another launch nonce. */
+  const sampleNetwork = (index: 0 | 1): Network => {
+    const builds = vector(vectorFile('genesis'), 'genesis_launch_nonce')['builds'] as Array<Record<string, string>>;
+    const build = builds[index] as Record<string, string>;
+    return networkFromGenesis(hexToBytes(build['genesis_bin_hex'] as string), build['chain_id'] as string);
+  };
+
   it('i16_block decodes, re-encodes byte for byte, and hashes to its block hash', () => {
     const bytes = vectorBytes(consensus, 'block');
     const block = decodeBlock(bytes);
@@ -758,10 +890,34 @@ describe("the node's golden vectors of a block, its payload, its certificate and
   ])('b3_b4_%s is refused as %s', (name, reason, index) => {
     expect(refusal(() => decodeBlockPayload(vectorBytes(transactions, name), TEN_KINDS))).toMatchObject({ reason, index });
   });
+
+  it('i16_commit_certificate_v2 decodes to its fields and re-encodes byte for byte', () => {
+    const bytes = vectorBytes(consensus, 'commit_certificate_v2');
+    const fields = vector(consensus, 'commit_certificate_v2')['fields'] as Record<string, unknown>;
+    const certificate = decodeCommitCertificate(bytes);
+    expect(certificate).toEqual({ chainId: fields['chain_id'], height: 1n, view: 0n, digest: fields['digest'], signers: fields['signers'] });
+    expect(certificate.signers).toHaveLength(3);
+    expect(encodeCommitCertificate(certificate)).toEqual(bytes);
+  });
+
+  it('c1_envelope_v2_commit is the envelope the first signer of the certificate signed, and its hash is what the signature covers', () => {
+    const v = vector(consensus, 'envelope_v2_commit');
+    const certificate = decodeCommitCertificate(vectorBytes(consensus, 'commit_certificate_v2'));
+    const envelope = encodeCommitEnvelope(certificate, (v['fields'] as Record<string, string>)['sender'] as string);
+    expect(bytesToHex(envelope)).toBe(v['envelope_hex']);
+    expect(bytesToHex(domainHash('cerebral:envelope:v2', envelope))).toBe(v['signed_hash_hex']);
+    expect(certificate.signers[0]?.signature).toBe(v['signature_hex']);
+  });
+
+  it("c2_q1_the certificate verifies for its block under the network of its genesis file, and not under another chain's", () => {
+    const committed = { block: decodeBlock(vectorBytes(consensus, 'block')), certificate: decodeCommitCertificate(vectorBytes(consensus, 'commit_certificate_v2')) };
+    expect(refusal(() => verifyCommittedBlock(committed, sampleNetwork(0)))).toBeUndefined();
+    expect(refusal(() => verifyCommittedBlock(committed, sampleNetwork(1)))?.reason).toBe('wrong_chain');
+  });
 });
 
 describe("the certificate check's count of a refused network, and the request's height limit (G4, H7, H8)", () => {
-  it.fails('c2_counts a network verifyCommittedBlock refuses under certificate, beside the outcomes the certificate check counts', () => {
+  it('c2_counts a network verifyCommittedBlock refuses under certificate, beside the outcomes the certificate check counts', () => {
     resetMeasurements();
     const handed: Network = { ...NETWORK, validators: [...NETWORK.validators] };
     expect(refusal(() => verifyCommittedBlock(COMMITTED(), handed))?.reason).toBe('network_not_from_genesis');

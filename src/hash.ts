@@ -23,6 +23,8 @@ export const HashTag = {
   Genesis: 'cerebral:genesis:v1',
   /** Block hash: the hash of a block's encoding (ADR-010). */
   Block: 'cerebral:block:v1',
+  /** Consensus envelope v2, which a validator signs, its commit of a block among them (ADR-010). */
+  Envelope: 'cerebral:envelope:v2',
 } as const;
 
 /**

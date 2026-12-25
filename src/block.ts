@@ -1,34 +1,46 @@
 /**
- * Blocks, block sync requests and block payload v2 of cerebral-node (ADR-010,
- * format revision; ADR-011, block payload framing).
+ * Blocks, commit certificates, block sync requests and block payload v2 of
+ * cerebral-node (ADR-010, format revision; ADR-011, block payload framing),
+ * and the check of a commit certificate against a network (ADR-010 rules C1,
+ * C2 and Q1).
  *
  * ```text
  * block              parent [32], height u64, proposer_index u32, payload (u64 length, bytes)
+ * commit certificate version u16 = 2, chain_id [32], height u64, view u64, digest [32],
+ *                    signers (u64 count, each: index u32, signature (scheme u8, 64 bytes))
+ * commit envelope    version u16 = 2, chain_id [32], height u64, view u64, phase u8 = 18,
+ *                    sender (scheme u8, key [32]), digest [32], payload (u64 length 0)
  * block request      from_height u64, to_height u64
  * block payload v2   version u16 = 2, height u64, parent_hash [32],
  *                    transactions (u64 count, then each at the fixed length of its kind),
  *                    post_root [32]
  * ```
  *
- * The block hash is the hash of a block's encoding under `cerebral:block:v1`.
+ * The block hash is the hash of a block's encoding under `cerebral:block:v1`,
+ * and a commit certificate's digest is the hash of the block it finalises.
  *
- * The layouts are those of `cerebral-consensus-core` (the block) and
- * `cerebral-state` (block sync, the payload) at the commit `node.generated.ts`
- * names, held byte for byte to the node's golden vectors. Every decoder refuses
- * what the node's decoder refuses: another version, a list count above what the
- * remaining bytes can hold, a truncated field, a key or signature scheme other
- * than 0, input over its size limit, and bytes after the value. That refusal is
- * a {@link CerebralError} whose `details.reason` is `bad_block_encoding`. A
- * transaction of a payload that fails is refused with its own reason code (see
- * {@link decodeSignedTx}), its position named in `details.index`.
+ * The layouts are those of `cerebral-consensus-core` (the block, the
+ * certificate, the envelope) and `cerebral-state` (block sync, the payload) at
+ * the commit `node.generated.ts` names, held byte for byte to the node's golden
+ * vectors. Every decoder refuses what the node's decoder refuses: another
+ * version, a list count over its limit or above what the remaining bytes can
+ * hold, a truncated field, a key or signature scheme other than 0, certificate
+ * signers out of index order, input over its size limit, and bytes after the
+ * value. That refusal is a {@link CerebralError} whose `details.reason` is
+ * `bad_block_encoding`. A certificate that fails its check is refused with a
+ * {@link CertificateRefusalReason}, and a transaction of a payload with its own
+ * reason code (see {@link decodeSignedTx}), the signer or the transaction at
+ * fault named in `details.index`.
  *
  * The functions that throw "not built yet" come with queue row A11's next slices.
  */
 
-import { DecodeError, Reader, U64_MAX, Writer, bytesToHex, checkUnsigned, fixedBytes, hexToBytes } from './codec.js';
+import { DecodeError, Reader, SIGNATURE_BYTES, U64_MAX, Writer, bytesToHex, checkUnsigned, fixedBytes, hexToBytes } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
+import { GENESIS_NETWORKS } from './genesis.js';
 import { HashTag, domainHash } from './hash.js';
 import { checkChainId } from './intent.js';
+import { measured } from './measure.js';
 import {
   BLOCK_PAYLOAD_VERSION,
   BLOCK_REQUEST_BYTES,
@@ -47,6 +59,7 @@ import {
   encodeSignedTx,
   signedTxKind,
   signedTxLength,
+  verifyEd25519Strict,
   type SignedTx,
 } from './tx.js';
 import type { ChainId, Hex } from './types.js';
@@ -68,6 +81,10 @@ function notBuilt(name: string, ..._inputs: unknown[]): Error {
 }
 
 const DIGEST_BYTES = 32;
+/** The bytes of a certificate before its signers: version, chain identifier, height, view, digest and their count. */
+const CERTIFICATE_HEADER_BYTES = 2 + DIGEST_BYTES + 8 + 8 + DIGEST_BYTES + 8;
+const CERTIFICATE_SIGNER_BYTES = 4 + SIGNATURE_BYTES;
+const MAX_CERTIFICATE_BYTES = CERTIFICATE_HEADER_BYTES + MAX_CERTIFICATE_SIGNERS * CERTIFICATE_SIGNER_BYTES;
 const U32_MAX = 0xffffffff;
 
 /** A consensus block: a link to its parent and an opaque payload. */
@@ -180,9 +197,51 @@ export interface VerifiedBlockResponse {
   blocks: VerifiedBlock[];
 }
 
-/** Check a committed block's certificate against `network`, as the node's `verify_certificate` does (ADR-010 rules C1, C2 and Q1). */
+/**
+ * Why a commit certificate fails its check, one for each variant of the node's
+ * `CertificateError` (`crates/cerebral-state/src/chain.rs`):
+ *
+ * - `wrong_chain`, `wrong_height`, `wrong_digest`: the certificate names
+ *   another chain, height or block than the block it is paired with.
+ * - `unknown_signer`: a signer index names no validator of the set, or does not
+ *   come after the one before it.
+ * - `bad_signature`: a signer's signature does not verify over its commit
+ *   envelope under the node's strict rule.
+ * - `no_quorum`: the signers hold no more than two thirds of the set's trust.
+ */
+export type CertificateRefusalReason =
+  | 'wrong_chain'
+  | 'wrong_height'
+  | 'wrong_digest'
+  | 'unknown_signer'
+  | 'bad_signature'
+  | 'no_quorum';
+
+// ---------------------------------------------------------------------------
+// Reading blocks, each checked against its network.
+// ---------------------------------------------------------------------------
+
+/**
+ * Check a committed block's certificate against `network`, as the node's
+ * `verify_certificate` does (ADR-010 rules C1, C2 and Q1): the certificate's
+ * chain identifier is the network's, its height the block's and its digest the
+ * block's hash; each signer index names a validator of the set sorted by id, in
+ * ascending order; each signature verifies under the node's strict Ed25519 rule
+ * over the commit envelope rebuilt from the certificate and that validator's
+ * id, hashed under `cerebral:envelope:v2`; and the signers hold more than two
+ * thirds of the set's trust (with every trust 0, more than two thirds of the
+ * validators).
+ *
+ * It judges the certificate alone, not the block's payload. Each call is
+ * counted under `certificate` (see `measurements`).
+ *
+ * @throws {CerebralError} `invalid_argument` with `details.reason` a
+ *   {@link CertificateRefusalReason} and, for a signer at fault, `details.index`;
+ *   `network_not_from_genesis` for a network `networkFromGenesis` did not
+ *   return; or no reason for one whose validators the node would refuse.
+ */
 export function verifyCommittedBlock(committed: CommittedBlock, network: Network): void {
-  throw notBuilt('verifyCommittedBlock', committed, network);
+  measured('certificate', () => checkCertificate(committed, checkNetwork(network)));
 }
 
 /** Decode exactly one committed block of at most {@link MAX_FRAME_BYTES}, check its certificate against `network` with {@link verifyCommittedBlock}, and decode its payload under the network's chain identifier and enabled kinds. */
@@ -253,19 +312,46 @@ export function decodeBlock(bytes: Uint8Array): Block {
   return decodeExact(bytes, MAX_FRAME_BYTES, 'block', readBlock);
 }
 
-/** The encoding of a commit certificate, version 2. */
+/**
+ * The encoding of a commit certificate, version 2.
+ *
+ * @throws {CerebralError} `invalid_argument` if a field is malformed or out of range, or the signers
+ *   are not in ascending order of index or number more than {@link MAX_CERTIFICATE_SIGNERS}.
+ */
 export function encodeCommitCertificate(certificate: CommitCertificate): Uint8Array {
-  throw notBuilt('encodeCommitCertificate', certificate);
+  const w = new Writer();
+  writeCertificate(w, certificate, 'certificate');
+  return w.bytes();
 }
 
-/** Decode exactly one commit certificate, version 2. It checks the form alone: {@link verifyCommittedBlock} checks the signatures and the quorum. */
+/**
+ * Decode exactly one commit certificate, version 2. It checks the form alone:
+ * {@link verifyCommittedBlock} checks the signatures and the quorum.
+ *
+ * @throws {CerebralError} `invalid_argument` with `details.reason` `bad_block_encoding`.
+ */
 export function decodeCommitCertificate(bytes: Uint8Array): CommitCertificate {
-  throw notBuilt('decodeCommitCertificate', bytes);
+  return decodeExact(bytes, MAX_CERTIFICATE_BYTES, 'commit certificate', readCertificate);
 }
 
-/** The commit envelope a validator signs for a certificate's fields. */
+/**
+ * The commit envelope the validator `sender` signs for a certificate's fields:
+ * its signature covers the hash of these bytes under `cerebral:envelope:v2`
+ * (the node's `CommitCertificate::commit_envelope`).
+ *
+ * @throws {CerebralError} `invalid_argument` if a field is malformed or out of range.
+ */
 export function encodeCommitEnvelope(certificate: CommitCertificate, sender: Hex): Uint8Array {
-  throw notBuilt('encodeCommitEnvelope', certificate, sender);
+  const w = new Writer();
+  w.u16(ENVELOPE_VERSION);
+  w.raw(fixedBytes(certificate.chainId, DIGEST_BYTES, 'certificate.chainId'));
+  w.u64(checkUnsigned(certificate.height, U64_MAX, 'certificate.height'));
+  w.u64(checkUnsigned(certificate.view, U64_MAX, 'certificate.view'));
+  w.u8(PHASE_CER_COMMIT);
+  w.ed25519Key(fixedBytes(sender, 32, 'sender'));
+  w.raw(fixedBytes(certificate.digest, DIGEST_BYTES, 'certificate.digest'));
+  w.u64(0n); // the length of the payload, which a commit leaves empty
+  return w.bytes();
 }
 
 /** The encoding of a committed block: the block, then its certificate. */
@@ -330,6 +416,64 @@ export function decodeBlockPayload(bytes: Uint8Array, rules: PayloadRules): Bloc
 // Internals.
 // ---------------------------------------------------------------------------
 
+/** A network as the certificate check uses it. */
+interface CheckedNetwork {
+  rules: PayloadRules;
+  /** The validators sorted by id, so a signer index is a position here, each with the weight its commit counts. */
+  validators: ReadonlyArray<{ id: Hex; weight: bigint }>;
+  /** What the weights add up to. */
+  total: bigint;
+}
+
+/**
+ * A network checked as the node checks a validator set (`ValidatorSet::new` in
+ * `crates/cerebral-consensus-core/src/validator.rs`): at least one validator, no
+ * id twice, and none holding a third or more of the trust, the safety
+ * precondition of the quorum. With every trust 0 the validators count one each
+ * (the node's `CountQuorum`).
+ */
+function checkNetwork(network: Network): CheckedNetwork {
+  if (network === null || typeof network !== 'object') {
+    throw CerebralError.invalidArgument(
+      'A block is checked against its network: read it from its genesis file with networkFromGenesis(genesisBin, chainId).',
+    );
+  }
+  const rules = checkRules(network);
+  if (!Array.isArray(network.validators) || network.validators.length === 0) {
+    throw CerebralError.invalidArgument(
+      'network.validators must list the validators of the genesis file; a certificate is checked against them.',
+    );
+  }
+  const trusts = new Map<Hex, bigint>();
+  let total = 0n;
+  network.validators.forEach((validator: Validator, i) => {
+    const id = bytesToHex(fixedBytes(validator.id, 32, `network.validators[${i}].id`));
+    const trust = checkUnsigned(validator.trust, U64_MAX, `network.validators[${i}].trust`);
+    if (trusts.has(id)) {
+      throw CerebralError.invalidArgument(`network.validators lists validator ${id} twice; the node refuses such a set.`);
+    }
+    trusts.set(id, trust);
+    total += trust;
+  });
+  const counted = total === 0n;
+  for (const [id, trust] of trusts) {
+    if (!counted && 3n * trust >= total) {
+      throw CerebralError.invalidArgument(
+        `Validator ${id} holds ${trust} of a total trust of ${total}, a third or more, which the node refuses as unsafe for the quorum.`,
+      );
+    }
+  }
+  if (!GENESIS_NETWORKS.has(network)) {
+    throw new CerebralError(
+      CerebralErrorCode.InvalidArgument,
+      'A block is checked only against a network read with networkFromGenesis(genesisBin, chainId): validators taken from anywhere else are tied to no chain identifier, and their keys could certify blocks of a chain they do not run (network_not_from_genesis).',
+      { details: { reason: 'network_not_from_genesis' } },
+    );
+  }
+  const validators = [...trusts.keys()].sort().map((id) => ({ id, weight: counted ? 1n : (trusts.get(id) as bigint) }));
+  return { rules, validators, total: counted ? BigInt(validators.length) : total };
+}
+
 function checkRules(rules: PayloadRules): PayloadRules {
   if (rules?.chainId === undefined || !Array.isArray(rules.enabledKinds)) {
     throw CerebralError.invalidArgument(
@@ -337,6 +481,42 @@ function checkRules(rules: PayloadRules): PayloadRules {
     );
   }
   return { chainId: checkChainId(rules.chainId, 'chainId'), enabledKinds: rules.enabledKinds };
+}
+
+/** The node's `verify_certificate` (`crates/cerebral-state/src/chain.rs`), in its order. */
+function checkCertificate({ block, certificate }: CommittedBlock, network: CheckedNetwork): void {
+  const chainId = bytesToHex(fixedBytes(certificate.chainId, DIGEST_BYTES, 'certificate.chainId'));
+  if (chainId !== network.rules.chainId) {
+    throw refusedCertificate('wrong_chain', `it is for chain ${chainId}, not ${network.rules.chainId}`);
+  }
+  if (certificate.height !== block.height) {
+    throw refusedCertificate('wrong_height', `its height ${certificate.height} differs from the block height ${block.height}`);
+  }
+  const digest = bytesToHex(fixedBytes(certificate.digest, DIGEST_BYTES, 'certificate.digest'));
+  const hash = blockHash(block);
+  if (digest !== hash) {
+    throw refusedCertificate('wrong_digest', `its digest ${digest} differs from the block hash ${hash}`);
+  }
+  let previous = -1;
+  let held = 0n;
+  for (const { index, signature } of certificate.signers) {
+    if (!Number.isInteger(index) || index <= previous) {
+      throw refusedCertificate('unknown_signer', `signer index ${index} is out of ascending order`, index);
+    }
+    const validator = network.validators[index];
+    if (validator === undefined) {
+      throw refusedCertificate('unknown_signer', `signer index ${index} names no validator of the set of ${network.validators.length}`, index);
+    }
+    const message = domainHash(HashTag.Envelope, encodeCommitEnvelope(certificate, validator.id));
+    if (!verifyEd25519Strict(fixedBytes(signature, 64, 'signature'), message, hexToBytes(validator.id))) {
+      throw refusedCertificate('bad_signature', `the signature of signer index ${index} does not verify`, index);
+    }
+    previous = index;
+    held += validator.weight;
+  }
+  if (3n * held <= 2n * network.total) {
+    throw refusedCertificate('no_quorum', `its signers hold ${held} of ${network.total}, not more than two thirds`);
+  }
 }
 
 function writeBlock(w: Writer, block: Block, label: string): void {
@@ -362,6 +542,50 @@ function readBlock(r: Reader): Block {
     throw refusedBlock(`a block payload of ${length} bytes is over the frame limit of ${MAX_FRAME_BYTES}`);
   }
   return { parent, height, proposerIndex, payload: bytesToHex(r.take(Number(length), 'block payload')) };
+}
+
+function writeCertificate(w: Writer, certificate: CommitCertificate, label: string): void {
+  const { signers } = certificate;
+  if (signers.length > MAX_CERTIFICATE_SIGNERS) {
+    throw CerebralError.invalidArgument(
+      `${label}.signers holds at most ${MAX_CERTIFICATE_SIGNERS} commits; got ${signers.length}.`,
+    );
+  }
+  w.u16(COMMIT_CERTIFICATE_VERSION);
+  w.raw(fixedBytes(certificate.chainId, DIGEST_BYTES, `${label}.chainId`));
+  w.u64(checkUnsigned(certificate.height, U64_MAX, `${label}.height`));
+  w.u64(checkUnsigned(certificate.view, U64_MAX, `${label}.view`));
+  w.raw(fixedBytes(certificate.digest, DIGEST_BYTES, `${label}.digest`));
+  w.u64(BigInt(signers.length));
+  signers.forEach(({ index, signature }, i) => {
+    w.u32(checkU32(index, `${label}.signers[${i}].index`));
+    const before = signers[i - 1];
+    if (before !== undefined && index <= before.index) {
+      throw CerebralError.invalidArgument(
+        `${label}.signers must be in ascending order of index with no index twice; index ${index} follows ${before.index}.`,
+      );
+    }
+    w.ed25519Signature(fixedBytes(signature, 64, `${label}.signers[${i}].signature`));
+  });
+}
+
+function readCertificate(r: Reader): CommitCertificate {
+  r.version(COMMIT_CERTIFICATE_VERSION, 'commit certificate version');
+  let previous = -1;
+  return {
+    chainId: readDigest(r, 'certificate chain id'),
+    height: r.u64('certificate height'),
+    view: r.u64('certificate view'),
+    digest: readDigest(r, 'certificate digest'),
+    signers: r.seq(MAX_CERTIFICATE_SIGNERS, CERTIFICATE_SIGNER_BYTES, 'certificate signers', () => {
+      const index = r.u32('certificate signer index');
+      if (index <= previous) {
+        throw refusedBlock('the certificate signers are not sorted by index without duplicates');
+      }
+      previous = index;
+      return { index, signature: bytesToHex(r.ed25519Signature('certificate signature')) };
+    }),
+  };
 }
 
 /** One transaction of a payload's list, which holds no lengths: the kind gives each one's (rules B1 and B2). */
@@ -424,6 +648,15 @@ function refusedBlock(detail: string): CerebralError {
 
 function refusedTransaction(reason: string, index: number, detail: string): CerebralError {
   return refused(reason, `The node would refuse this block payload: transaction ${index} (${reason}): ${detail}.`, detail, index);
+}
+
+function refusedCertificate(reason: CertificateRefusalReason, detail: string, index?: number): CerebralError {
+  return refused(
+    reason,
+    `The commit certificate fails its check (${reason}): ${detail}. A block whose certificate fails is not known to be committed; read it from another peer.`,
+    detail,
+    index,
+  );
 }
 
 function refused(reason: string, message: string, detail: string, index?: number): CerebralError {

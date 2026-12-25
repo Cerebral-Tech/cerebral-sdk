@@ -203,9 +203,9 @@ export interface SignedTx {
 }
 
 /**
- * Reason codes of ADR-011 that the SDK decoder can return. The node checks
- * the signature (rule G6) and the ledger rules as well; the SDK has no
- * Ed25519 verifier and leaves those to the node.
+ * Reason codes of ADR-011 that the SDK decoder can return. The decoder stops
+ * before the signature itself, which {@link verifySignedTx} checks (the rest of
+ * rule G6); the ledger rules stay the node's to judge.
  */
 export type TxRefusalReason =
   | 'bad_tx_encoding'
@@ -510,9 +510,10 @@ export function verifySignedTx(signed: SignedTx): boolean {
  * noble's own check (with `zip215: false`) covers the encodings, `s` and a
  * small-order key, and uses the cofactored equation, which accepts an order-8
  * component on `R`. The checks after it close that gap and refuse a small-order
- * `R`, which the cofactored equation also accepts under some keys.
+ * `R`, which the cofactored equation also accepts under some keys. Internal: the
+ * package does not export it.
  */
-function verifyEd25519Strict(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): boolean {
+export function verifyEd25519Strict(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): boolean {
   if (!ed25519.verify(signature, message, publicKey, { zip215: false })) {
     return false;
   }
