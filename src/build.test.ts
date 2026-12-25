@@ -178,9 +178,9 @@ function expectRefusal(kind: string, changed: Changes, reason: string, field: st
 }
 
 describe('builders of payments, refunds, reversals and disputes', () => {
-  it.fails.each(vectorsOf(PAYMENTS))("gives the bytes of the node's vector %s", (_, v) => expectVectorBytes(v));
+  it.each(vectorsOf(PAYMENTS))("gives the bytes of the node's vector %s", (_, v) => expectVectorBytes(v));
 
-  it.fails.each([
+  it.each([
     ['ip1', 'InstantPayment', { amount: '0' }, 'zero_amount', 'amount', 'IP1'],
     ['ip2', 'InstantPayment', { to: FROM }, 'self_payment', 'to', 'IP2'],
     ['ip1_ip2', 'InstantPayment', { amount: '0', to: FROM }, 'zero_amount', 'amount', 'IP1'],
@@ -196,7 +196,7 @@ describe('builders of payments, refunds, reversals and disputes', () => {
     expectRefusal(kind, changed, reason, field, rule);
   });
 
-  it.fails.each([
+  it.each([
     ['ip1', 'InstantPayment', { amount: '1' }],
     ['rf1_ip1', 'Refund', { amount: '1' }],
     ['pp1_pp4', 'ProtectedPayment', { amount: '1', windowBlocks: 1 }],
@@ -205,12 +205,12 @@ describe('builders of payments, refunds, reversals and disputes', () => {
     expect(answer(() => build(kind, changed))).toBe('built');
   });
 
-  it.fails.each(NO_REFERENCE.filter((kind) => kind in PAYMENTS))('a %s carries no reference, and refuses one', (kind) => {
+  it.each(NO_REFERENCE.filter((kind) => kind in PAYMENTS))('a %s carries no reference, and refuses one', (kind) => {
     expectTypeOf<(ProtectedPaymentIntent | ReversalRequestIntent | ReversalRefuseIntent | DisputeResolveIntent)['reference']>().toEqualTypeOf<undefined>();
     expectNoReference(kind, { amount: '0', to: FROM, windowBlocks: 0 });
   });
 
-  it.fails.each(['InstantPayment', 'Refund'])('pd3_a %s carries a reference that this process made, or none', (kind) => {
+  it.each(['InstantPayment', 'Refund'])('pd3_a %s carries a reference that this process made, or none', (kind) => {
     for (const reference of [randomReference(), saltedReference('INV-2026-0042').reference]) {
       expect(build(kind, { reference }).body).toMatchObject({ reference });
       expect(build(kind, { reference: `0x${reference.toUpperCase()}` }).body).toMatchObject({ reference });
@@ -219,7 +219,7 @@ describe('builders of payments, refunds, reversals and disputes', () => {
     expect(build(kind).body).toMatchObject({ reference: ZERO_REFERENCE });
   });
 
-  it.fails.each(['InstantPayment', 'Refund'])('pd1_pd3_h4_a %s refuses any other reference, and never repeats it', (kind) => {
+  it.each(['InstantPayment', 'Refund'])('pd1_pd3_h4_a %s refuses any other reference, and never repeats it', (kind) => {
     // An unsalted hash of an identity number looks like any other 32 bytes.
     const unsalted = bytesToHex(domainHash(HashTag.Reference, utf8Bytes('8001015009087')));
     for (const [reference, reason] of [
@@ -236,25 +236,25 @@ describe('builders of payments, refunds, reversals and disputes', () => {
     }
   });
 
-  it.fails.each(['InstantPayment', 'Refund', 'ProtectedPayment'])("a %s to a receiver no key can sign for is refused, after the node's rules", (kind) => {
+  it.each(['InstantPayment', 'Refund', 'ProtectedPayment'])("a %s to a receiver no key can sign for is refused, after the node's rules", (kind) => {
     expect(answer(() => build(kind, { to: UNSPENDABLE }))).toBe('small_order');
     expect(() => build(kind, { to: UNSPENDABLE })).toThrowError(/^to /);
     expect(answer(() => build(kind, { to: UNSPENDABLE, amount: '0' }))).toBe('zero_amount');
     expect(answer(() => build('ProtectedPayment', { to: UNSPENDABLE, windowBlocks: 0 }))).toBe('window_out_of_range');
   });
 
-  it.fails.each(Object.keys(PAYMENTS))('a %s holds the fields every kind shares, each in its form', expectSharedFields);
+  it.each(Object.keys(PAYMENTS))('a %s holds the fields every kind shares, each in its form', expectSharedFields);
 
-  it.fails.each([
+  it.each([
     ['InstantPayment', 'amount'],
     ['Refund', 'amount'],
     ['ProtectedPayment', 'amount'],
     ['DisputeResolve', 'amountToSender'],
   ])('a %s takes %s as a decimal string', expectAmount);
 
-  it.fails('a ProtectedPayment takes windowBlocks as a count', () => expectCount('ProtectedPayment', 'windowBlocks'));
+  it('a ProtectedPayment takes windowBlocks as a count', () => expectCount('ProtectedPayment', 'windowBlocks'));
 
-  it.fails.each([
+  it.each([
     ['InstantPayment', 'to'],
     ['Refund', 'paymentId'],
     ['Refund', 'to'],
@@ -265,7 +265,7 @@ describe('builders of payments, refunds, reversals and disputes', () => {
     ['DisputeResolve', 'paymentId'],
   ])('a %s takes %s as 32 bytes of hex', expectHex32);
 
-  it.fails('h8_an error names the field and its rule, never the value, which may be what a user typed', () => {
+  it('h8_an error names the field and its rule, never the value, which may be what a user typed', () => {
     for (const [kind, changed, value] of [
       ['InstantPayment', { amount: '12a5' }, '12a5'],
       ['InstantPayment', { amount: '340282366920938463463374607431768211456' }, '340282366920938463463374607431768211456'],
@@ -279,7 +279,7 @@ describe('builders of payments, refunds, reversals and disputes', () => {
     }
   });
 
-  it.fails('g4_each call is counted once under builder, by its reason when it is refused', () => {
+  it('g4_each call is counted once under builder, by its reason when it is refused', () => {
     resetMeasurements();
     build('InstantPayment');
     build('ReversalAccept');
