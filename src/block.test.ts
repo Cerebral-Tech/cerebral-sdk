@@ -534,7 +534,7 @@ describe('commit certificate check (rules C1, C2 and Q1)', () => {
 });
 
 describe('committed block, read and verified', () => {
-  it.fails('c2_i16_decodes, checks its certificate, decodes its payload, and re-encodes byte for byte', () => {
+  it('c2_i16_decodes, checks its certificate, decodes its payload, and re-encodes byte for byte', () => {
     const bytes = encodeCommittedBlock(COMMITTED());
     expect(bytes).toEqual(new Uint8Array([...encodeBlock(BLOCK()), ...encodeCommitCertificate(COMMITTED().certificate)]));
     const read = decodeCommittedBlock(bytes, NETWORK);
@@ -544,17 +544,17 @@ describe('committed block, read and verified', () => {
     expect(encodeCommittedBlock(read)).toEqual(bytes);
   });
 
-  it.fails('refuses trailing bytes', () => {
+  it('refuses trailing bytes', () => {
     const bytes = encodeCommittedBlock(COMMITTED());
     expect(refusal(() => decodeCommittedBlock(new Uint8Array([...bytes, 9]), NETWORK))?.reason).toBe('bad_block_encoding');
   });
 
-  it.fails('c2_q1_refuses a block whose certificate fails, with the certificate reason', () => {
+  it('c2_q1_refuses a block whose certificate fails, with the certificate reason', () => {
     const bytes = encodeCommittedBlock(committedOf(BLOCK(), [0, 1]));
     expect(refusal(() => decodeCommittedBlock(bytes, NETWORK))?.reason).toBe('no_quorum');
   });
 
-  it.fails("b3_b5_g3_g5_g12_refuses a payload transaction of another chain or of a kind the network leaves out, naming its index", () => {
+  it("b3_b5_g3_g5_g12_refuses a payload transaction of another chain or of a kind the network leaves out, naming its index", () => {
     const foreign: SignedTx = { tx: { ...PAYMENT.tx, chainId: 'ee'.repeat(32) }, signature: PAYMENT.signature };
     const block: Block = { ...BLOCK(), payload: payloadOf(7n, [PAYMENT, foreign]) };
     expect(refusal(() => decodeCommittedBlock(encodeCommittedBlock(committedOf(block)), NETWORK))).toMatchObject({
@@ -568,7 +568,7 @@ describe('committed block, read and verified', () => {
     });
   });
 
-  it.fails('c2_b5_g6_g12_refuses a payload transaction whose own signature does not verify, though its certificate passes (rule G6, a second check)', () => {
+  it('c2_b5_g6_g12_refuses a payload transaction whose own signature does not verify, though its certificate passes (rule G6, a second check)', () => {
     const flipped = `${PAYMENT.signature.slice(0, 2) === '00' ? '01' : '00'}${PAYMENT.signature.slice(2)}`;
     const forged: SignedTx = { tx: PAYMENT.tx, signature: flipped };
     const block: Block = { ...BLOCK(), payload: payloadOf(7n, [PAYMENT, forged]) };
@@ -581,7 +581,7 @@ describe('committed block, read and verified', () => {
     });
   });
 
-  it.fails('refuses a committed block over the frame limit by that limit alone, encoding and decoding', () => {
+  it('refuses a committed block over the frame limit by that limit alone, encoding and decoding', () => {
     // 4,722 payments: the payload stays under the frame limit and the whole block passes it.
     const big: Block = { ...BLOCK(), payload: payloadOf(7n, Array.from({ length: 4722 }, () => PAYMENT)) };
     const committed = committedOf(big);
@@ -590,6 +590,40 @@ describe('committed block, read and verified', () => {
     expect(() => encodeCommittedBlock(committed)).toThrow(`The committed block encodes to ${bytes.length} bytes, over its limit of ${MAX_FRAME_BYTES}.`);
     expect(refusal(() => decodeCommittedBlock(bytes, NETWORK))?.detail).toBe(
       `a committed block of ${bytes.length} bytes is over its limit of ${MAX_FRAME_BYTES}`,
+    );
+  });
+
+  it('c2_refuses a payload that names another height or parent than its block, as the node does, though its certificate passes', () => {
+    for (const payload of [payloadOf(8n, [PAYMENT]), payloadOf(7n, [PAYMENT], '22'.repeat(32))]) {
+      const committed = committedOf({ ...BLOCK(), payload });
+      expect(() => verifyCommittedBlock(committed, NETWORK)).not.toThrow();
+      expect(refusal(() => decodeCommittedBlock(encodeCommittedBlock(committed), NETWORK))?.reason).toBe('payload_mismatch');
+      const response = encodeBlockResponse({ blocks: [committed] });
+      expect(refusal(() => decodeBlockResponse(response, NETWORK, { fromHeight: 7n, toHeight: 7n }))?.reason).toBe('payload_mismatch');
+    }
+    const other = encodeCommittedBlock(committedOf({ ...BLOCK(), payload: payloadOf(8n, [PAYMENT], '22'.repeat(32)) }));
+    const detail = `the payload names height 8 and parent ${'22'.repeat(32)}, its block height 7 and parent ${'11'.repeat(32)}`;
+    expect(refusal(() => decodeCommittedBlock(other, NETWORK))?.detail).toBe(detail);
+    expect(() => decodeCommittedBlock(other, NETWORK)).toThrow(`The node would refuse this block (payload_mismatch): ${detail}.`);
+  });
+
+  it('encodes a committed block of the frame limit and refuses one byte more, and names a malformed field by its place', () => {
+    const certificate = certify(BLOCK(), FOUR, []);
+    const sized = (bytes: number): CommittedBlock => ({ block: { ...BLOCK(), payload: '00'.repeat(bytes - HEADER - 90) }, certificate });
+    expect(encodeCommittedBlock(sized(MAX_FRAME_BYTES))).toHaveLength(MAX_FRAME_BYTES);
+    expect(() => encodeCommittedBlock(sized(MAX_FRAME_BYTES + 1))).toThrow(`The committed block encodes to ${MAX_FRAME_BYTES + 1} bytes, over its limit of ${MAX_FRAME_BYTES}.`);
+    const badParent: CommittedBlock = { ...COMMITTED(), block: { ...BLOCK(), parent: 'ab' } };
+    const badView: CommittedBlock = { ...COMMITTED(), certificate: { ...COMMITTED().certificate, view: -1n } };
+    namesTheField('committed.block.parent', () => encodeCommittedBlock(badParent));
+    namesTheField('committed.certificate.view', () => encodeCommittedBlock(badView));
+    namesTheField('response.blocks[1].block.parent', () => encodeBlockResponse({ blocks: [COMMITTED(), badParent] }));
+  });
+
+  it('c2_b5_g6_g12_names the signer of a payload transaction whose signature does not verify', () => {
+    const forged: SignedTx = { tx: PAYMENT.tx, signature: '00'.repeat(64) };
+    const bytes = encodeCommittedBlock(committedOf({ ...BLOCK(), payload: payloadOf(7n, [forged]) }));
+    expect(() => decodeCommittedBlock(bytes, NETWORK)).toThrow(
+      `The node would refuse this block payload: transaction 0 (signature_invalid): its signature does not verify for its signer ${PAYMENT.tx.signer}.`,
     );
   });
 });
@@ -618,7 +652,7 @@ describe('block sync', () => {
     });
   };
 
-  it.fails('c2_i16_a response round-trips with no block and with two, each verified', () => {
+  it('c2_i16_a response round-trips with no block and with two, each verified', () => {
     expect(decodeBlockResponse(encodeBlockResponse({ blocks: [] }), NETWORK, ASKED)).toEqual({ blocks: [] });
     const parent = blockHash(BLOCK());
     const second = committedOf({ ...BLOCK(), parent, height: 8n, payload: payloadOf(8n, [PAYMENT], parent) });
@@ -633,7 +667,7 @@ describe('block sync', () => {
   // crates/cerebral-state/src/sync.rs at holiday 0a9868e, from the first height asked (0 read as 1), heights one
   // after another, and none past the last asked; the node also stops at its head and at MAX_BLOCKS_PER_RESPONSE
   // blocks, so an answer may be shorter.
-  it.fails('a response must answer its request: the heights from its first, one after another, none above its last', () => {
+  it('a response must answer its request: the heights from its first, one after another, none above its last', () => {
     const at = (height: bigint): CommittedBlock => chained([height])[0] as CommittedBlock;
     const cases: Array<[string, bigint[], BlockRequest, number]> = [
       ['starts below the request', [7n, 8n], { fromHeight: 8n, toHeight: 9n }, 0],
@@ -654,7 +688,7 @@ describe('block sync', () => {
     expect(decodeBlockResponse(encodeBlockResponse({ blocks: [at(1n)] }), NETWORK, { fromHeight: 0n, toHeight: 3n }).blocks).toHaveLength(1);
   });
 
-  it.fails('a response is refused without its request, before its bytes are read', () => {
+  it('a response is refused without its request, before its bytes are read', () => {
     for (const missing of [undefined, null] as unknown as BlockRequest[]) {
       for (const bytes of [encodeBlockResponse({ blocks: [COMMITTED()] }), new Uint8Array([0xff])]) {
         let error: unknown;
@@ -671,7 +705,7 @@ describe('block sync', () => {
     expect(decodeBlockResponse(encodeBlockResponse({ blocks: [COMMITTED()] }), NETWORK, ASKED).blocks).toHaveLength(1);
   });
 
-  it.fails('c2_a response whose blocks are not one chain is refused, though each certificate passes (the blocks of one response must hold together)', () => {
+  it('c2_a response whose blocks are not one chain is refused, though each certificate passes (the blocks of one response must hold together)', () => {
     const [first, second] = chained([7n, 8n]) as [CommittedBlock, CommittedBlock];
     const elsewhere = committedOf({ ...second.block, parent: '22'.repeat(32) });
     expect(() => verifyCommittedBlock(elsewhere, NETWORK)).not.toThrow();
@@ -681,12 +715,36 @@ describe('block sync', () => {
     });
   });
 
-  it.fails('c2_q1_a response holding one block whose certificate fails is refused whole', () => {
+  it('c2_q1_a response holding one block whose certificate fails is refused whole', () => {
     const bytes = encodeBlockResponse({ blocks: [COMMITTED(), committedOf({ ...BLOCK(), parent: blockHash(BLOCK()), height: 8n }, [0])] });
     expect(refusal(() => decodeBlockResponse(bytes, NETWORK, ASKED))?.reason).toBe('no_quorum');
   });
 
-  it.fails('a response refuses more blocks than the limit, encoding and decoding', () => {
+  it('c2_checks a response whole before any of its blocks, then verifies them in turn up to the first that fails, counting each certificate checked', () => {
+    const three = [7n, 8n, 9n];
+    const good = chained(three);
+    const bytes = encodeBlockResponse({ blocks: good });
+    const counted = (response: Uint8Array, request: BlockRequest = { fromHeight: 7n, toHeight: 9n }): Record<string, number> => {
+      resetMeasurements();
+      refusal(() => decodeBlockResponse(response, NETWORK, request));
+      return measurements();
+    };
+    expect(counted(bytes)).toEqual({ 'block:ok': 1, 'certificate:ok': 3 });
+    // The response whole: its bytes, the request it answers, its blocks one chain.
+    expect(counted(bytes.slice(0, -1))).toEqual({ 'block:bad_block_encoding': 1 });
+    expect(counted(bytes, { fromHeight: 8n, toHeight: 9n })).toEqual({ 'block:response_mismatch': 1 });
+    const elsewhere = committedOf({ ...(good[2] as CommittedBlock).block, parent: '22'.repeat(32) });
+    expect(counted(encodeBlockResponse({ blocks: [...good.slice(0, 2), elsewhere] }))).toEqual({ 'block:parent_mismatch': 1 });
+    // Then each block, its certificate before its payload: the first signed by one validator, the second so, and the
+    // second well signed over a payload that names another height.
+    const weak = (at: number): Uint8Array => encodeBlockResponse({ blocks: good.map((c, i) => (i === at ? committedOf(c.block, [0]) : c)) });
+    expect(counted(weak(0))).toEqual({ 'block:no_quorum': 1, 'certificate:no_quorum': 1 });
+    expect(counted(weak(1))).toEqual({ 'block:no_quorum': 1, 'certificate:no_quorum': 1, 'certificate:ok': 1 });
+    const misnamed = encodeBlockResponse({ blocks: chained(three, (height) => (height === 8n ? 80n : height)) });
+    expect(counted(misnamed)).toEqual({ 'block:payload_mismatch': 1, 'certificate:ok': 2 });
+  });
+
+  it('a response refuses more blocks than the limit, encoding and decoding', () => {
     const blocks = Array.from({ length: MAX_BLOCKS_PER_RESPONSE + 1 }, () => COMMITTED());
     expect(() => encodeBlockResponse({ blocks })).toThrow(
       `A block response holds at most ${MAX_BLOCKS_PER_RESPONSE} blocks; got ${MAX_BLOCKS_PER_RESPONSE + 1}.`,
@@ -701,7 +759,34 @@ describe('block sync', () => {
     );
   });
 
-  it.fails('a response over its byte budget is refused by that budget alone, encoding and decoding', () => {
+  it('c2_i16_a response of the most blocks reads and re-encodes, and a count its bytes cannot hold is refused before a block is read', () => {
+    const blocks = chained(Array.from({ length: MAX_BLOCKS_PER_RESPONSE }, (_, i) => 7n + BigInt(i)));
+    const bytes = encodeBlockResponse({ blocks });
+    const read = decodeBlockResponse(bytes, NETWORK, { fromHeight: 7n, toHeight: 7n + 63n });
+    expect(read.blocks).toHaveLength(MAX_BLOCKS_PER_RESPONSE);
+    expect(encodeBlockResponse(read)).toEqual(bytes);
+    // The shortest committed block has an empty payload and no signer: 52 bytes, then 90.
+    const zeros = (left: number): string | undefined =>
+      refusal(() => decodeBlockResponse(new Uint8Array([2, 0, 0, 0, 0, 0, 0, 0, ...new Uint8Array(left)]), NETWORK, ASKED))?.detail;
+    expect(zeros(2 * 142 - 1)).toBe('block response blocks: a count of 2 is more than the remaining 283 bytes can hold');
+    expect(zeros(2 * 142)).toBe('commit certificate version 0 is not 2');
+  });
+
+  it('c2_says how a response fails its request or breaks the chain, with the values that tell it', () => {
+    const [first, second] = chained([7n, 8n]) as [CommittedBlock, CommittedBlock];
+    const said = (blocks: CommittedBlock[], request: BlockRequest) => {
+      const read = () => decodeBlockResponse(encodeBlockResponse({ blocks }), NETWORK, request);
+      return { detail: refusal(read)?.detail, message: expect(read) };
+    };
+    const beyond = said([first, second], { fromHeight: 7n, toHeight: 7n });
+    expect(beyond.detail).toBe('block 1 is at height 8, where the answer to heights 7 to 7 holds height 8, if any');
+    beyond.message.toThrow(`The block response does not answer its request (response_mismatch): ${beyond.detail}. Ask another peer.`);
+    const apart = said([first, committedOf({ ...second.block, parent: '22'.repeat(32) })], ASKED);
+    expect(apart.detail).toBe('the parent of block 1 is not the hash of block 0');
+    apart.message.toThrow(`The blocks of the response are not one chain (parent_mismatch): ${apart.detail}. Ask another peer.`);
+  });
+
+  it('a response over its byte budget is refused by that budget alone, encoding and decoding', () => {
     // Two blocks of 2,400 payments each: each under the frame limit, the two over the budget.
     const blocks = [7n, 8n].map((height) => committedOf({ ...BLOCK(), height, payload: payloadOf(height, Array.from({ length: 2400 }, () => PAYMENT)) }));
     const w = new Writer();
@@ -914,6 +999,46 @@ describe("the node's golden vectors of a block, its payload, its certificate and
     expect(refusal(() => verifyCommittedBlock(committed, sampleNetwork(0)))).toBeUndefined();
     expect(refusal(() => verifyCommittedBlock(committed, sampleNetwork(1)))?.reason).toBe('wrong_chain');
   });
+
+  it('c2_i16_committed_block and block_response read under that network, and re-encode byte for byte', () => {
+    const bytes = vectorBytes(consensus, 'committed_block');
+    const committed = decodeCommittedBlock(bytes, sampleNetwork(0));
+    expect(encodeCommittedBlock(committed)).toEqual(bytes);
+    expect(committed.block).toEqual(decodeBlock(vectorBytes(consensus, 'block')));
+    expect(committed.payload.transactions.map((signed) => signed.tx.body.type)).toEqual(['InstantPayment']);
+    const answer = vectorBytes(consensus, 'block_response');
+    const response = decodeBlockResponse(answer, sampleNetwork(0), decodeBlockRequest(vectorBytes(consensus, 'block_request')));
+    expect(response).toEqual({ blocks: [committed] });
+    expect(encodeBlockResponse(response)).toEqual(answer);
+  });
+
+  it('c1_c2_committed_block is refused with any one of its bytes changed, and cut short at every length', () => {
+    const bytes = vectorBytes(consensus, 'committed_block');
+    const network = sampleNetwork(0);
+    for (let at = 0; at < bytes.length; at++) {
+      const changed = bytes.slice();
+      changed[at] = (changed[at] as number) ^ 1;
+      expect(refusal(() => decodeCommittedBlock(changed, network)), `byte ${at}`).toBeDefined();
+      expect(refusal(() => decodeCommittedBlock(bytes.slice(0, at), network))?.reason, `${at} bytes`).toBe('bad_block_encoding');
+    }
+  });
+
+  it('c2_counts each read under block and each certificate check under certificate, passed and refused', () => {
+    const networks = [sampleNetwork(0), sampleNetwork(1)] as const;
+    const bytes = vectorBytes(consensus, 'committed_block');
+    resetMeasurements();
+    decodeCommittedBlock(bytes, networks[0]);
+    decodeBlockResponse(vectorBytes(consensus, 'block_response'), networks[0], { fromHeight: 1n, toHeight: 64n });
+    expect(refusal(() => decodeCommittedBlock(bytes, networks[1]))?.reason).toBe('wrong_chain');
+    expect(refusal(() => decodeCommittedBlock(bytes.slice(1), networks[0]))?.reason).toBe('bad_block_encoding');
+    expect(measurements()).toEqual({
+      'block:bad_block_encoding': 1,
+      'block:ok': 2,
+      'block:wrong_chain': 1,
+      'certificate:ok': 2,
+      'certificate:wrong_chain': 1,
+    });
+  });
 });
 
 describe("the certificate check's count of a refused network, and the request's height limit (G4, H7, H8)", () => {
@@ -966,7 +1091,7 @@ describe("the certificate check's count of a refused network, and the request's 
 });
 
 describe('a block is read only with a network (H7)', () => {
-  it.fails('c2_refuses a missing network before reading the bytes, in each reader', () => {
+  it('c2_refuses a missing network before reading the bytes, in each reader', () => {
     const bytes = encodeCommittedBlock(COMMITTED());
     for (const missing of [undefined, null] as unknown as Network[]) {
       for (const call of [
@@ -992,7 +1117,7 @@ describe('a block is read only with a network (H7)', () => {
     expect(decodeCommittedBlock(bytes, NETWORK).block.height).toBe(7n);
   });
 
-  it.fails('c2_refuses in the response reader a network networkFromGenesis did not make, whatever the response holds', () => {
+  it('c2_refuses in the response reader a network networkFromGenesis did not make, whatever the response holds', () => {
     const handed: Network = { ...NETWORK, validators: [...NETWORK.validators] };
     const asked = { fromHeight: 7n, toHeight: 7n };
     for (const bytes of [encodeBlockResponse({ blocks: [COMMITTED()] }), encodeBlockResponse({ blocks: [] }), new Uint8Array([0xff])]) {

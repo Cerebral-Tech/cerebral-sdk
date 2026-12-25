@@ -1,5 +1,5 @@
 /**
- * Blocks, commit certificates, block sync requests and block payload v2 of
+ * Blocks, commit certificates, block sync messages and block payload v2 of
  * cerebral-node (ADR-010, format revision; ADR-011, block payload framing),
  * and the check of a commit certificate against a network (ADR-010 rules C1,
  * C2 and Q1).
@@ -10,7 +10,9 @@
  *                    signers (u64 count, each: index u32, signature (scheme u8, 64 bytes))
  * commit envelope    version u16 = 2, chain_id [32], height u64, view u64, phase u8 = 18,
  *                    sender (scheme u8, key [32]), digest [32], payload (u64 length 0)
+ * committed block    block, then the commit certificate that finalised it
  * block request      from_height u64, to_height u64
+ * block response     committed blocks (u64 count, then each)
  * block payload v2   version u16 = 2, height u64, parent_hash [32],
  *                    transactions (u64 count, then each at the fixed length of its kind),
  *                    post_root [32]
@@ -19,20 +21,33 @@
  * The block hash is the hash of a block's encoding under `cerebral:block:v1`,
  * and a commit certificate's digest is the hash of the block it finalises.
  *
- * The layouts are those of `cerebral-consensus-core` (the block, the
- * certificate, the envelope) and `cerebral-state` (block sync, the payload) at
- * the commit `node.generated.ts` names, held byte for byte to the node's golden
- * vectors. Every decoder refuses what the node's decoder refuses: another
- * version, a list count over its limit or above what the remaining bytes can
- * hold, a truncated field, a key or signature scheme other than 0, certificate
- * signers out of index order, input over its size limit, and bytes after the
- * value. That refusal is a {@link CerebralError} whose `details.reason` is
- * `bad_block_encoding`. A certificate that fails its check is refused with a
- * {@link CertificateRefusalReason}, and a transaction of a payload with its own
- * reason code (see {@link decodeSignedTx}), the signer or the transaction at
- * fault named in `details.index`.
+ * A block from a peer is not trusted. {@link decodeCommittedBlock} and
+ * {@link decodeBlockResponse} return a block only when a quorum of the network
+ * committed it, by the rules the node's block sync applies (rule C2): the
+ * certificate names the block's chain, height and hash; each signer is a
+ * validator of the genesis file whose signature verifies over the commit
+ * envelope rebuilt from the certificate (rule C1); and the signers hold more
+ * than two thirds of the validators' trust, or of the validators when every
+ * trust is 0 (rule Q1). They then read the block's payload under the network's
+ * chain identifier and enabled kinds, hold it to the block's own height and
+ * parent, and check each transaction's own signature (rule G6). What the
+ * transactions do, the state root they lead to and the genesis file's limits on
+ * a block stay the node's to judge, and so does any rule the node has gained
+ * since the commit named below, for example that some kinds leave their
+ * reference all zero.
  *
- * The functions that throw "not built yet" come with queue row A11's next slices.
+ * The layouts are those of `cerebral-consensus-core` (the block, the
+ * certificate, the envelope) and `cerebral-state` (the committed block, block
+ * sync, the payload) at the commit `node.generated.ts` names, held byte for
+ * byte to the node's golden vectors. Every decoder refuses what the node's
+ * decoder refuses: another version, a list count over its limit or above what
+ * the remaining bytes can hold, a truncated field, a key or signature scheme
+ * other than 0, certificate signers out of index order, input over its size
+ * limit, and bytes after the value. That refusal is a {@link CerebralError}
+ * whose `details.reason` is `bad_block_encoding`. A certificate that fails its
+ * check is refused with a {@link CertificateRefusalReason}, and a transaction
+ * of a payload with its own reason code (see {@link decodeSignedTx}), the
+ * signer or the transaction at fault named in `details.index`.
  */
 
 import { DecodeError, Reader, SIGNATURE_BYTES, U64_MAX, Writer, bytesToHex, checkUnsigned, fixedBytes, hexToBytes } from './codec.js';
@@ -60,6 +75,7 @@ import {
   signedTxKind,
   signedTxLength,
   verifyEd25519Strict,
+  verifySignedTx,
   type SignedTx,
 } from './tx.js';
 import type { ChainId, Hex } from './types.js';
@@ -76,15 +92,15 @@ export {
   PHASE_CER_COMMIT,
 };
 
-function notBuilt(name: string, ..._inputs: unknown[]): Error {
-  return new Error(`A11: ${name} is not built yet`);
-}
-
 const DIGEST_BYTES = 32;
+/** The bytes of a block before its payload: parent, height, proposer index and the payload's length. */
+const BLOCK_HEADER_BYTES = DIGEST_BYTES + 8 + 4 + 8;
 /** The bytes of a certificate before its signers: version, chain identifier, height, view, digest and their count. */
 const CERTIFICATE_HEADER_BYTES = 2 + DIGEST_BYTES + 8 + 8 + DIGEST_BYTES + 8;
 const CERTIFICATE_SIGNER_BYTES = 4 + SIGNATURE_BYTES;
 const MAX_CERTIFICATE_BYTES = CERTIFICATE_HEADER_BYTES + MAX_CERTIFICATE_SIGNERS * CERTIFICATE_SIGNER_BYTES;
+/** The least bytes of a committed block: an empty payload and a certificate with no signer. */
+const MIN_COMMITTED_BLOCK_BYTES = BLOCK_HEADER_BYTES + CERTIFICATE_HEADER_BYTES;
 const U32_MAX = 0xffffffff;
 
 /** A consensus block: a link to its parent and an opaque payload. */
@@ -244,14 +260,60 @@ export function verifyCommittedBlock(committed: CommittedBlock, network: Network
   measured('certificate', () => checkCertificate(committed, checkNetwork(network)));
 }
 
-/** Decode exactly one committed block of at most {@link MAX_FRAME_BYTES}, check its certificate against `network` with {@link verifyCommittedBlock}, and decode its payload under the network's chain identifier and enabled kinds. */
+/**
+ * Decode exactly one committed block of at most {@link MAX_FRAME_BYTES} and
+ * return it once its certificate passes {@link verifyCommittedBlock} against
+ * `network` and its payload holds: decoded under the network's chain identifier
+ * and enabled kinds, naming the block's own height and parent, each transaction
+ * signed by its signer.
+ *
+ * Each call is counted under `block`, and its certificate check under
+ * `certificate` (see `measurements`).
+ *
+ * @throws {CerebralError} `invalid_argument`: `details.reason` `bad_block_encoding`
+ *   for bytes the node's decoder refuses, a {@link CertificateRefusalReason} for a
+ *   certificate that fails, `payload_mismatch` for a payload of another height or
+ *   parent, a transaction's reason code with `details.index`, or as
+ *   {@link verifyCommittedBlock} for a network.
+ */
 export function decodeCommittedBlock(bytes: Uint8Array, network: Network): VerifiedBlock {
-  throw notBuilt('decodeCommittedBlock', bytes, network);
+  return measured('block', () => {
+    const checked = checkNetwork(network);
+    return verifiedBlock(decodeExact(bytes, MAX_FRAME_BYTES, 'committed block', readCommittedBlock), checked);
+  });
 }
 
-/** Decode exactly one block sync response of at most {@link MAX_BLOCK_RESPONSE_BYTES} that answers `request`, and verify each of its blocks as {@link decodeCommittedBlock} does. */
+/**
+ * Decode exactly one block sync response of at most {@link MAX_BLOCK_RESPONSE_BYTES}
+ * that answers `request`, and verify each of its blocks as
+ * {@link decodeCommittedBlock} does. The blocks must be the heights the node
+ * serves for the request: from its first height (at least 1), one after
+ * another, none above its last, possibly fewer than asked or none. One block
+ * that fails refuses the whole response.
+ *
+ * A short or empty answer says nothing of where the chain's head is: a node at
+ * its head gives it, and so does a peer that is behind.
+ *
+ * @throws {CerebralError} `invalid_argument`: `details.reason` `response_mismatch`
+ *   with `details.index` for a block at another height, `parent_mismatch` for a
+ *   block whose parent is not the block before it, or as
+ *   {@link decodeCommittedBlock}.
+ */
 export function decodeBlockResponse(bytes: Uint8Array, network: Network, request: BlockRequest): VerifiedBlockResponse {
-  throw notBuilt('decodeBlockResponse', bytes, network, request);
+  return measured('block', () => {
+    const checked = checkNetwork(network);
+    if (request === null || typeof request !== 'object') {
+      throw CerebralError.invalidArgument(
+        'A block response is read with the request it answers, so that a block at another height is refused: pass the request that was sent.',
+      );
+    }
+    const asked = decodeBlockRequest(encodeBlockRequest(request));
+    const blocks = decodeExact(bytes, MAX_BLOCK_RESPONSE_BYTES, 'block response', (r) =>
+      r.seq(MAX_BLOCKS_PER_RESPONSE, MIN_COMMITTED_BLOCK_BYTES, 'block response blocks', () => readCommittedBlock(r)),
+    );
+    checkAnswers(blocks, asked);
+    return { blocks: blocks.map((committed) => verifiedBlock(committed, checked)) };
+  });
 }
 
 /**
@@ -354,14 +416,35 @@ export function encodeCommitEnvelope(certificate: CommitCertificate, sender: Hex
   return w.bytes();
 }
 
-/** The encoding of a committed block: the block, then its certificate. */
+/**
+ * The encoding of a committed block: the block, then its certificate.
+ *
+ * @throws {CerebralError} `invalid_argument` as {@link encodeBlock} and {@link encodeCommitCertificate} do,
+ *   or if it encodes to more than {@link MAX_FRAME_BYTES}.
+ */
 export function encodeCommittedBlock(committed: CommittedBlock): Uint8Array {
-  throw notBuilt('encodeCommittedBlock', committed);
+  const w = new Writer();
+  writeCommittedBlock(w, committed, 'committed');
+  return checkSize(w.bytes(), MAX_FRAME_BYTES, 'committed block');
 }
 
-/** The encoding of a block sync response. */
+/**
+ * The encoding of a block sync response.
+ *
+ * @throws {CerebralError} `invalid_argument` if it holds more than {@link MAX_BLOCKS_PER_RESPONSE}
+ *   blocks, encodes to more than {@link MAX_BLOCK_RESPONSE_BYTES}, or a block is malformed.
+ */
 export function encodeBlockResponse(response: BlockResponse): Uint8Array {
-  throw notBuilt('encodeBlockResponse', response);
+  const { blocks } = response;
+  if (blocks.length > MAX_BLOCKS_PER_RESPONSE) {
+    throw CerebralError.invalidArgument(
+      `A block response holds at most ${MAX_BLOCKS_PER_RESPONSE} blocks; got ${blocks.length}.`,
+    );
+  }
+  const w = new Writer();
+  w.u64(BigInt(blocks.length));
+  blocks.forEach((committed, i) => writeCommittedBlock(w, committed, `response.blocks[${i}]`));
+  return checkSize(w.bytes(), MAX_BLOCK_RESPONSE_BYTES, 'block response');
 }
 
 /**
@@ -483,6 +566,54 @@ function checkRules(rules: PayloadRules): PayloadRules {
   return { chainId: checkChainId(rules.chainId, 'chainId'), enabledKinds: rules.enabledKinds };
 }
 
+/**
+ * The block of `committed` once its certificate passes, with its payload: read
+ * under the network's rules, held to the block's height and parent as the
+ * node's `validate_block` holds it, each transaction signed by its signer (rule
+ * G6). The signatures are a second check of a block's authenticity, apart from
+ * the certificate: a wrong validator set still cannot carry a transaction made
+ * in another account's name.
+ */
+function verifiedBlock(committed: CommittedBlock, network: CheckedNetwork): VerifiedBlock {
+  measured('certificate', () => checkCertificate(committed, network));
+  const { block, certificate } = committed;
+  const payload = decodeBlockPayload(hexToBytes(block.payload), network.rules);
+  if (payload.height !== block.height || payload.parentHash !== block.parent) {
+    const detail = `the payload names height ${payload.height} and parent ${payload.parentHash}, its block height ${block.height} and parent ${block.parent}`;
+    throw refused('payload_mismatch', `The node would refuse this block (payload_mismatch): ${detail}.`, detail);
+  }
+  payload.transactions.forEach((signed, index) => {
+    if (!verifySignedTx(signed)) {
+      throw refusedTransaction('signature_invalid', index, `its signature does not verify for its signer ${signed.tx.signer}`);
+    }
+  });
+  return { block, certificate, payload };
+}
+
+/**
+ * Refuse blocks other than those the node serves for `request`
+ * (`BlockRequest::servable_range` in `crates/cerebral-state/src/sync.rs`): from
+ * `fromHeight` (at least 1), one after another, none above `toHeight`. A node
+ * stops early at its head, at its byte budget and at a gap, but never skips,
+ * repeats or reorders a height. The blocks are one chain besides, as the node
+ * applies them: each one's parent is the hash of the block before it.
+ */
+function checkAnswers(blocks: CommittedBlock[], request: BlockRequest): void {
+  const first = request.fromHeight === 0n ? 1n : request.fromHeight;
+  blocks.forEach(({ block }, index) => {
+    const height = first + BigInt(index);
+    if (block.height !== height || height > request.toHeight) {
+      const detail = `block ${index} is at height ${block.height}, where the answer to heights ${request.fromHeight} to ${request.toHeight} holds height ${height}, if any`;
+      throw refused('response_mismatch', `The block response does not answer its request (response_mismatch): ${detail}. Ask another peer.`, detail, index);
+    }
+    const before = blocks[index - 1];
+    if (before !== undefined && block.parent !== blockHash(before.block)) {
+      const detail = `the parent of block ${index} is not the hash of block ${index - 1}`;
+      throw refused('parent_mismatch', `The blocks of the response are not one chain (parent_mismatch): ${detail}. Ask another peer.`, detail, index);
+    }
+  });
+}
+
 /** The node's `verify_certificate` (`crates/cerebral-state/src/chain.rs`), in its order. */
 function checkCertificate({ block, certificate }: CommittedBlock, network: CheckedNetwork): void {
   const chainId = bytesToHex(fixedBytes(certificate.chainId, DIGEST_BYTES, 'certificate.chainId'));
@@ -586,6 +717,15 @@ function readCertificate(r: Reader): CommitCertificate {
       return { index, signature: bytesToHex(r.ed25519Signature('certificate signature')) };
     }),
   };
+}
+
+function writeCommittedBlock(w: Writer, committed: CommittedBlock, label: string): void {
+  writeBlock(w, committed.block, `${label}.block`);
+  writeCertificate(w, committed.certificate, `${label}.certificate`);
+}
+
+function readCommittedBlock(r: Reader): CommittedBlock {
+  return { block: readBlock(r), certificate: readCertificate(r) };
 }
 
 /** One transaction of a payload's list, which holds no lengths: the kind gives each one's (rules B1 and B2). */

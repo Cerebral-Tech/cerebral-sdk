@@ -1,6 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { decodeCommittedBlock, type Network } from './block.js';
+import {
+  blockHash,
+  decodeCommittedBlock,
+  encodeBlockPayload,
+  encodeCommitEnvelope,
+  encodeCommittedBlock,
+  type BlockPayload,
+  type CommitCertificate,
+  type Network,
+} from './block.js';
 import { DecodeError, Reader, Writer, bytesToHex, hexToBytes } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { networkFromGenesis } from './genesis.js';
@@ -15,6 +24,7 @@ import {
   MAX_NETWORK_NAME_BYTES,
   MAX_REGISTRY_AUTHORITIES,
 } from './node.generated.js';
+import { ed25519PublicKey, ed25519Sign } from './test-helpers.js';
 
 // A fixture made on its first use inside a test, so this file loads before the code it tests exists
 // (the brief's rule 7, tests first); a fixture whose making throws throws again at each use.
@@ -107,17 +117,17 @@ describe('the block readers take a network only from networkFromGenesis (S2)', (
   const network = once(() => networkFromGenesis(hexToBytes(first['genesis_bin_hex'] as string), first['chain_id'] as string));
   const committed = hexToBytes(consensus.vectors.find((v) => v.name === 'committed_block')?.['bytes_hex'] as string);
 
-  it.fails("c2_verifies the node's committed block against the network of its genesis file", () => {
+  it("c2_verifies the node's committed block against the network of its genesis file", () => {
     expect(consensus.chain_id).toBe(first['chain_id']);
     expect(decodeCommittedBlock(committed, network()).block.height).toBeGreaterThan(0n);
   });
 
-  it.fails('c2_refuses the same validators and chain identifier handed over any other way', () => {
+  it('c2_refuses the same validators and chain identifier handed over any other way', () => {
     const copied: Network = { ...network(), validators: [...network().validators] };
     expect(reason(() => decodeCommittedBlock(committed, copied))).toBe('network_not_from_genesis');
   });
 
-  it.fails('c2_cannot be changed after networkFromGenesis returns it: no other chain or validator set enters a network the readers accept', () => {
+  it('c2_cannot be changed after networkFromGenesis returns it: no other chain or validator set enters a network the readers accept', () => {
     const stranger = { id: 'ab'.repeat(32), trust: 1n };
     const writable = network() as unknown as { chainId: string; validators: unknown[]; enabledKinds: number[] };
     expect(() => {
@@ -133,6 +143,23 @@ describe('the block readers take a network only from networkFromGenesis (S2)', (
     expect(() => writable.enabledKinds.push(0x40)).toThrow(TypeError);
     // Control: the network reads the node's committed block as before.
     expect(decodeCommittedBlock(committed, network()).block.height).toBeGreaterThan(0n);
+  });
+
+  it('c2_cs4_reads a block certified on a network that enables both key schemes, as the devnet and the testnet do', () => {
+    const { bin, chainId } = withSchemes([0, 1]);
+    const both = networkFromGenesis(bin, chainId);
+    const payload: BlockPayload = { height: 1n, parentHash: 'aa'.repeat(32), transactions: [], postRoot: 'bb'.repeat(32) };
+    const block = { parent: payload.parentHash, height: 1n, proposerIndex: 0, payload: bytesToHex(encodeBlockPayload(payload)) };
+    const certificate: CommitCertificate = { chainId, height: 1n, view: 0n, digest: blockHash(block), signers: [] };
+    // The build's four validators are the keys of the test seeds 0x11 to 0x14. Three of them sign.
+    const keys = [0x11, 0x12, 0x13, 0x14].map((byte) => new Uint8Array(32).fill(byte)).map((seed) => ({ seed, id: bytesToHex(ed25519PublicKey(seed)) }));
+    keys.sort((a, b) => (a.id < b.id ? -1 : 1));
+    expect(both.validators.map((v) => v.id).sort()).toEqual(keys.map((k) => k.id));
+    certificate.signers = keys.slice(0, 3).map(({ seed, id }, index) => ({
+      index,
+      signature: bytesToHex(ed25519Sign(seed, domainHash('cerebral:envelope:v2', encodeCommitEnvelope(certificate, id)))),
+    }));
+    expect(decodeCommittedBlock(encodeCommittedBlock({ block, certificate }), both)).toEqual({ block, certificate, payload });
   });
 });
 

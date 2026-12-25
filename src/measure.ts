@@ -21,7 +21,9 @@ import { CerebralError } from './errors.js';
 export type MeasuredSource =
   /** A genesis file read by `networkFromGenesis`. */
   | 'genesis'
-  /** A commit certificate checked by `verifyCommittedBlock`. */
+  /** A committed block or a block sync response read, by `decodeCommittedBlock` or `decodeBlockResponse`. */
+  | 'block'
+  /** A commit certificate checked, in either of those reads or by `verifyCommittedBlock`. */
   | 'certificate';
 
 const counts = new Map<string, number>();
@@ -51,7 +53,7 @@ function outcomeOf(error: unknown): string {
 
 /**
  * Every count since the module loaded or the last {@link resetMeasurements},
- * keyed `source:outcome` and sorted by key, for example
+ * keyed `source:outcome` and sorted by key, for example `block:ok`,
  * `certificate:no_quorum` or `genesis:wrong_chain`.
  */
 export function measurements(): Record<string, number> {
