@@ -312,14 +312,14 @@ describe('builders of payments, refunds, reversals and disputes', () => {
 });
 
 describe('builders of debit orders', () => {
-  it.fails.each(vectorsOf(MANDATES))("gives the bytes of the node's vector %s", (_, v) => expectVectorBytes(v));
+  it.each(vectorsOf(MANDATES))("gives the bytes of the node's vector %s", (_, v) => expectVectorBytes(v));
 
-  it.fails("covers with the payments' every kind of the node's vectors, so every kind a network can enable", () => {
+  it("covers with the payments' every kind of the node's vectors, so every kind a network can enable", () => {
     expect([...new Set(VECTORS.map(kindOf))].sort()).toEqual(Object.keys(KINDS).sort());
     expect(answer(() => build('MandateCancel'))).toBe('built');
   });
 
-  it.fails.each([
+  it.each([
     ['mc1', 'MandateCreate', { payee: FROM }, 'self_mandate', 'payee', 'MC1'],
     ['mc2', 'MandateCreate', { capPerPeriod: '0' }, 'zero_amount', 'capPerPeriod', 'MC2'],
     ['mc3', 'MandateCreate', { periodBlocks: 0 }, 'period_out_of_range', 'periodBlocks', 'MC3'],
@@ -332,37 +332,37 @@ describe('builders of debit orders', () => {
     expectRefusal(kind, changed, reason, field, rule);
   });
 
-  it.fails.each([
+  it.each([
     ['mc2_mc3_mc4', 'MandateCreate', { capPerPeriod: '1', periodBlocks: 1, termBlocks: 1 }],
     ['ml3', 'MandateCollect', { amount: '1' }],
   ])('%s_%s of %o is built, the least the rule allows', (_, kind, changed) => {
     expect(answer(() => build(kind, changed))).toBe('built');
   });
 
-  it.fails.each(NO_REFERENCE.filter((kind) => kind in MANDATES))('a %s carries no reference, and refuses one', (kind) => {
+  it.each(NO_REFERENCE.filter((kind) => kind in MANDATES))('a %s carries no reference, and refuses one', (kind) => {
     expectTypeOf<(MandateCreateIntent | MandateCollectIntent)['reference']>().toEqualTypeOf<undefined>();
     expectNoReference(kind, { payee: FROM, capPerPeriod: '0', amount: '0' });
   });
 
-  it.fails("a MandateCreate for a payee no key can sign for is refused, after the node's rules", () => {
+  it("a MandateCreate for a payee no key can sign for is refused, after the node's rules", () => {
     expect(answer(() => build('MandateCreate', { payee: UNSPENDABLE }))).toBe('small_order');
     expect(() => build('MandateCreate', { payee: UNSPENDABLE })).toThrowError(/^payee /);
     expect(answer(() => build('MandateCreate', { payee: UNSPENDABLE, termBlocks: 0 }))).toBe('term_out_of_range');
   });
 
-  it.fails.each(Object.keys(MANDATES))('a %s holds the fields every kind shares, each in its form', expectSharedFields);
+  it.each(Object.keys(MANDATES))('a %s holds the fields every kind shares, each in its form', expectSharedFields);
 
-  it.fails.each([
+  it.each([
     ['MandateCreate', 'capPerPeriod'],
     ['MandateCollect', 'amount'],
   ])('a %s takes %s as a decimal string', expectAmount);
 
-  it.fails.each([
+  it.each([
     ['MandateCreate', 'periodBlocks'],
     ['MandateCreate', 'termBlocks'],
   ])('a %s takes %s as a count', expectCount);
 
-  it.fails.each([
+  it.each([
     ['MandateCreate', 'payee'],
     ['MandateCollect', 'mandateId'],
     ['MandateCancel', 'mandateId'],
@@ -370,7 +370,7 @@ describe('builders of debit orders', () => {
 });
 
 describe('the reserved kinds', () => {
-  it.fails.each([
+  it.each([
     ['IdentityAttest', buildIdentityAttest, { subject: TO, commitment: REPRODUCED, expiresAt: 9 }],
     ['NameRegister', buildNameRegister, { name: 'john-smith' }],
   ] as Array<[string, Kind['builder'], Changes]>)(
@@ -392,11 +392,11 @@ describe('the check before signing, of a transaction however it was made', () =>
     return { ...tx, body: { ...tx.body, ...changed } as TxBody };
   };
 
-  it.fails.each(Object.keys(KINDS))('passes the %s its builder makes', (kind) => {
+  it.each(Object.keys(KINDS))('passes the %s its builder makes', (kind) => {
     expect(checkBeforeSigning(build(kind))).toBeUndefined();
   });
 
-  it.fails.each([
+  it.each([
     ['InstantPayment', 'to'],
     ['Refund', 'to'],
     ['ProtectedPayment', 'to'],
@@ -407,23 +407,23 @@ describe('the check before signing, of a transaction however it was made', () =>
     expect(() => checkBeforeSigning(tx)).toThrowError(new RegExp(`^${field} `));
   });
 
-  it.fails.each(NO_REFERENCE)('refuses a %s that carries a reference', (kind) => {
+  it.each(NO_REFERENCE)('refuses a %s that carries a reference', (kind) => {
     expect(answer(() => checkBeforeSigning(byHand(kind, { reference: REPRODUCED })))).toBe('reference_not_zero');
   });
 
-  it.fails.each(['InstantPayment', 'Refund'])('pd3_refuses a %s whose reference is text, and passes one another process may have made', (kind) => {
+  it.each(['InstantPayment', 'Refund'])('pd3_refuses a %s whose reference is text, and passes one another process may have made', (kind) => {
     expect(answer(() => checkBeforeSigning(byHand(kind, { reference: NAME_AS_TEXT })))).toBe('not_opaque');
     expect(answer(() => checkBeforeSigning(byHand(kind, { reference: REPRODUCED })))).toBe('built');
   });
 
-  it.fails.each([
+  it.each([
     ['IdentityAttest', { type: 'IdentityAttest', subject: TO, commitment: REPRODUCED, expiresAt: 9n }],
     ['NameRegister', { type: 'NameRegister', name: '61'.repeat(32) }],
   ] as Array<[string, TxBody]>)('g3_h4_refuses a %s, as its builder does', (_, body) => {
     expect(answer(() => checkBeforeSigning({ ...build('InstantPayment'), body }))).toBe('kind_not_enabled');
   });
 
-  it.fails('refuses a kind it does not know, without repeating its name', () => {
+  it('refuses a kind it does not know, without repeating its name', () => {
     const tx = { ...build('InstantPayment'), body: { type: 'JohnSmith' } as unknown as TxBody };
     expect(answer(() => checkBeforeSigning(tx))).toMatch(/^body\.type must name a transaction kind/);
     expect(() => checkBeforeSigning(tx)).not.toThrowError(/John/);

@@ -1,6 +1,6 @@
 /**
- * Builders of the transaction kinds of cerebral-node ADR-011 (build step 6) that
- * pay, give back and settle, one for each kind.
+ * Builders of the transaction kinds of cerebral-node ADR-011 (build step 6),
+ * one for each kind.
  *
  * A builder checks an app's values and returns the unsigned {@link Transaction}
  * of its kind for a chain. `encodeTransaction` gives the bytes a signer signs
@@ -16,6 +16,11 @@
  * | `InstantPayment`, `Refund`, `ProtectedPayment` | `amount` of 0 | IP1, RF1, PP1 | `zero_amount` |
  * | `InstantPayment`, `Refund`, `ProtectedPayment` | `to` equal to `from` | IP2, RF1, PP2 | `self_payment` |
  * | `ProtectedPayment` | `windowBlocks` of 0 | PP4 | `window_out_of_range` |
+ * | `MandateCreate` | `payee` equal to `from` | MC1 | `self_mandate` |
+ * | `MandateCreate` | `capPerPeriod` of 0 | MC2 | `zero_amount` |
+ * | `MandateCreate` | `periodBlocks` of 0 | MC3 | `period_out_of_range` |
+ * | `MandateCreate` | `termBlocks` of 0 | MC4 | `term_out_of_range` |
+ * | `MandateCollect` | `amount` of 0 | ML3 | `zero_amount` |
  *
  * A rule that reads the chain, such as a balance, a held payment or a limit of
  * the genesis file, stays the node's to judge, as the signature does.
@@ -29,6 +34,9 @@
  *   `saltedReference(text)` made it in this process (rule PD3). Any other is
  *   refused, as `not_opaque` when it reads as text or as a padded value and as
  *   `reference_not_made` otherwise: it may be the hash of a personal value.
+ *
+ * `IdentityAttest` and `NameRegister` are reserved: their builders refuse every
+ * call, as every network refuses the kinds (rule G3, `kind_not_enabled`).
  */
 
 import { CerebralError, CerebralErrorCode } from './errors.js';
@@ -221,21 +229,32 @@ export function buildDisputeResolve(chainId: ChainId, intent: DisputeResolveInte
   }));
 }
 
-// Stubs for the cases of queue row A11's slice 9: its code replaces them.
-
 /** Build a `MandateCreate` (0x20), by which a payer lets a payee collect. */
-export function buildMandateCreate(_chainId: ChainId, _intent: MandateCreateIntent): Transaction {
-  throw new Error('A11: buildMandateCreate is not built yet');
+export function buildMandateCreate(chainId: ChainId, intent: MandateCreateIntent): Transaction {
+  return build(chainId, intent, (from) => {
+    const reference = noReference(intent.reference);
+    const payee = otherThan(from, parseHex32(intent.payee, 'payee'), 'payee', 'MC1');
+    const capPerPeriod = aboveZero(parseAmount(intent.capPerPeriod, 'capPerPeriod'), 'capPerPeriod', 'MC2');
+    const periodBlocks = aboveZero(parseU64(intent.periodBlocks, 'periodBlocks'), 'periodBlocks', 'MC3');
+    const termBlocks = aboveZero(parseU64(intent.termBlocks, 'termBlocks'), 'termBlocks', 'MC4');
+    checkReceivingAddress(payee, 'payee');
+    return { type: 'MandateCreate', payee, capPerPeriod, periodBlocks, termBlocks, reference };
+  });
 }
 
 /** Build a `MandateCollect` (0x21), by which the payee of a mandate collects. */
-export function buildMandateCollect(_chainId: ChainId, _intent: MandateCollectIntent): Transaction {
-  throw new Error('A11: buildMandateCollect is not built yet');
+export function buildMandateCollect(chainId: ChainId, intent: MandateCollectIntent): Transaction {
+  return build(chainId, intent, () => {
+    const reference = noReference(intent.reference);
+    const mandateId = parseHex32(intent.mandateId, 'mandateId');
+    const amount = aboveZero(parseAmount(intent.amount, 'amount'), 'amount', 'ML3');
+    return { type: 'MandateCollect', mandateId, amount, reference };
+  });
 }
 
 /** Build a `MandateCancel` (0x22), by which the payer of a mandate ends it. */
-export function buildMandateCancel(_chainId: ChainId, _intent: MandateCancelIntent): Transaction {
-  throw new Error('A11: buildMandateCancel is not built yet');
+export function buildMandateCancel(chainId: ChainId, intent: MandateCancelIntent): Transaction {
+  return build(chainId, intent, () => ({ type: 'MandateCancel', mandateId: parseHex32(intent.mandateId, 'mandateId') }));
 }
 
 /**
@@ -244,8 +263,10 @@ export function buildMandateCancel(_chainId: ChainId, _intent: MandateCancelInte
  * issuer's commitment from a hash of personal data, so the SDK builds no
  * attestation until the kind's design settles what it may hold.
  */
-export function buildIdentityAttest(_chainId: ChainId, _intent: IdentityAttestIntent): Transaction {
-  throw new Error('A11: buildIdentityAttest is not built yet');
+export function buildIdentityAttest(chainId: ChainId, intent: IdentityAttestIntent): Transaction {
+  return build(chainId, intent, () => {
+    throw reserved('IdentityAttest');
+  });
 }
 
 /**
@@ -254,8 +275,10 @@ export function buildIdentityAttest(_chainId: ChainId, _intent: IdentityAttestIn
  * user can fill with a legal name or an identity number, so the SDK builds no
  * registration until the kind's design settles what it may hold.
  */
-export function buildNameRegister(_chainId: ChainId, _intent: NameRegisterIntent): Transaction {
-  throw new Error('A11: buildNameRegister is not built yet');
+export function buildNameRegister(chainId: ChainId, intent: NameRegisterIntent): Transaction {
+  return build(chainId, intent, () => {
+    throw reserved('NameRegister');
+  });
 }
 
 /**
@@ -268,8 +291,38 @@ export function buildNameRegister(_chainId: ChainId, _intent: NameRegisterIntent
  *
  * @throws {CerebralError} `invalid_argument`, with the builders' `details.reason`.
  */
-export function checkBeforeSigning(_tx: Transaction): void {
-  throw new Error('A11: checkBeforeSigning is not built yet');
+export function checkBeforeSigning({ body }: Transaction): void {
+  // Each kind names its receiver and its reference here: a kind added to TxBody without a case does not compile.
+  switch (body.type) {
+    case 'InstantPayment':
+    case 'Refund':
+      checkReceivingAddress(body.to, 'to');
+      checkOpaqueReference(body.reference);
+      return;
+    case 'ProtectedPayment':
+      checkReceivingAddress(body.to, 'to');
+      noReference(body.reference);
+      return;
+    case 'MandateCreate':
+      checkReceivingAddress(body.payee, 'payee');
+      noReference(body.reference);
+      return;
+    case 'ReversalRequest':
+    case 'ReversalRefuse':
+    case 'DisputeResolve':
+    case 'MandateCollect':
+      noReference(body.reference);
+      return;
+    case 'ReversalAccept':
+    case 'MandateCancel':
+      return;
+    case 'IdentityAttest':
+    case 'NameRegister':
+      throw reserved(body.type);
+    default:
+      body satisfies never;
+      throw CerebralError.invalidArgument('body.type must name a transaction kind.');
+  }
 }
 
 /** Check the fields every kind shares, then make the body, and count the outcome. */
@@ -322,6 +375,10 @@ function madeReference(given: Hex | undefined): Hex {
     );
   }
   return reference;
+}
+
+function reserved(kind: 'IdentityAttest' | 'NameRegister'): CerebralError {
+  return refusal('kind_not_enabled', `${kind} is reserved: every network refuses it, and the SDK neither builds nor signs one.`);
 }
 
 function refusal(reason: string, message: string): CerebralError {
