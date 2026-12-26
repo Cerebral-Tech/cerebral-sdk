@@ -2,8 +2,8 @@
   "schema_version": 1,
   "repo": "cerebral-sdk",
   "pr": 11,
-  "round": 2,
-  "reviewed_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
+  "round": 3,
+  "reviewed_head": "297534f719136b0bba18be7fa01e4bc056cb6eb7",
   "findings": [
     {
       "id": "F1",
@@ -12,15 +12,15 @@
       "path": ".github/workflows",
       "line": null,
       "summary": "No result of the repository's ci or lint workflow is shown on head 547733d: checks.txt lists only the attached slice1_checks.txt, so acceptance.md item 3 is not shown met, and the description's Checks section says both workflows run on this pull request.",
-      "status": "open",
+      "status": "closed",
       "opened_round": 1,
       "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
-      "closed_head": null,
+      "closed_head": "6b8028ee699ff26c22bd72def79d344aacedad27",
       "issue": null,
       "raised_by": [
         "primary"
       ],
-      "note": "checks.txt for head 8d20c6b, the pushed head under review, again lists one entry, attached: slice1_checks.txt in bucket pass, and no ci or lint result in any bucket, as at 547733d. The reply says both workflows run on this pull request once it is pushed, and the description's Checks section still says they run on every pull request, this one's too, but neither shows at this head, so no green result of either is in evidence and acceptance.md item 3 is still not shown met. Their absence at two pushed heads fits workflows that never started for this pull request (for example, triggers that leave out a base of row/A11) as well as a collection that omits them; this review cannot tell which, since it runs nothing and .github/workflows is not in its folder. The other close path is not met either: the provisional ruling on the checks the row's slices merge on, which the description's Decisions section names, is not in decisions.md as given to this review, and the Checks section is not corrected to what ran. Still missing: a green ci and lint result on this pull request at its head, or that ruling in the decisions log with the Checks section stating what ran."
+      "note": "The ci run https://github.com/Cerebral-Tech/cerebral-sdk/actions/runs/48564108394 and the lint run https://github.com/Cerebral-Tech/cerebral-sdk/actions/runs/48564108264 ran on cerebral-sdk#11 at this commit, its merged head, and passed."
     },
     {
       "id": "F2",
@@ -29,15 +29,15 @@
       "path": "src/block.ts",
       "line": 1,
       "summary": "The six decisions the description names for this slice, two of them provisional rulings for the founder, are not in the decisions log this review reads, which holds no row dated 2026-12-09, so acceptance.md item 5 is not shown met before this slice merges.",
-      "status": "open",
+      "status": "closed",
       "opened_round": 1,
       "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
-      "closed_head": null,
+      "closed_head": "6b8028ee699ff26c22bd72def79d344aacedad27",
       "issue": null,
       "raised_by": [
         "primary"
       ],
-      "note": "decisions.md as given to this review still holds no row dated 2026-12-09, nor any dated 2026-12-10, while the description's Decisions section now names seven decisions of this slice: the six of 9 December, which the reply places in cerebral-collab#84, and one added this round, the provisional ruling of 10 December on the block sync answer rule, whose source the new comment at src/block.test.ts lines 456 to 458 names, placed in cerebral-collab#85. The reply says both pull requests merge into holiday before this slice merges into row/A11; that is this finding's close path, not a fix at this head, and neither has reached the log this review reads, so acceptance.md item 5 is still not shown met. Still missing: every decision the description names, the ruling of 10 December included, recorded in the decisions log through the merge of cerebral-collab#84 and cerebral-collab#85 before this slice merges; this finding closes only when the log holds all seven."
+      "note": "cerebral-collab#84 merged at 14:19:35 UTC and cerebral-collab#85 at 14:34:13 UTC on 2026-12-10, before cerebral-sdk#11 merged at 14:40:47 UTC, and cerebral-collab context/handoffs/holiday-branch-2026-12/decisions.md on holiday holds the seven decisions."
     },
     {
       "id": "F3",
@@ -114,15 +114,15 @@
       "path": "src/block.test.ts",
       "line": 440,
       "summary": "decodeBlockResponse is held here to a block sync answer rule that restates what the node serves for a request, tested only on answers the SDK builds: a second definition of a node rule that no D row and no provisional ruling covers.",
-      "status": "open",
+      "status": "closed",
       "opened_round": 1,
       "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
-      "closed_head": null,
+      "closed_head": "6b8028ee699ff26c22bd72def79d344aacedad27",
       "issue": null,
       "raised_by": [
         "primary"
       ],
-      "note": "The diff adds at src/block.test.ts lines 456 to 458 a comment naming the node's BlockRequest::servable_range in crates/cerebral-state/src/sync.rs as the source of the answer rule; that shows where the rule comes from, but the comment states the rule once more by hand (the node's limit of 64 blocks typed as a literal, and no node commit named), so the case, now at line 459, still holds decodeBlockResponse to a statement that is neither imported nor generated, and no case reads a node vector that pairs a request with the heights the node serves for it. The description (replies.md lines 243 and 260) places a provisional ruling for the founder on this second statement in cerebral-collab#85, but the decisions log this review reads, decisions.md, holds no row of 9 or 10 December, and no row of it, lines 56 and 76 among them, is a needs-juan ruling that reaches the answer rule, so this part of G7 still deviates without record. Still missing: that ruling in the decisions log, through the merge of cerebral-collab#85 that the description places before this slice merges (replies.md line 248), or such a node vector read by a case of decodeBlockResponse."
+      "note": "Closed as the finding asks: the decision of 2026-12-10 on the block sync answer rule is a row of cerebral-collab context/handoffs/holiday-branch-2026-12/decisions.md, which cerebral-collab#85 brought."
     },
     {
       "id": "F8",
@@ -131,15 +131,15 @@
       "path": "src/block.test.ts",
       "line": 76,
       "summary": "The quorum cases run only on networks written straight into GENESIS_NETWORKS with number trusts; the bigint trusts every network from networkFromGenesis carries meet the check in one pass case alone, so a later fix to the check is not held at its contract for the input it gets in an app.",
-      "status": "open",
+      "status": "closed",
       "opened_round": 1,
       "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
-      "closed_head": null,
+      "closed_head": "6b8028ee699ff26c22bd72def79d344aacedad27",
       "issue": null,
       "raised_by": [
         "primary"
       ],
-      "note": "The trust half of the round 1 fix is met: network() at src/block.test.ts lines 76 to 77 now takes bigint trusts with a default of 1n, the quorum cases at lines 318, 322 and 331 pass bigint trusts, lines 334 to 339 add the strict bound at 2^60 and one unit over it, and src/block.ts line 91 types trust as bigint alone, so a later fix that differs at the bound or in the count rule on the type an app's networks carry now fails a case. Still missing is the other half that fix asked for: the helper's comment, which ends at line 75, is unchanged since 547733d (this round's first hunk of the file changes lines 76 and 77 only); it says these networks stand in for ones networkFromGenesis read, but it does not name the write into GENESIS_NETWORKS at line 78 as a test seam or say why the cases bypass networkFromGenesis, so a redesign of how the readers hold a network's provenance still meets that write unmarked. A sentence or two in that comment closes it; traced by reading the diff, nothing was run."
+      "note": "src/block.test.ts line 75 names the write into GENESIS_NETWORKS as a test seam, and the lines after it say why the cases bypass networkFromGenesis."
     },
     {
       "id": "F9",
@@ -148,15 +148,15 @@
       "path": "src/node.generated.ts",
       "line": 1,
       "summary": "The header calls this file generated by scripts/refresh-vectors.sh and says to run that script rather than edit it, but at this head the script does not write the file and no running case checks its values, so a maintainer can neither regenerate nor verify it here.",
-      "status": "open",
+      "status": "closed",
       "opened_round": 1,
       "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
-      "closed_head": null,
+      "closed_head": "e0c0b604b79f00eca15286d4c830b3873207b2d0",
       "issue": "https://github.com/Cerebral-Tech/cerebral-sdk/issues/9",
       "raised_by": [
         "primary"
       ],
-      "note": "This round's diff does not touch src/node.generated.ts, so its header at lines 1 to 2 still names scripts/refresh-vectors.sh as the file's generator while that script does not write it at this head, and every case that reads its values is still marked it.fails; the file can be regenerated and checked only once the row's vectors slice brings the script that writes it and a check that runs, the slice the description's Review section says #9 carries. The issue's own text was not read in this review."
+      "note": "scripts/refresh-vectors.sh writes src/node.generated.ts (line 282) and its --check compares it with the node, so the header is true."
     },
     {
       "id": "F10",
@@ -165,15 +165,15 @@
       "path": "src/genesis.test.ts",
       "line": 163,
       "summary": "The case added at line 163 is named to refuse a missing chain identifier before reading the file, yet every call passes valid genesis bytes, so a reader that decodes the file first and refuses afterwards passes it and the stated order is not held.",
-      "status": "open",
+      "status": "closed",
       "opened_round": 2,
       "opened_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
-      "closed_head": null,
+      "closed_head": "6b8028ee699ff26c22bd72def79d344aacedad27",
       "issue": null,
       "raised_by": [
         "primary"
       ],
-      "note": "Lines 164 to 168 loop over undefined, null and an empty string with bin, the genesis file that the control at line 170 reads under its own identifier, and assert the code InvalidArgument and a message that starts with chainId. On those valid bytes a reader that checks the identifier first and one that decodes and hashes the whole file before refusing give the same code and message, so a later change that moves the check after decoding fails no case although the name says the check comes first. The twin case this round adds for block responses holds its order: src/block.test.ts line 482 adds new Uint8Array([0xff]) to its inputs, so a reader that read those bytes first would refuse with the encoding's message and fail the match at line 490. The stub at this head throws for every call, so the gap is in what the case holds for the row's code, not in code. Either add bytes the genesis decoder refuses to the loop, as the twin does, or take before reading it out of the name. Traced by reading the diff; nothing was run."
+      "note": "src/genesis.test.ts line 166 also hands the reader bytes that the genesis decoder refuses."
     }
   ],
   "tier": 2

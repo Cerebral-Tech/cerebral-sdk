@@ -43,17 +43,19 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 
 ## Checks
 
-Last run on 2026-12-01 against branch `atticus/sdk-codec-v2` (codec v2 of cerebral-node ADR-010 and ADR-011). `.github/workflows/ci.yml` runs the first four rows; `lint.yml` runs shellcheck and actionlint.
+Last run on 2026-12-26, at the last slice of queue row A11 (codec v2, `docs/plans/a11-sdk-builders.md`). `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The last three run by hand.
 
-| Check | Command | Result on 2026-12-01 |
+| Check | Command | Result on 2026-12-26 |
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 175 tests in 7 files, golden vectors included |
+| Tests | `npm test` | pass, 514 tests in 12 files, golden vectors included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
-| Shell lint | `shellcheck -x scripts/refresh-vectors.sh` | pass |
+| Shell lint | `shellcheck -x scripts/*.sh` | pass |
 | Vectors | `scripts/refresh-vectors.sh --check <cerebral-node checkout>` | pass at the commit in `vectors/SOURCE` |
+| Devnet | `npm run test:devnet -- <cerebral-node checkout>` | pass at the same commit |
+| Measure | `npm run bench` | the time the checks take on the machine it runs on |
 
 There is no app to boot: the SDK needs an enclave on the device, which is not built yet. `examples/fintech-sample-app/` shows the intended use. `scripts/devnet-test.sh <cerebral-node checkout>` plays the enclave's part and tests the built package against a devnet, which no CI job does.
 

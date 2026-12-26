@@ -404,6 +404,7 @@ A React Native starter lives under [`examples/fintech-sample-app/`](./examples/f
 npm run build        # dual CJS + ESM build via tsup
 npm run typecheck    # tsc, over src/ and scripts/
 npm run test         # vitest, including the golden vectors
+npm run bench        # the time the checks take on this machine
 npm run test:devnet -- <cerebral-node checkout>                  # the built package against a devnet
 scripts/refresh-vectors.sh <cerebral-node checkout> [<commit>]   # re-vendor the vectors
 scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the commit in vectors/SOURCE

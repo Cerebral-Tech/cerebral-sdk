@@ -35,6 +35,7 @@
     "test:watch": "vitest",
     "test:devnet": "scripts/devnet-test.sh",
     "typecheck": "tsc --noEmit && tsc -p scripts",
+    "bench": "tsup --no-config --silent --format esm --out-dir .bench scripts/bench-checks.ts && node .bench/bench-checks.js",
     "clean": "rm -rf dist"
   },
   "devDependencies": {
