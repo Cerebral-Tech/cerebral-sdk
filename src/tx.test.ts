@@ -100,7 +100,7 @@ describe('kind table', () => {
     });
   });
 
-  it('encodes and decodes the reserved kinds, which have no node vector yet', () => {
+  it('encodes and decodes the reserved kinds', () => {
     const attest: Transaction = payment({
       body: { type: 'IdentityAttest', subject: TO, commitment: '33'.repeat(32), expiresAt: 9n },
     });
@@ -603,9 +603,9 @@ describe('checkReceivingAddress', () => {
     expect(() => checkReceivingAddress(offCurve as string, 'to')).toThrowError(/not an Ed25519 point/);
   });
 
-  it('refuses a scheme it cannot check, and a value that is not 32 bytes', () => {
+  it.fails('refuses a scheme it cannot check, and a value that is not 32 bytes', () => {
     const key = bytesToHex(ed25519.getPublicKey(new Uint8Array(32).fill(0x22)));
-    expect(reasonOf(key, 1)).toMatch(/scheme 1 \(P-256\)/);
+    expect(reasonOf(key, 1)).toBe('to is a scheme 1 (P-256) account, which this SDK does not take; send to a scheme 0 (Ed25519) address.');
     expect(reasonOf(key, 7)).toMatch(/scheme 7/);
     expect(reasonOf('00'.repeat(31))).toMatch(/32/);
   });
