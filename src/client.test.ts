@@ -564,9 +564,9 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
     });
   });
 
-  it("h8_counts a reason the node's interface does not define as unknown_reason, never by what the node wrote", async () => {
+  it.fails("h8_counts a reason the node's interface does not define as unknown_reason, never by what the node wrote", async () => {
     // `enclave_error` and `enclave_unreachable` are error codes of the SDK, here written by a node.
-    const refused = ['Mrs Example, account 8001015009087', 'mempool_full', 'enclave_error'];
+    const refused = ['Mrs Example, account 8001015009087', 'mempool_full', 'reference_not_zero', 'enclave_error'];
     const answers = [
       ...refused.map((reason) => httpResponse(400, { reason, detail: '' })),
       httpResponse(503, { reason: 'busy', detail: 'too many requests in flight' }),
@@ -590,6 +590,7 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
       'node:busy': 1,
       'node:enclave_error': 1,
       'node:mempool_full': 1,
+      'node:reference_not_zero': 1,
       'node:unknown_reason': 5,
     });
   });

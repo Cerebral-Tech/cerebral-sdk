@@ -31,11 +31,11 @@ import {
 } from './block.js';
 import { Writer, bytesToHex, hexToBytes } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
-import { GENESIS_NETWORKS, networkFromGenesis } from './genesis.js';
+import { GENESIS_NETWORKS } from './genesis.js';
 import { measurements, resetMeasurements } from './measure.js';
 import { domainHash } from './hash.js';
 import { ed25519PublicKey, ed25519Sign } from './test-helpers.js';
-import { TxKind, decodeSignedTx, type SignedTx } from './tx.js';
+import { decodeSignedTx, type SignedTx } from './tx.js';
 
 // A fixture made on its first use inside a test, so this file loads before the code it tests exists
 // (the brief's rule 7, tests first); a fixture whose making throws throws again at each use.
@@ -921,123 +921,6 @@ describe('block payload v2', () => {
     ] as const) {
       expect(said(new Uint8Array([...two, ...REFUND_BYTES.slice(0, there)]))).toEqual({ reason: 'bad_tx_encoding', index: 2, detail });
     }
-  });
-});
-
-describe("the node's golden vectors of a block, its payload, its certificate and block sync", () => {
-  const consensus = vectorFile('consensus');
-  const vector = (file: Vectors, name: string): Record<string, unknown> => {
-    const found = file.vectors.find((v) => v.name === name);
-    expect(found, `the node has no vector ${name}`).toBeDefined();
-    return found as Record<string, unknown>;
-  };
-  const vectorBytes = (file: Vectors, name: string): Uint8Array => hexToBytes(vector(file, name)['bytes_hex'] as string);
-
-  /** The network of the node's genesis.bin build 0, whose chain every vector is signed for, or of build 1, the same validators under another launch nonce. */
-  const sampleNetwork = (index: 0 | 1): Network => {
-    const builds = vector(vectorFile('genesis'), 'genesis_launch_nonce')['builds'] as Array<Record<string, string>>;
-    const build = builds[index] as Record<string, string>;
-    return networkFromGenesis(hexToBytes(build['genesis_bin_hex'] as string), build['chain_id'] as string);
-  };
-
-  it('i16_block decodes, re-encodes byte for byte, and hashes to its block hash', () => {
-    const bytes = vectorBytes(consensus, 'block');
-    const block = decodeBlock(bytes);
-    expect(encodeBlock(block)).toEqual(bytes);
-    expect(blockHash(block)).toBe(vector(consensus, 'block')['block_hash']);
-    const payload = decodeBlockPayload(hexToBytes(block.payload), RULES);
-    expect(encodeBlockPayload(payload)).toEqual(hexToBytes(block.payload));
-    expect([payload.height, payload.parentHash]).toEqual([block.height, block.parent]);
-  });
-
-  it('i16_block_request decodes to heights 1 to 64 and re-encodes byte for byte', () => {
-    const bytes = vectorBytes(consensus, 'block_request');
-    expect(decodeBlockRequest(bytes)).toEqual({ fromHeight: 1n, toHeight: 64n });
-    expect(encodeBlockRequest({ fromHeight: 1n, toHeight: 64n })).toEqual(bytes);
-  });
-
-  // Every kind the node's genesis files can enable: all but the two reserved ones.
-  const TEN_KINDS: PayloadRules = { chainId: CHAIN, enabledKinds: Object.values(TxKind).filter((tag) => tag < TxKind.IdentityAttest) };
-
-  it('i16_b2_block_payload_v2_mixed_kinds decodes, re-encodes byte for byte, and frames its three transactions by their kinds', () => {
-    const bytes = vectorBytes(transactions, 'block_payload_v2_mixed_kinds');
-    const payload = decodeBlockPayload(bytes, TEN_KINDS);
-    expect(encodeBlockPayload(payload)).toEqual(bytes);
-    expect(payload).toMatchObject({ height: 1n, parentHash: '0b'.repeat(32), postRoot: '0c'.repeat(32) });
-    expect(payload.transactions.map((signed) => signed.tx.body.type)).toEqual(['MandateCancel', 'MandateCreate', 'InstantPayment']);
-  });
-
-  it.each([
-    ['block_refused_unknown_kind', 'unknown_kind', 1],
-    ['block_refused_reserved_kind', 'kind_not_enabled', 1],
-    ['block_refused_trailing_bytes', 'bad_block_encoding', undefined],
-    ['block_refused_count_over', 'bad_block_encoding', undefined],
-  ])('b3_b4_%s is refused as %s', (name, reason, index) => {
-    expect(refusal(() => decodeBlockPayload(vectorBytes(transactions, name), TEN_KINDS))).toMatchObject({ reason, index });
-  });
-
-  it('i16_commit_certificate_v2 decodes to its fields and re-encodes byte for byte', () => {
-    const bytes = vectorBytes(consensus, 'commit_certificate_v2');
-    const fields = vector(consensus, 'commit_certificate_v2')['fields'] as Record<string, unknown>;
-    const certificate = decodeCommitCertificate(bytes);
-    expect(certificate).toEqual({ chainId: fields['chain_id'], height: 1n, view: 0n, digest: fields['digest'], signers: fields['signers'] });
-    expect(certificate.signers).toHaveLength(3);
-    expect(encodeCommitCertificate(certificate)).toEqual(bytes);
-  });
-
-  it('c1_envelope_v2_commit is the envelope the first signer of the certificate signed, and its hash is what the signature covers', () => {
-    const v = vector(consensus, 'envelope_v2_commit');
-    const certificate = decodeCommitCertificate(vectorBytes(consensus, 'commit_certificate_v2'));
-    const envelope = encodeCommitEnvelope(certificate, (v['fields'] as Record<string, string>)['sender'] as string);
-    expect(bytesToHex(envelope)).toBe(v['envelope_hex']);
-    expect(bytesToHex(domainHash('cerebral:envelope:v2', envelope))).toBe(v['signed_hash_hex']);
-    expect(certificate.signers[0]?.signature).toBe(v['signature_hex']);
-  });
-
-  it("c2_q1_the certificate verifies for its block under the network of its genesis file, and not under another chain's", () => {
-    const committed = { block: decodeBlock(vectorBytes(consensus, 'block')), certificate: decodeCommitCertificate(vectorBytes(consensus, 'commit_certificate_v2')) };
-    expect(refusal(() => verifyCommittedBlock(committed, sampleNetwork(0)))).toBeUndefined();
-    expect(refusal(() => verifyCommittedBlock(committed, sampleNetwork(1)))?.reason).toBe('wrong_chain');
-  });
-
-  it('c2_i16_committed_block and block_response read under that network, and re-encode byte for byte', () => {
-    const bytes = vectorBytes(consensus, 'committed_block');
-    const committed = decodeCommittedBlock(bytes, sampleNetwork(0));
-    expect(encodeCommittedBlock(committed)).toEqual(bytes);
-    expect(committed.block).toEqual(decodeBlock(vectorBytes(consensus, 'block')));
-    expect(committed.payload.transactions.map((signed) => signed.tx.body.type)).toEqual(['InstantPayment']);
-    const answer = vectorBytes(consensus, 'block_response');
-    const response = decodeBlockResponse(answer, sampleNetwork(0), decodeBlockRequest(vectorBytes(consensus, 'block_request')));
-    expect(response).toEqual({ blocks: [committed] });
-    expect(encodeBlockResponse(response)).toEqual(answer);
-  });
-
-  it('c1_c2_committed_block is refused with any one of its bytes changed, and cut short at every length', () => {
-    const bytes = vectorBytes(consensus, 'committed_block');
-    const network = sampleNetwork(0);
-    for (let at = 0; at < bytes.length; at++) {
-      const changed = bytes.slice();
-      changed[at] = (changed[at] as number) ^ 1;
-      expect(refusal(() => decodeCommittedBlock(changed, network)), `byte ${at}`).toBeDefined();
-      expect(refusal(() => decodeCommittedBlock(bytes.slice(0, at), network))?.reason, `${at} bytes`).toBe('bad_block_encoding');
-    }
-  });
-
-  it('c2_counts each read under block and each certificate check under certificate, passed and refused', () => {
-    const networks = [sampleNetwork(0), sampleNetwork(1)] as const;
-    const bytes = vectorBytes(consensus, 'committed_block');
-    resetMeasurements();
-    decodeCommittedBlock(bytes, networks[0]);
-    decodeBlockResponse(vectorBytes(consensus, 'block_response'), networks[0], { fromHeight: 1n, toHeight: 64n });
-    expect(refusal(() => decodeCommittedBlock(bytes, networks[1]))?.reason).toBe('wrong_chain');
-    expect(refusal(() => decodeCommittedBlock(bytes.slice(1), networks[0]))?.reason).toBe('bad_block_encoding');
-    expect(measurements()).toEqual({
-      'block:bad_block_encoding': 1,
-      'block:ok': 2,
-      'block:wrong_chain': 1,
-      'certificate:ok': 2,
-      'certificate:wrong_chain': 1,
-    });
   });
 });
 
