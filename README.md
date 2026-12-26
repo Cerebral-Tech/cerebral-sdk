@@ -402,11 +402,21 @@ A React Native starter lives under [`examples/fintech-sample-app/`](./examples/f
 
 ```bash
 npm run build        # dual CJS + ESM build via tsup
-npm run typecheck    # tsc --noEmit
+npm run typecheck    # tsc, over src/ and scripts/
 npm run test         # vitest, including the golden vectors
+npm run test:devnet -- <cerebral-node checkout>                  # the built package against a devnet
 scripts/refresh-vectors.sh <cerebral-node checkout> [<commit>]   # re-vendor the vectors
 scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the commit in vectors/SOURCE
 ```
+
+`test:devnet` starts a devnet with the checkout's `scripts/devnet.sh`, on ports
+of its own, and stops it again. Two accounts that its faucet funds send a
+transaction of every kind but the arbiter's and the reserved ones through the
+package, and the node's record of each is held to what was asked. The devnet's
+programs are built with cargo, or taken from the folder that `DEVNET_BIN` names.
+The test needs Node 22.18 or later (of version 23, 23.6 or later), which runs
+its TypeScript as it is.
+CI does not run it.
 
 ## License
 

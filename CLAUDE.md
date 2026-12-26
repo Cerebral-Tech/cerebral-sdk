@@ -27,7 +27,7 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 - TypeScript 5.x in strict mode.
 - Dual CJS + ESM build via `tsup`.
 - Tests: `vitest`.
-- Type-check: `tsc --noEmit`.
+- Type-check: `tsc --noEmit`, for `src/` and for `scripts/`.
 
 ## GitHub
 
@@ -55,7 +55,7 @@ Last run on 2026-12-01 against branch `atticus/sdk-codec-v2` (codec v2 of cerebr
 | Shell lint | `shellcheck -x scripts/refresh-vectors.sh` | pass |
 | Vectors | `scripts/refresh-vectors.sh --check <cerebral-node checkout>` | pass at the commit in `vectors/SOURCE` |
 
-There is nothing to boot: the SDK needs an enclave on the device, which is not built yet. `examples/fintech-sample-app/` shows the intended use.
+There is no app to boot: the SDK needs an enclave on the device, which is not built yet. `examples/fintech-sample-app/` shows the intended use. `scripts/devnet-test.sh <cerebral-node checkout>` plays the enclave's part and tests the built package against a devnet, which no CI job does.
 
 ## Golden vectors
 
