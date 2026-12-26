@@ -2,7 +2,7 @@
 
 ## What this repo is
 
-The public-facing SDK surface of the Cerebral project. Packaged for npm as `@cerebral/sdk`, version `0.1.0-pre`, not yet published (the npm registry returns 404 for the name). Third-party fintech React Native apps consume it to talk to a device-local Cerebral enclave.
+The public-facing SDK surface of the Cerebral project. Packaged for npm as `@cerebral/sdk`, version `0.2.0-pre`, not yet published (the npm registry returns 404 for the name). Third-party fintech React Native apps consume it to talk to a device-local Cerebral enclave.
 
 Because this is the public surface, extra care on:
 

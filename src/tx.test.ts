@@ -603,7 +603,7 @@ describe('checkReceivingAddress', () => {
     expect(() => checkReceivingAddress(offCurve as string, 'to')).toThrowError(/not an Ed25519 point/);
   });
 
-  it.fails('refuses a scheme it cannot check, and a value that is not 32 bytes', () => {
+  it('refuses a scheme it cannot check, and a value that is not 32 bytes', () => {
     const key = bytesToHex(ed25519.getPublicKey(new Uint8Array(32).fill(0x22)));
     expect(reasonOf(key, 1)).toBe('to is a scheme 1 (P-256) account, which this SDK does not take; send to a scheme 0 (Ed25519) address.');
     expect(reasonOf(key, 7)).toMatch(/scheme 7/);

@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import * as entry from './index.js';
+import * as sdk from './index.js';
 import { fakeFetch, httpResponse } from './test-helpers.js';
-
-// Until the package exports them, the new names are typed by the modules that hold them.
-type Modules = typeof import('./block.js') & typeof import('./build.js') & typeof import('./genesis.js') & typeof import('./measure.js');
-const sdk = entry as typeof entry & Modules;
 
 const CHAIN = 'd2'.repeat(32);
 
 describe('the counts an app reads', () => {
-  it.fails('h8_hold where a check ran and what came of it, and nothing of what it was given', async () => {
+  it('h8_hold where a check ran and what came of it, and nothing of what it was given', async () => {
     // What a user might type, handed to every check that counts.
     const typed = 'Mrs Example, account 8001015009087';
     const bytes = new TextEncoder().encode(typed);
@@ -26,7 +22,7 @@ describe('the counts an app reads', () => {
     expect(() => sdk.networkFromGenesis(bytes, CHAIN)).toThrow();
     expect(() => sdk.decodeCommittedBlock(bytes, network)).toThrow();
     expect(() => sdk.verifyCommittedBlock(committed, network)).toThrow();
-    await expect(cerebral.sign({ domain: typed as entry.DomainTag, bytes: 'ab' })).rejects.toThrow();
+    await expect(cerebral.sign({ domain: typed as sdk.DomainTag, bytes: 'ab' })).rejects.toThrow();
     expect((await cerebral.submitTx({ raw: 'ab' })).reason).toBe(typed);
     expect(sdk.measurements()).toEqual({
       'block:network_not_from_genesis': 1,

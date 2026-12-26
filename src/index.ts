@@ -56,6 +56,71 @@ export type {
   NameRegisterBody,
 } from './tx.js';
 
+// One builder for each transaction kind of ADR-011.
+export {
+  buildInstantPayment,
+  buildRefund,
+  buildProtectedPayment,
+  buildReversalRequest,
+  buildReversalAccept,
+  buildReversalRefuse,
+  buildDisputeResolve,
+  buildMandateCreate,
+  buildMandateCollect,
+  buildMandateCancel,
+  buildIdentityAttest,
+  buildNameRegister,
+} from './build.js';
+export type {
+  BuilderRefusalReason,
+  SignerIntent,
+  NoReferenceIntent,
+  RefundIntent,
+  ProtectedPaymentIntent,
+  ReversalRequestIntent,
+  ReversalAcceptIntent,
+  ReversalRefuseIntent,
+  DisputeResolveIntent,
+  MandateCreateIntent,
+  MandateCollectIntent,
+  MandateCancelIntent,
+  IdentityAttestIntent,
+  NameRegisterIntent,
+} from './build.js';
+
+// Blocks from a peer, each returned only once its commit certificate holds for
+// a network read from its genesis file. The codec that reads and writes blocks
+// without that check stays internal.
+export { networkFromGenesis } from './genesis.js';
+export {
+  MAX_FRAME_BYTES,
+  MAX_BLOCKS_PER_RESPONSE,
+  MAX_BLOCK_RESPONSE_BYTES,
+  verifyCommittedBlock,
+  decodeCommittedBlock,
+  decodeBlockResponse,
+  encodeBlockRequest,
+  decodeBlockRequest,
+  blockHash,
+} from './block.js';
+export type {
+  Network,
+  Validator,
+  Block,
+  CommitCertificate,
+  CertificateSigner,
+  CertificateRefusalReason,
+  CommittedBlock,
+  BlockPayload,
+  BlockRequest,
+  VerifiedBlock,
+  VerifiedBlockResponse,
+} from './block.js';
+
+// What was passed and refused, and why, at each of the sources that MeasuredSource names.
+export { measurements, resetMeasurements } from './measure.js';
+export type { MeasuredSource } from './measure.js';
+
 export type {
   CerebralClientOptions,
   Address,

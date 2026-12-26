@@ -1,0 +1,55 @@
+# Changelog
+
+What each version of `@cerebral/sdk` changes for an app, newest first. Versions
+follow semver, under which a version before 1.0 may change its interface
+([ADR-001](./docs/adr/adr-001-sdk-public-distribution.md)). None has been
+published to npm yet.
+
+## 0.2.0-pre (unreleased)
+
+The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
+[README](./README.md) describes each name below.
+
+### Added
+
+- A builder for each transaction kind of cerebral-node's ADR-011, from
+  `buildInstantPayment` to `buildNameRegister`, with the type of each one's
+  intent and `BuilderRefusalReason`.
+- `networkFromGenesis`, which reads a network from its genesis file;
+  `decodeBlockResponse` and `decodeCommittedBlock`, which return a peer's blocks
+  only when a quorum of that network's validators signed for them;
+  `verifyCommittedBlock`, the check of a certificate alone; `encodeBlockRequest`,
+  `decodeBlockRequest`, `blockHash`, the types they use, and the limits
+  `MAX_FRAME_BYTES`, `MAX_BLOCKS_PER_RESPONSE` and `MAX_BLOCK_RESPONSE_BYTES`.
+- `measurements` and `resetMeasurements`, the counts of what was passed and
+  refused at each of the six sources that `MeasuredSource` names.
+- `details.index` of an error: the place in a list of what was refused.
+
+### Changed
+
+- A transfer's `reference` must be one that `randomReference()` or
+  `saltedReference(text)` made in the same process, or all zero for none. Any
+  other 32 bytes are refused, as `not_opaque` or `reference_not_made`.
+- `sign` reads the transaction before the enclave sees it. It refuses a reserved
+  kind, a receiver no key can sign for, and a reference that reads as text or as
+  a padded value or that the kind must leave all zero. Bytes that are no
+  transaction, and any domain but `DomainTag.Transaction`, are refused.
+- `submitTx` takes any object that holds a signed transaction's bytes in `raw`.
+- A transfer of 0 or to its own signer is refused as before, now with
+  `zero_amount` or `self_payment` in `details.reason`.
+- An error that refuses an amount, a nonce or a number of blocks no longer
+  repeats the value.
+
+### Upgrading from 0.1.0-pre
+
+- An app that passed a reference of its own takes one from `randomReference()`,
+  or from `saltedReference(text)` and keeps the text and its salt.
+- An app that had other bytes than a transaction's signed can no longer do so
+  through `sign`.
+- For a reference the SDK made, or none, `signTransfer` signs the same bytes as
+  before.
+
+## 0.1.0-pre (unreleased)
+
+The first version: the client with its transports, its handshake with the
+enclave and its events, the errors, and the codec of transactions.

@@ -665,7 +665,7 @@ const UNSPENDABLE_ADDRESS: Record<UnspendableAddressReason, string> = {
  *
  * @param address The receiving address, 32-byte hex.
  * @param label   Field name used in error messages, such as `to` or `payee`.
- * @param scheme  The account scheme of the address (0, Ed25519, the only one enabled).
+ * @param scheme  The account scheme of the address (0, Ed25519, the only one this SDK takes).
  * @throws {CerebralError} `invalid_argument` naming the reason in the message, with
  *   `details.reason` set to an {@link UnspendableAddressReason}, or for a scheme
  *   this SDK cannot check.
@@ -673,7 +673,7 @@ const UNSPENDABLE_ADDRESS: Record<UnspendableAddressReason, string> = {
 export function checkReceivingAddress(address: Address, label: string, scheme: number = SCHEME_ED25519): Address {
   if (scheme === SCHEME_P256) {
     throw CerebralError.invalidArgument(
-      `${label} is a scheme 1 (P-256) account, which no network enables yet; send to a scheme 0 (Ed25519) address.`,
+      `${label} is a scheme 1 (P-256) account, which this SDK does not take; send to a scheme 0 (Ed25519) address.`,
     );
   }
   if (scheme !== SCHEME_ED25519) {

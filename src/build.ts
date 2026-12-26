@@ -42,7 +42,7 @@
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { checkChainId, parseAmount, parseHex32, parseU64 } from './intent.js';
 import { measured } from './measure.js';
-import { RULE_REASONS } from './node.generated.js';
+import { NODE_REASONS, RULE_REASONS } from './node.generated.js';
 import {
   MADE_REFERENCES,
   ZERO_REFERENCE,
@@ -50,8 +50,20 @@ import {
   checkReceivingAddress,
   type Transaction,
   type TxBody,
+  type UnspendableAddressReason,
 } from './tx.js';
 import type { Address, Balance, ChainId, Hex, TransferIntent } from './types.js';
+
+/**
+ * Why a builder refuses an intent, in the error's `details.reason`: a reason of
+ * the table above, one of the SDK's own two checks, or the reserved kinds'.
+ */
+export type BuilderRefusalReason =
+  | (typeof RULE_REASONS)[keyof typeof RULE_REASONS]
+  | Extract<(typeof NODE_REASONS)[number], 'reference_not_zero' | 'kind_not_enabled'>
+  | UnspendableAddressReason
+  | 'not_opaque'
+  | 'reference_not_made';
 
 /** What every intent holds: the account that signs, and its nonce. */
 export interface SignerIntent {
@@ -381,6 +393,6 @@ function reserved(kind: 'IdentityAttest' | 'NameRegister'): CerebralError {
   return refusal('kind_not_enabled', `${kind} is reserved: every network refuses it, and the SDK neither builds nor signs one.`);
 }
 
-function refusal(reason: string, message: string): CerebralError {
+function refusal(reason: BuilderRefusalReason, message: string): CerebralError {
   return new CerebralError(CerebralErrorCode.InvalidArgument, message, { details: { reason } });
 }

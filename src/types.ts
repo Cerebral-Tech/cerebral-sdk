@@ -142,9 +142,9 @@ export interface CerebralClientOptions {
    *
    * Required before any transfer is signed: the transaction binds it, and a
    * node of another network refuses the transaction with `wrong_chain`. Reads
-   * work without it. The node does not report its chain identifier over REST
-   * or JSON-RPC yet, so take it from the network's operator or its genesis
-   * build output.
+   * work without it. Take it from the network's operator. A node reports its
+   * own, which {@link import('./client.js').CerebralClient.fromNode} compares
+   * with this value.
    */
   chainId?: ChainId;
   /**

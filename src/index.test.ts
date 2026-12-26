@@ -2,11 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import * as entry from './index.js';
-
-// Until the package exports them, the new names are typed by the modules that hold them.
-type Modules = typeof import('./block.js') & typeof import('./build.js') & typeof import('./genesis.js') & typeof import('./measure.js');
-const sdk = entry as typeof entry & Modules;
+import * as sdk from './index.js';
 
 const path = (relative: string): string => fileURLToPath(new URL(relative, import.meta.url));
 const ENTRY = path('index.ts');
@@ -96,7 +92,7 @@ const vector = (file: string, name: string): Record<string, unknown> => vectors(
 const vectorBytes = (file: string, name: string): Uint8Array => sdk.hexToBytes(vector(file, name)['bytes_hex'] as string);
 
 describe('the package entry point', () => {
-  it.fails('exports the names of its interface, values and types, and no other', () => {
+  it('exports the names of its interface, values and types, and no other', () => {
     const read = program();
     const checker = read.getTypeChecker();
     const entry = checker.getSymbolAtLocation(read.getSourceFile(ENTRY) as ts.SourceFile) as ts.Symbol;
@@ -105,12 +101,12 @@ describe('the package entry point', () => {
     expect(names.filter((name) => !(name in sdk)).sort()).toEqual(all(TYPES));
   });
 
-  it.fails('names in the README everything that 0.2.0-pre adds', () => {
+  it('names in the README everything that 0.2.0-pre adds', () => {
     const added = [...VALUES['0.2.0-pre'], ...TYPES['0.2.0-pre']];
     expect(added.filter((name) => !new RegExp(`\\b${name}\\b`).test(README))).toEqual([]);
   });
 
-  it.fails('takes every example of the README as it is written there', () => {
+  it('takes every example of the README as it is written there', () => {
     const read = program();
     const faults = [...EXAMPLES.keys()].flatMap((file) =>
       ts.getPreEmitDiagnostics(read, read.getSourceFile(file)).map((fault) => {
@@ -122,7 +118,7 @@ describe('the package entry point', () => {
     expect(EXAMPLES.size).toBe(9);
   });
 
-  it.fails("i16_builds a transaction to the node's bytes by the names it exports", () => {
+  it("i16_builds a transaction to the node's bytes by the names it exports", () => {
     const v = vector('transactions.json', 'tx_mandate_cancel');
     const { chain_id, signer, nonce, body } = v['fields'] as Record<string, string> & { body: Record<string, string> };
     const tx = sdk.buildMandateCancel(chain_id as string, { from: signer as string, nonce: BigInt(nonce as string), mandateId: body['mandate_id'] as string });
@@ -131,7 +127,7 @@ describe('the package entry point', () => {
     expect([sdk.transactionId(tx), sdk.verifySignedTx(signed)]).toEqual([v['tx_id'], true]);
   });
 
-  it.fails("c2_i16_reads a peer's blocks by the names it exports", () => {
+  it("c2_i16_reads a peer's blocks by the names it exports", () => {
     const builds = vector('genesis.json', 'genesis_launch_nonce')['builds'] as Array<Record<string, string>>;
     const { genesis_bin_hex, chain_id } = builds[0] as Record<string, string>;
     const network = sdk.networkFromGenesis(sdk.hexToBytes(genesis_bin_hex as string), chain_id as string);
@@ -140,7 +136,7 @@ describe('the package entry point', () => {
     const { blocks } = sdk.decodeBlockResponse(vectorBytes('consensus.json', 'block_response'), network, request);
     expect(blocks).toEqual([sdk.decodeCommittedBlock(vectorBytes('consensus.json', 'committed_block'), network)]);
     const [first] = blocks;
-    expect(sdk.blockHash((first as import('./block.js').VerifiedBlock).block)).toBe(vector('consensus.json', 'block')['block_hash']);
-    expect(() => sdk.verifyCommittedBlock(first as import('./block.js').VerifiedBlock, network)).not.toThrow();
+    expect(sdk.blockHash((first as sdk.VerifiedBlock).block)).toBe(vector('consensus.json', 'block')['block_hash']);
+    expect(() => sdk.verifyCommittedBlock(first as sdk.VerifiedBlock, network)).not.toThrow();
   });
 });
