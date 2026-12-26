@@ -1,0 +1,180 @@
+{
+  "schema_version": 1,
+  "repo": "cerebral-sdk",
+  "pr": 11,
+  "round": 3,
+  "reviewed_head": "297534f719136b0bba18be7fa01e4bc056cb6eb7",
+  "findings": [
+    {
+      "id": "F1",
+      "row": "ACC",
+      "severity": "major",
+      "path": ".github/workflows",
+      "line": null,
+      "summary": "No result of the repository's ci or lint workflow is shown on head 547733d: checks.txt lists only the attached slice1_checks.txt, so acceptance.md item 3 is not shown met, and the description's Checks section says both workflows run on this pull request.",
+      "status": "closed",
+      "opened_round": 1,
+      "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
+      "closed_head": "6b8028ee699ff26c22bd72def79d344aacedad27",
+      "issue": null,
+      "raised_by": [
+        "primary"
+      ],
+      "note": "The ci run https://github.com/Cerebral-Tech/cerebral-sdk/actions/runs/48564108394 and the lint run https://github.com/Cerebral-Tech/cerebral-sdk/actions/runs/48564108264 ran on cerebral-sdk#11 at this commit, its merged head, and passed."
+    },
+    {
+      "id": "F2",
+      "row": "ACC",
+      "severity": "major",
+      "path": "src/block.ts",
+      "line": 1,
+      "summary": "The six decisions the description names for this slice, two of them provisional rulings for the founder, are not in the decisions log this review reads, which holds no row dated 2026-12-09, so acceptance.md item 5 is not shown met before this slice merges.",
+      "status": "closed",
+      "opened_round": 1,
+      "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
+      "closed_head": "6b8028ee699ff26c22bd72def79d344aacedad27",
+      "issue": null,
+      "raised_by": [
+        "primary"
+      ],
+      "note": "cerebral-collab#84 merged at 14:19:35 UTC and cerebral-collab#85 at 14:34:13 UTC on 2026-12-10, before cerebral-sdk#11 merged at 14:40:47 UTC, and cerebral-collab context/handoffs/holiday-branch-2026-12/decisions.md on holiday holds the seven decisions."
+    },
+    {
+      "id": "F3",
+      "row": "ACC",
+      "severity": "major",
+      "path": "src/block.ts",
+      "line": 91,
+      "summary": "Validator.trust at src/block.ts line 91 is typed number or bigint while its JSDoc calls it a u64, so the exported type admits a Number for a 64-bit weight that the certificate check sums, against TS2 (acceptance.md item 6).",
+      "status": "closed",
+      "opened_round": 1,
+      "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
+      "closed_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
+      "issue": null,
+      "raised_by": [
+        "primary"
+      ],
+      "note": "src/block.ts line 91 now reads trust: bigint under its JSDoc at line 90, which calls the weight a u64, so the exported Validator type admits no Number. The test networks follow it: network() at src/block.test.ts lines 76 and 77 takes bigint trusts, 1n by default; the weights at lines 318, 322 and 331 are written as bigint (3n and 1n, then 0n); and lines 334 to 339 add a network of six trusts of 2n ** 60n, where four signers hold exactly two thirds and are refused, and one whose first trust is 2n ** 60n + 1n, where the same four pass, a pair that a sum in Number cannot tell apart, since 2^60 + 1 rounds to 2^60 there. The description's g1 output at 8d20c6b reports tsc PASS over these types. Read, not run."
+    },
+    {
+      "id": "F4",
+      "row": "S2",
+      "severity": "major",
+      "path": "src/block.test.ts",
+      "line": 278,
+      "summary": "No case gives the certificate check a signer list that repeats an index, so a check that refuses only a falling index and counts each entry passes all 62 cases while one validator's commit, repeated, makes a quorum.",
+      "status": "closed",
+      "opened_round": 1,
+      "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
+      "closed_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
+      "issue": null,
+      "raised_by": [
+        "primary"
+      ],
+      "note": "src/block.test.ts:290-298 at 8d20c6b adds c1_c2_refuses a signer index given twice, so one validator never counts twice toward a quorum: through the check helper the swapped case at line 287 uses, it hands the certificate check validator 0's valid commit twice beside validator 1's (signers 0, 0, 1 on FOUR) and expects unknown_signer at index 0, as the swapped case names its refused signer, with three distinct signers passing as its control. Traced by reading: a check that refuses only a falling index (index < previous) takes the order 0, 0, 1 and counts three entries of trust 1, 3 of 4 and over two thirds, so it refuses nothing and the case fails; a check that sums distinct signers answers no_quorum and fails it as well. The readers answer with the certificate's own reason (src/block.test.ts:377-380), and the form case at line 212 refuses an index twice when a certificate is decoded or encoded. The description reports its planted fault a signer index given twice counted killed by one case, a run of the row's code not repeated here. Checked and not raised: no case repeats an index later in the list (signers 0, 1, 1), which would separate only a check whose previous index stays at the first entry, not the comparison the finding named. Read, nothing run."
+    },
+    {
+      "id": "F5",
+      "row": "S6",
+      "severity": "major",
+      "path": "src/genesis.test.ts",
+      "line": 52,
+      "summary": "No case calls networkFromGenesis with its chain identifier missing, so an implementation that compares the genesis hash only when an identifier is given would pass all 62 cases once unmarked, and any genesis file it is handed would become a network the block readers accept.",
+      "status": "closed",
+      "opened_round": 1,
+      "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
+      "closed_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
+      "issue": null,
+      "raised_by": [
+        "primary"
+      ],
+      "note": "At 8d20c6b, src/genesis.test.ts:163 to 171 adds the case 'refuses a file handed over without its chain identifier, before reading it', marked it.fails like the rest: it calls networkFromGenesis(bin, missing) with the identifier undefined, null and the empty string, asserts that the refusal's code is CerebralErrorCode.InvalidArgument and that its message starts with chainId, and then reads the same file under its own identifier as the control. A guard that skipped the hash comparison for an absent identifier would return a network, throw nothing, and fail the case once it is unmarked. The description lists the case failing at this head on an assertion that receives the stub's plain Error, and the planted fault 'a genesis file read without its chain identifier' killed on the row's whole code (Tests first); read, not run here. The case reads a valid file, so it holds the refusal and its reason but not that the refusal comes before decoding, which F5 did not ask."
+    },
+    {
+      "id": "F6",
+      "row": "S6",
+      "severity": "major",
+      "path": "src/block.test.ts",
+      "line": 440,
+      "summary": "No case calls decodeBlockResponse with its request missing, so a reader that checks the heights only when a request is given would pass all 62 cases once unmarked while returning whichever certified blocks a peer sends in place of the heights asked.",
+      "status": "closed",
+      "opened_round": 1,
+      "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
+      "closed_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
+      "issue": null,
+      "raised_by": [
+        "primary"
+      ],
+      "note": "At 8d20c6b, src/block.test.ts:480 to 495 adds the case 'a response is refused without its request, before its bytes are read', marked it.fails like the rest: it calls decodeBlockResponse with NETWORK and the request undefined and then null, on a valid response of one block and on the single byte 0xff, asserts that what it throws passes CerebralError.is and carries a message matching 'request it answers', and then reads the same response under ASKED as the control. A reader that checked the heights only when handed a request would return the block, throw nothing, and fail the case once it is unmarked, and the 0xff input holds the refusal ahead of decoding. The description reports the planted fault 'a response read without its request' killed on the row's whole code (Tests first); read from the diff and the description, nothing run."
+    },
+    {
+      "id": "F7",
+      "row": "G7",
+      "severity": "major",
+      "path": "src/block.test.ts",
+      "line": 440,
+      "summary": "decodeBlockResponse is held here to a block sync answer rule that restates what the node serves for a request, tested only on answers the SDK builds: a second definition of a node rule that no D row and no provisional ruling covers.",
+      "status": "closed",
+      "opened_round": 1,
+      "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
+      "closed_head": "6b8028ee699ff26c22bd72def79d344aacedad27",
+      "issue": null,
+      "raised_by": [
+        "primary"
+      ],
+      "note": "Closed as the finding asks: the decision of 2026-12-10 on the block sync answer rule is a row of cerebral-collab context/handoffs/holiday-branch-2026-12/decisions.md, which cerebral-collab#85 brought."
+    },
+    {
+      "id": "F8",
+      "row": "L4",
+      "severity": "major",
+      "path": "src/block.test.ts",
+      "line": 76,
+      "summary": "The quorum cases run only on networks written straight into GENESIS_NETWORKS with number trusts; the bigint trusts every network from networkFromGenesis carries meet the check in one pass case alone, so a later fix to the check is not held at its contract for the input it gets in an app.",
+      "status": "closed",
+      "opened_round": 1,
+      "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
+      "closed_head": "6b8028ee699ff26c22bd72def79d344aacedad27",
+      "issue": null,
+      "raised_by": [
+        "primary"
+      ],
+      "note": "src/block.test.ts line 75 names the write into GENESIS_NETWORKS as a test seam, and the lines after it say why the cases bypass networkFromGenesis."
+    },
+    {
+      "id": "F9",
+      "row": "L4",
+      "severity": "minor",
+      "path": "src/node.generated.ts",
+      "line": 1,
+      "summary": "The header calls this file generated by scripts/refresh-vectors.sh and says to run that script rather than edit it, but at this head the script does not write the file and no running case checks its values, so a maintainer can neither regenerate nor verify it here.",
+      "status": "closed",
+      "opened_round": 1,
+      "opened_head": "547733d20e5f9ae4f1c720d27568c9745d0232a0",
+      "closed_head": "e0c0b604b79f00eca15286d4c830b3873207b2d0",
+      "issue": "https://github.com/Cerebral-Tech/cerebral-sdk/issues/9",
+      "raised_by": [
+        "primary"
+      ],
+      "note": "scripts/refresh-vectors.sh writes src/node.generated.ts (line 282) and its --check compares it with the node, so the header is true."
+    },
+    {
+      "id": "F10",
+      "row": "L4",
+      "severity": "minor",
+      "path": "src/genesis.test.ts",
+      "line": 163,
+      "summary": "The case added at line 163 is named to refuse a missing chain identifier before reading the file, yet every call passes valid genesis bytes, so a reader that decodes the file first and refuses afterwards passes it and the stated order is not held.",
+      "status": "closed",
+      "opened_round": 2,
+      "opened_head": "8d20c6bd7c36bfe1f2896a0950b7ee7d317d0d08",
+      "closed_head": "6b8028ee699ff26c22bd72def79d344aacedad27",
+      "issue": null,
+      "raised_by": [
+        "primary"
+      ],
+      "note": "src/genesis.test.ts line 166 also hands the reader bytes that the genesis decoder refuses."
+    }
+  ],
+  "tier": 2
+}

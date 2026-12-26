@@ -3,12 +3,15 @@ import { bytesToHex, hexToBytes } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { ED25519_TORSION_SUBGROUP, ed25519 } from '@noble/curves/ed25519';
 import {
+  MADE_REFERENCES,
+  MAX_MADE_REFERENCES,
   MAX_TX_BYTES,
   MIN_TX_BYTES,
   TX_KIND_OFFSET,
   TxKind,
   ZERO_REFERENCE,
   decodeSignedTx,
+  decodeTransaction,
   deserialiseSignedTransaction,
   encodeSignedTx,
   encodeTransaction,
@@ -18,9 +21,11 @@ import {
   signedTxLength,
   toSignedTransaction,
   verifySignedTx,
+  checkOpaqueReference,
   checkReceivingAddress,
   type SignedTx,
   type Transaction,
+  type TxBody,
   type TxKindName,
 } from './tx.js';
 
@@ -95,7 +100,7 @@ describe('kind table', () => {
     });
   });
 
-  it('encodes and decodes the reserved kinds, which have no node vector yet', () => {
+  it('encodes and decodes the reserved kinds', () => {
     const attest: Transaction = payment({
       body: { type: 'IdentityAttest', subject: TO, commitment: '33'.repeat(32), expiresAt: 9n },
     });
@@ -237,6 +242,54 @@ describe('strict decoder', () => {
   });
 });
 
+describe('the bytes to sign, read back (decodeTransaction)', () => {
+  const ID = '5a'.repeat(32);
+  const REFERENCE = '7e'.repeat(32);
+  const BODIES: { [Kind in TxKindName]: Omit<Extract<TxBody, { type: Kind }>, 'type'> } = {
+    InstantPayment: { to: TO, amount: 1n, reference: REFERENCE },
+    Refund: { paymentId: ID, to: TO, amount: 2n, reference: REFERENCE },
+    ProtectedPayment: { to: TO, amount: 3n, windowBlocks: 4n, reference: REFERENCE },
+    ReversalRequest: { paymentId: ID, reference: REFERENCE },
+    ReversalAccept: { paymentId: ID },
+    ReversalRefuse: { paymentId: ID, reference: REFERENCE },
+    DisputeResolve: { paymentId: ID, amountToSender: 5n, reference: REFERENCE },
+    MandateCreate: { payee: TO, capPerPeriod: 6n, periodBlocks: 7n, termBlocks: 8n, reference: REFERENCE },
+    MandateCollect: { mandateId: ID, amount: 9n, reference: REFERENCE },
+    MandateCancel: { mandateId: ID },
+    IdentityAttest: { subject: TO, commitment: ID, expiresAt: 10n },
+    NameRegister: { name: ID },
+  };
+
+  it.each(Object.entries(BODIES))('i16_gives back a %s, and refuses its bytes cut short, with one more, or signed', (type, fields) => {
+    const tx = payment({ nonce: 11n, body: { type, ...fields } as TxBody });
+    const bytes = encodeTransaction(tx);
+    expect(decodeTransaction(bytes)).toEqual(tx);
+    for (let length = 0; length < bytes.length; length++) {
+      expect(reason(() => decodeTransaction(bytes.slice(0, length)))).toBe('bad_tx_encoding');
+    }
+    expect(reason(() => decodeTransaction(new Uint8Array([...bytes, 0])))).toBe('bad_tx_encoding');
+    expect(reason(() => decodeTransaction(signedBytes(tx)))).toBe('bad_tx_encoding');
+  });
+
+  it('names the bytes that are left over, and throws on an error that is no refusal of a read as it was', () => {
+    const bytes = encodeTransaction(payment());
+    expect(() => decodeTransaction(new Uint8Array([...bytes, 0]))).toThrowError(/: trailing_bytes while reading transaction\.$/);
+    Object.defineProperty(bytes, 'slice', { value: () => { throw new TypeError('odd'); } });
+    expect(() => decodeTransaction(bytes)).toThrowError(new TypeError('odd'));
+  });
+
+  it('g1_g2_g4_refuses another version, an unassigned kind and a scheme 1 account, by the reasons of the node', () => {
+    const changed = (at: number, value: number): string | undefined => {
+      const bytes = encodeTransaction(payment());
+      bytes[at] = value;
+      return reason(() => decodeTransaction(bytes));
+    };
+    expect([changed(0, 1), changed(1, 1)]).toEqual(['bad_tx_encoding', 'bad_tx_encoding']);
+    expect(changed(TX_KIND_OFFSET, 0x7f)).toBe('unknown_kind');
+    expect([changed(TX_KIND_OFFSET + 1, 1), changed(TX_KIND_OFFSET + 42, 1)]).toEqual(['bad_tx_encoding', 'bad_tx_encoding']);
+  });
+});
+
 describe('encoder validation', () => {
   it('refuses fields outside their width', () => {
     expect(() => encodeTransaction(payment({ nonce: 1n << 64n }))).toThrowError(/nonce/);
@@ -273,6 +326,11 @@ describe('encoder validation', () => {
 });
 
 describe('body type lookup', () => {
+  it('h8_names the kinds in its error and never the refused one, which may be what a user typed', () => {
+    const encode = (): unknown => encodeTransaction(payment({ body: { type: 'JohnSmith' } as unknown as Transaction['body'] }));
+    expect(encode).toThrowError(/^body\.type must name a transaction kind \(InstantPayment, .*NameRegister\)\.$/);
+  });
+
   it.each(['toString', '__proto__', 'constructor', 'hasOwnProperty'])(
     'refuses the inherited name %s as invalid_argument',
     (type) => {
@@ -313,6 +371,113 @@ describe('random references', () => {
       expect(saltedReference('5a'.repeat(16), 'x')).toMatch(/^[0-9a-f]{64}$/);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('the references this process made (rule PD3)', () => {
+  it('pd3_holds what randomReference and saltedReference(text) made, and not one reproduced from a salt', () => {
+    const made = [randomReference(), saltedReference('INV-2026-0042').reference];
+    expect(made.map((reference) => MADE_REFERENCES.has(reference))).toEqual([true, true]);
+    expect(MADE_REFERENCES.has(saltedReference('5a'.repeat(16), 'INV-2026-0042'))).toBe(false);
+  });
+
+  it('pd3_holds the newest 65,536, the oldest dropped first', () => {
+    expect(MAX_MADE_REFERENCES).toBe(65_536);
+    MADE_REFERENCES.clear();
+    for (let i = 1; i < MAX_MADE_REFERENCES; i++) {
+      MADE_REFERENCES.add(`older ${i}`);
+    }
+    const last = randomReference(); // the 65,536th drops none
+    expect([MADE_REFERENCES.size, MADE_REFERENCES.has('older 1')]).toEqual([MAX_MADE_REFERENCES, true]);
+    const newest = randomReference();
+    expect(MADE_REFERENCES.size).toBe(MAX_MADE_REFERENCES);
+    expect(['older 1', 'older 2', last, newest].map((r) => MADE_REFERENCES.has(r))).toEqual([false, true, true, true]);
+    MADE_REFERENCES.clear();
+  });
+});
+
+/** `text` in UTF-8, or in UTF-16 of the given byte order, then zero bytes to fill 32. */
+function padded(text: string, utf16?: 'LE' | 'BE'): string {
+  const bytes = new Uint8Array(32);
+  const units = [...text].map((c) => c.charCodeAt(0));
+  bytes.set(
+    utf16 === undefined
+      ? new TextEncoder().encode(text)
+      : units.flatMap((u) => (utf16 === 'LE' ? [u & 0xff, u >> 8] : [u >> 8, u & 0xff])),
+  );
+  return bytesToHex(bytes);
+}
+
+/** 32 bytes that are no text, with `zeros` zero bytes in a row in the middle. */
+const withZeros = (zeros: number): string => `${'c1'.repeat(16)}${'00'.repeat(zeros)}`.padEnd(64, 'c1');
+
+describe('checkOpaqueReference (rule PD3)', () => {
+  it.each([
+    ['a name', padded('John Smith'), 'reads_as_text'],
+    ['a phone number', padded('+27 82 123 4567'), 'reads_as_text'],
+    ['an identity number', padded('8001015009087'), 'reads_as_text'],
+    ['32 letters', '41'.repeat(32), 'reads_as_text'],
+    ['text over lines, with a tab', padded('1\tHill Road\r\nCape Town, 8001'), 'reads_as_text'],
+    ['a name with letters of two bytes', padded('Zoë Müller, Hout Straße, Ulm'), 'reads_as_text'],
+    ['a name with letters of three bytes', padded('東京都千代田区丸の内一'.slice(0, 10)), 'reads_as_text'],
+    ['a sign of four bytes', 'f09f9880'.repeat(8), 'reads_as_text'],
+    ['a letter of two bytes with a zero byte between them', `c300a9${'41'.repeat(29)}`, 'reads_as_text'],
+
+    ['16 characters in UTF-16, the low byte first', padded('Johann Sebastian', 'LE'), 'reads_as_text'],
+    ['16 characters in UTF-16, the high byte first', padded('Johann Sebastian', 'BE'), 'reads_as_text'],
+    ['a number of 8 bytes, padded after', `870e6da467060001${'00'.repeat(24)}`, 'zero_padded'],
+    ['a number of 8 bytes, padded before', `${'00'.repeat(24)}870e6da467060001`, 'zero_padded'],
+    ['8 zero bytes in a row', withZeros(8), 'zero_padded'],
+    ['8 zero bytes at the start', `${'00'.repeat(8)}${'c1'.repeat(24)}`, 'zero_padded'],
+  ])('pd3_refuses %s, naming the problem and never the value', (_, value, detail) => {
+    const refuses = (): unknown => checkOpaqueReference(value);
+    expect(refuses).toThrowError(
+      expect.objectContaining({ code: CerebralErrorCode.InvalidArgument, details: { reason: 'not_opaque', detail } }),
+    );
+    expect(refuses).toThrowError(
+      detail === 'reads_as_text' ? /^reference reads as text\. / : /^reference holds 8 or more zero bytes in a row, .*\. A block/,
+    );
+    expect(refuses).not.toThrowError(new RegExp(`${value.slice(0, 12)}|John|4567|8001015009087|Cape Town`));
+  });
+
+  it.each([
+    ['all zero, the value for none', ZERO_REFERENCE],
+    ['every byte 0xff', 'ff'.repeat(32)],
+    ['a salted hash made elsewhere', saltedReference('5a'.repeat(16), 'INV-2026-0042')],
+    ['7 zero bytes in a row', withZeros(7)],
+    ['16 zero digits in a row that make 7 zero bytes', `${'c1'.repeat(12)}10${'00'.repeat(7)}01${'c1'.repeat(11)}`],
+    ['text but for one byte that is no UTF-8', `ff${'41'.repeat(31)}`],
+  ])('pd3_takes %s', (_, value) => {
+    expect(checkOpaqueReference(value)).toBe(value);
+  });
+
+  it('pd3_reads as text what holds no control character but a tab, a line feed and a carriage return', () => {
+    for (let code = 1; code <= 0xa1; code++) {
+      const value = bytesToHex(new TextEncoder().encode(String.fromCharCode(code))).padEnd(64, '41');
+      const control = (code < 0x20 && ![0x09, 0x0a, 0x0d].includes(code)) || (code >= 0x7f && code < 0xa0);
+      expect([code, reason(() => checkOpaqueReference(value))]).toEqual([code, control ? undefined : 'not_opaque']);
+    }
+  });
+
+  it('pd3_takes a reference this process made whatever its bytes, and gives lower case with no prefix', () => {
+    vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(0x41) });
+    try {
+      const made = randomReference();
+      expect(made).toBe('41'.repeat(32));
+      expect(checkOpaqueReference(made)).toBe(made);
+      MADE_REFERENCES.delete(made);
+      expect(reason(() => checkOpaqueReference(made))).toBe('not_opaque');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(checkOpaqueReference(`0x${'FE'.repeat(32)}`)).toBe('fe'.repeat(32));
+  });
+
+  it('pd1_refuses a value that is not 32 bytes of hex, naming the field and never the value', () => {
+    for (const value of ['7e'.repeat(31), '7e'.repeat(33), 'John Smith', 8001015009087 as unknown as string]) {
+      expect(() => checkOpaqueReference(value)).toThrowError(/^reference must /);
+      expect(() => checkOpaqueReference(value)).not.toThrowError(/7e7e|John|8001015009087/);
     }
   });
 });
@@ -440,7 +605,7 @@ describe('checkReceivingAddress', () => {
 
   it('refuses a scheme it cannot check, and a value that is not 32 bytes', () => {
     const key = bytesToHex(ed25519.getPublicKey(new Uint8Array(32).fill(0x22)));
-    expect(reasonOf(key, 1)).toMatch(/scheme 1 \(P-256\)/);
+    expect(reasonOf(key, 1)).toBe('to is a scheme 1 (P-256) account, which this SDK does not take; send to a scheme 0 (Ed25519) address.');
     expect(reasonOf(key, 7)).toMatch(/scheme 7/);
     expect(reasonOf('00'.repeat(31))).toMatch(/32/);
   });

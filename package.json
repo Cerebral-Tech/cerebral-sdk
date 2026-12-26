@@ -1,6 +1,6 @@
 {
   "name": "@cerebral/sdk",
-  "version": "0.1.0-pre",
+  "version": "0.2.0-pre",
   "description": "Cerebral SDK for fintech apps: sign transactions, submit, subscribe to chain events via a local enclave.",
   "license": "Apache-2.0",
   "author": "Cerebral (https://cerebral.network)",
@@ -23,6 +23,7 @@
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "publishConfig": {
@@ -32,7 +33,9 @@
     "build": "tsup",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
+    "test:devnet": "scripts/devnet-test.sh",
+    "typecheck": "tsc --noEmit && tsc -p scripts",
+    "bench": "tsup --no-config --silent --format esm --out-dir .bench scripts/bench-checks.ts && node .bench/bench-checks.js",
     "clean": "rm -rf dist"
   },
   "devDependencies": {

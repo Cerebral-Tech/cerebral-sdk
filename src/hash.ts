@@ -19,6 +19,12 @@ export const HashTag = {
   Transaction: 'cerebral:tx:v2',
   /** Salted payment reference (ADR-011, rule PD3). */
   Reference: 'cerebral:reference:v1',
+  /** Chain identifier: the hash of a network's genesis bytes (ADR-010, genesis and membership file). */
+  Genesis: 'cerebral:genesis:v1',
+  /** Block hash: the hash of a block's encoding (ADR-010). */
+  Block: 'cerebral:block:v1',
+  /** Consensus envelope v2, which a validator signs, its commit of a block among them (ADR-010). */
+  Envelope: 'cerebral:envelope:v2',
 } as const;
 
 /**

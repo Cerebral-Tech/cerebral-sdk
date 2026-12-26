@@ -52,6 +52,8 @@ export interface CerebralErrorDetails {
   httpStatus?: number;
   /** JSON-RPC error code, when the failure came from a `/rpc` response. */
   rpcCode?: number;
+  /** Position of the refused item in a list, such as a transaction in a block payload. */
+  index?: number;
 }
 
 /** Options accepted by the {@link CerebralError} constructor. */

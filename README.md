@@ -2,12 +2,16 @@
 
 TypeScript SDK for fintech apps building on Cerebral. Sign transactions, submit them to the chain, and subscribe to chain events. All operations flow through a local enclave on the device; private keys never leave it.
 
-> **Status:** pre-release (0.1.0-pre). The client, transports, transfer codec,
-> handshake manager, and error model are implemented and tested against the
-> node REST and JSON-RPC surface. The enclave-specific pieces (the signing and
-> handshake `/rpc` methods, the `/events` framing, TLS certificate pinning, and
-> the platform attestation) are wired through typed seams and marked provisional
-> until the enclave IPC protocol is ratified. Not yet published to npm.
+> **Status:** pre-release (0.2.0-pre). The client, transports, transaction
+> codec, builders, block readers, handshake manager, and error model are
+> implemented and tested, the formats against the golden vectors of
+> cerebral-node. The enclave-specific pieces (the signing and handshake `/rpc`
+> methods, the `/events` framing, TLS certificate pinning, and the platform
+> attestation) are wired through typed seams and marked provisional until the
+> enclave IPC protocol is ratified. A node of cerebral-node's `holiday` branch
+> writes a balance as a decimal string, which `getAccount` and `getBalance` do
+> not read yet. Not yet published to npm. [CHANGELOG.md](./CHANGELOG.md) says
+> what each version changes.
 
 ## Install
 
@@ -87,7 +91,8 @@ holds a bigint `nonce`, which `JSON.stringify` cannot write, so store it with
 verifies its signature.
 
 A transfer is an `InstantPayment` (kind `0x01` of cerebral-node ADR-011), final
-at commit. Pass `reference` (32 bytes, hex) to attach a payment reference:
+at commit. Pass `reference` to attach a payment reference that one of these two
+functions made:
 
 ```typescript
 import { randomReference, saltedReference } from '@cerebral/sdk';
@@ -100,6 +105,87 @@ saltedReference(salt, 'INV-2026-0042') === invoiceRef; // true, proves it later
 
 Both draw randomness from `crypto.getRandomValues`. On React Native, import a
 polyfill such as `react-native-get-random-values` before the SDK.
+
+All zero counts as no reference. Any other 32 bytes are refused, as `not_opaque`
+when they read as text or as a padded value and as `reference_not_made`
+otherwise. A block is public and permanent, and 32 bytes made elsewhere may be
+the hash of something personal, which no check can tell from a salted one. The
+SDK knows the last 65,536 references it made, until the process ends, so after a
+restart a transfer takes a new one. To let the payee match the payment, send them
+the text and its salt outside the chain.
+
+### Other kinds of transaction
+
+A builder checks an app's values and returns the unsigned transaction of its
+kind. The enclave signs its bytes, and `submitTx` takes the signed ones:
+
+```typescript
+import {
+  DomainTag,
+  buildMandateCreate,
+  bytesToHex,
+  encodeSignedTx,
+  encodeTransaction,
+  transactionId,
+  verifySignedTx,
+} from '@cerebral/sdk';
+
+const tx = buildMandateCreate(chainId, {
+  from: payer,
+  payee,
+  capPerPeriod: '500000', // the most the payee may collect in one period
+  periodBlocks: 1000,
+  termBlocks: 12000, // the mandate expires this many blocks after it commits
+  nonce,
+});
+const { signature } = await cerebral.sign({
+  domain: DomainTag.Transaction,
+  bytes: bytesToHex(encodeTransaction(tx)),
+});
+const signed = { tx, signature };
+if (!verifySignedTx(signed)) {
+  throw new Error('The enclave holds another key than the payer.');
+}
+const receipt = await cerebral.submitTx({ raw: bytesToHex(encodeSignedTx(signed)) });
+const mandateId = transactionId(tx); // what the payee collects under
+```
+
+Every intent holds the account that signs and its nonce (`SignerIntent`), and
+what the kind needs:
+
+| Builder | Takes | What it makes | Signed by |
+| --- | --- | --- | --- |
+| `buildInstantPayment` | `TransferIntent` | a payment, final at commit; `signTransfer` uses it | the payer |
+| `buildRefund` | `RefundIntent` | a payment back to an earlier payer | who received that payment |
+| `buildProtectedPayment` | `ProtectedPaymentIntent` | a payment held for `windowBlocks` blocks, which the payer can ask back | the payer |
+| `buildReversalRequest` | `ReversalRequestIntent` | asks a held payment back | its payer |
+| `buildReversalAccept` | `ReversalAcceptIntent` | gives a held payment back | its receiver |
+| `buildReversalRefuse` | `ReversalRefuseIntent` | refuses to, which leaves the payment to the arbiter | its receiver |
+| `buildDisputeResolve` | `DisputeResolveIntent` | shares out a disputed payment | the network's arbiter |
+| `buildMandateCreate` | `MandateCreateIntent` | a debit order: lets `payee` collect up to a cap in each period | the payer |
+| `buildMandateCollect` | `MandateCollectIntent` | collects under a mandate | the payee |
+| `buildMandateCancel` | `MandateCancelIntent` | ends a mandate | the payer |
+| `buildIdentityAttest`, `buildNameRegister` | `IdentityAttestIntent`, `NameRegisterIntent` | nothing yet: every network refuses these reserved kinds, and so do the builders (`kind_not_enabled`) | |
+
+A builder refuses what the node refuses without reading the chain, with the
+node's reason code in `details.reason` (`BuilderRefusalReason`): an amount or a
+cap of 0 (`zero_amount`), a payment or a mandate to its own signer
+(`self_payment`, `self_mandate`), a window, a period or a term of 0 blocks
+(`window_out_of_range`, `period_out_of_range`, `term_out_of_range`), and a
+`reference` other than all zero on a kind that takes none (`reference_not_zero`,
+for each `NoReferenceIntent`): only `buildInstantPayment` and `buildRefund` take
+one. What depends on the chain, such as a balance, a held payment or a limit of
+the network, stays the node's to refuse.
+
+Two checks are the SDK's own: the one on references above, and one that refuses
+a receiver no key can sign for (`not_a_point`, `non_canonical` or `small_order`,
+as `checkReceivingAddress` does), since funds paid there are lost.
+
+`sign` checks a transaction written by hand too, before the enclave sees it. It
+refuses bytes that are no transaction, a reserved kind, a receiver no key can
+sign for, and a reference that reads as text or as a padded value or that the
+kind must leave all zero. It signs under no domain but `DomainTag.Transaction`
+(`unknown_domain`).
 
 ### Chain identifier
 
@@ -115,6 +201,8 @@ Configure the value the network operator publishes. Nodes that report
 `chain_id` in `GET /v1/chain/status` also let the client read it:
 
 ```typescript
+import { CerebralClient } from '@cerebral/sdk';
+
 // Read it from the node (fails if the node does not report it).
 const chainId = await new CerebralClient().getChainId();
 
@@ -176,6 +264,87 @@ try {
 refused its signature) or the node refused a submitted signature. Retrying
 with the same enclave does not help.
 
+Messages reach logs. One that refuses an amount, a nonce, a number of blocks or
+a reference names the field and its rule, and never the value.
+
+### Blocks from a peer
+
+A block that a peer sends counts for nothing until the network's validators
+vouch for it. The SDK reads a network's validators from its genesis file and
+returns a block only once validators with more than two thirds of the trust have
+signed for it, or more than two thirds of the validators where none holds any
+trust. A node makes the same check before it takes a block from a peer:
+
+```typescript
+import { decodeBlockResponse, encodeBlockRequest, networkFromGenesis } from '@cerebral/sdk';
+
+// The network's genesis.bin. Its genesis must hash to chainId, or this throws.
+const network = networkFromGenesis(genesisBin, chainId);
+const request = { fromHeight: 1n, toHeight: 64n };
+const answer = await askPeer(encodeBlockRequest(request)); // app-supplied, see below
+const { blocks } = decodeBlockResponse(answer, network, request);
+for (const { block, payload } of blocks) {
+  console.log('block', block.height, 'holds', payload.transactions.length, 'transactions');
+}
+```
+
+A `Network` holds the chain identifier, the validators (each a `Validator`) and
+the kinds that the genesis file enables. A `BlockRequest` asks for a range of
+heights, both ends included. In the `VerifiedBlockResponse`, each `VerifiedBlock`
+is a `CommittedBlock` (the `Block`, and its `CommitCertificate` with a
+`CertificateSigner` for each signature it holds) and its decoded `BlockPayload`.
+
+One block that fails refuses the whole answer. `decodeCommittedBlock` reads a
+single block the same way, and `verifyCommittedBlock` checks the certificate of
+one that is decoded already, not its payload. All three take a network from
+`networkFromGenesis` alone (`network_not_from_genesis`).
+
+| `details.reason` | What is wrong |
+| --- | --- |
+| `bad_genesis_encoding`, `unsupported_network`, `wrong_chain` | the genesis file: its bytes, a version or key scheme this SDK does not read, or the chain it is for |
+| `bad_block_encoding` | the bytes, by the rules of the node's own decoder |
+| `response_mismatch`, `parent_mismatch` | a block at a height that its place in the answer does not have, or one that does not follow the block before it |
+| `wrong_chain`, `wrong_height`, `wrong_digest`, `unknown_signer`, `bad_signature`, `no_quorum` | the certificate (`CertificateRefusalReason`) |
+| `payload_mismatch` | the payload names another height or parent than its block |
+| a transaction's own reason, with its place in `details.index` | a transaction in the payload |
+
+What the transactions do and the state they lead to stay the node's to judge.
+An answer with fewer blocks than asked for, or none, is no error: a node at the
+head of its chain gives one, and so does a peer that is behind. Compare the last
+block with the `height` that `getChainStatus` reads from your own node.
+
+cerebral-node gives these bytes to the peers it has verified, over its
+peer-to-peer protocol `/cer/block-sync/1`. No HTTP route gives them, nor
+`genesis.bin`: `GET /v1/blocks/:height` answers a summary. So an app reads
+blocks through a peer that its operator runs, and takes the genesis file from
+the network's operator. `MAX_BLOCKS_PER_RESPONSE`, `MAX_BLOCK_RESPONSE_BYTES`
+and `MAX_FRAME_BYTES` (one block) bound what such a peer passes on, and
+`decodeBlockRequest` reads what it is asked. `blockHash` gives the hash by which
+the next block names a block as its parent.
+
+### Counts
+
+`measurements` returns how often each of the checks below passed, and how often
+it refused and why, since the package was loaded or `resetMeasurements` was called:
+
+```typescript
+import { measurements, resetMeasurements } from '@cerebral/sdk';
+
+console.log(measurements()); // { 'builder:ok': 12, 'node:accepted': 11, 'node:nonce_too_low': 1, 'signing:ok': 12 }
+resetMeasurements();
+```
+
+A count's key is its source (`MeasuredSource`) and its outcome. The sources are
+the builders (`builder`), the check in `sign` (`signing`), the node's answer to
+`submitTx` (`node`), and `networkFromGenesis`, the block readers and the
+certificate check (`genesis`, `block`, `certificate`). A rise in a refusal can
+show a fault in operation, such as a genesis file of another network. A reason
+that the node's interface does not define is counted as `unknown_reason`.
+
+A count holds no address, amount or other value. In an app on a phone the counts
+still describe one user's activity, so send them only where the app may send
+that, and as totals over its users where it can.
+
 ## Architecture
 
 The SDK talks to a device-local enclave over two channels, both on loopback with pinned TLS:
@@ -206,20 +375,24 @@ version u16 = 2 | chain_id [32] | kind u8 | signer (scheme u8, key [32]) |
 nonce u64 | body (fixed length per kind) | signature (scheme u8, 64 bytes)
 ```
 
-Integers are little-endian. Scheme `0` is Ed25519; scheme `1` (P-256) is
-assigned and refused until a genesis file enables it. The enclave signs
+Integers are little-endian. Scheme `0` is Ed25519. Scheme `1` (P-256) is
+assigned, and this SDK refuses it before every key and signature, as the node
+refuses it in every account field today, whether or not its genesis file enables
+the scheme. The enclave signs
 `SHA-256("cerebral:tx:v2" || 0x00 || bytes before the signature)`, and that
 digest is the transaction id. Every kind encodes and decodes through
 `encodeTransaction`, `encodeSignedTx` and `decodeSignedTx`; the node applies
-`InstantPayment` only, and its genesis file enables no other kind yet.
+every kind but the reserved `IdentityAttest` and `NameRegister`, once the
+genesis file of its network enables it.
 `decodeSignedTx` refuses what the node refuses before it checks the signature,
 with the node's reason code (`bad_tx_encoding`, `unknown_kind`,
 `kind_not_enabled`, `wrong_chain`, `signature_invalid`).
 
 The golden vectors of cerebral-node are vendored in `vectors/node/`, pinned to
-the commit in `vectors/SOURCE`, and `src/codec.test.ts` checks the encoder and
-decoder against them. See [`vectors/README.md`](./vectors/README.md) to refresh
-them.
+the commit in `vectors/SOURCE`, and `src/codec.test.ts` holds the encoders and
+decoders to every transaction and block among them. See
+[`vectors/README.md`](./vectors/README.md) for what each one checks and to
+refresh them.
 
 ## Examples
 
@@ -229,12 +402,23 @@ A React Native starter lives under [`examples/fintech-sample-app/`](./examples/f
 
 ```bash
 npm run build        # dual CJS + ESM build via tsup
-npm run typecheck    # tsc --noEmit
+npm run typecheck    # tsc, over src/ and scripts/
 npm run test         # vitest, including the golden vectors
+npm run bench        # the time the checks take on this machine
+npm run test:devnet -- <cerebral-node checkout>                  # the built package against a devnet
 scripts/refresh-vectors.sh <cerebral-node checkout> [<commit>]   # re-vendor the vectors
-scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the pinned commit
+scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the commit in vectors/SOURCE
 ```
+
+`test:devnet` starts a devnet with the checkout's `scripts/devnet.sh`, on ports
+of its own, and stops it again. Two accounts that its faucet funds send a
+transaction of every kind but the arbiter's and the reserved ones through the
+package, and the node's record of each is held to what was asked. The devnet's
+programs are built with cargo, or taken from the folder that `DEVNET_BIN` names.
+The test needs Node 22.18 or later (of version 23, 23.6 or later), which runs
+its TypeScript as it is.
+CI does not run it.
 
 ## License
 
-Apache-2.0. See [LICENSE](./LICENSE) once added.
+Apache-2.0. See [LICENSE](./LICENSE).

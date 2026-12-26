@@ -13,9 +13,9 @@
  *
  * This module mirrors `cerebral-state/src/tx.rs` byte for byte and is checked
  * against the node's golden vectors in `vectors/node/transactions.json`.
- * Every assigned kind encodes and decodes. A node built from cerebral-node at
- * the pinned commit applies `InstantPayment` only, and its genesis file
- * enables no other kind.
+ * Every assigned kind encodes and decodes. A node built from the commit
+ * `node.generated.ts` names applies every kind but the two reserved ones, once
+ * the genesis file of its network enables it.
  */
 
 import {
@@ -203,9 +203,9 @@ export interface SignedTx {
 }
 
 /**
- * Reason codes of ADR-011 that the SDK decoder can return. The node checks
- * the signature (rule G6) and the ledger rules as well; the SDK has no
- * Ed25519 verifier and leaves those to the node.
+ * Reason codes of ADR-011 that the SDK decoder can return. The decoder stops
+ * before the signature itself, which {@link verifySignedTx} checks (the rest of
+ * rule G6); the ledger rules stay the node's to judge.
  */
 export type TxRefusalReason =
   | 'bad_tx_encoding'
@@ -335,6 +335,30 @@ export function encodeSignedTx(signed: SignedTx): Uint8Array {
 }
 
 /**
+ * The kind of the signed transaction `bytes` begin with, which fixes its length
+ * (see {@link signedTxLength}): the version, then the kind tag, judged in the
+ * node's order (rules G1 and G2). Internal: the package does not export it.
+ *
+ * @throws {CerebralError} `invalid_argument` with `details.reason` `bad_tx_encoding`
+ *   or `unknown_kind`, as {@link decodeSignedTx} names them.
+ */
+export function signedTxKind(bytes: Uint8Array): TxKindName {
+  if (bytes.length < TX_KIND_OFFSET + 1) {
+    throw refused('bad_tx_encoding', `the input has ${bytes.length} bytes, shorter than a transaction header`);
+  }
+  const version = (bytes[0] as number) | ((bytes[1] as number) << 8);
+  if (version !== TX_VERSION) {
+    throw refused('bad_tx_encoding', `transaction version ${version} is not ${TX_VERSION}`);
+  }
+  const tag = bytes[TX_KIND_OFFSET] as number;
+  const kind = KIND_BY_TAG.get(tag);
+  if (kind === undefined) {
+    throw refused('unknown_kind', `kind tag 0x${hex2(tag)} has no assigned kind`);
+  }
+  return kind;
+}
+
+/**
  * Decode exactly one signed transaction, refusing what the node refuses
  * before it checks the signature, with the same reason code:
  *
@@ -362,18 +386,8 @@ export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx
     throw CerebralError.invalidArgument('decodeSignedTx takes a Uint8Array; decode hex with hexToBytes first.');
   }
   // Rules G1 to G3 on the header, in the node's order.
-  if (bytes.length < TX_KIND_OFFSET + 1) {
-    throw refused('bad_tx_encoding', `the input has ${bytes.length} bytes, shorter than a transaction header`);
-  }
-  const version = (bytes[0] as number) | ((bytes[1] as number) << 8);
-  if (version !== TX_VERSION) {
-    throw refused('bad_tx_encoding', `transaction version ${version} is not ${TX_VERSION}`);
-  }
-  const tag = bytes[TX_KIND_OFFSET] as number;
-  const kind = KIND_BY_TAG.get(tag);
-  if (kind === undefined) {
-    throw refused('unknown_kind', `kind tag 0x${hex2(tag)} has no assigned kind`);
-  }
+  const kind = signedTxKind(bytes);
+  const tag = TxKind[kind];
   if (rules.enabledKinds && !rules.enabledKinds.includes(tag)) {
     throw refused('kind_not_enabled', `kind ${kind} (0x${hex2(tag)}) is not enabled on this network`);
   }
@@ -382,16 +396,7 @@ export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx
   if (bytes.length !== expected) {
     throw refused('bad_tx_encoding', `a ${kind} has ${expected} bytes, the input has ${bytes.length}`);
   }
-  let signed: SignedTx;
-  let signatureScheme: number;
-  try {
-    ({ signed, signatureScheme } = readSignedTx(new Reader(bytes), kind));
-  } catch (error) {
-    if (error instanceof DecodeError) {
-      throw refused('bad_tx_encoding', error.message);
-    }
-    throw error;
-  }
+  const { signed, signatureScheme } = asRefusal(() => readSignedTx(new Reader(bytes), kind));
   // Rule G5.
   if (rules.chainId !== undefined) {
     const want = bytesToHex(fixedBytes(rules.chainId, 32, 'chainId'));
@@ -405,6 +410,36 @@ export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx
     throw refused('signature_invalid', `a scheme ${signatureScheme} signature cannot match a scheme 0 signer`);
   }
   return signed;
+}
+
+/**
+ * Read the bytes a signer signs, a transaction without its signature, as
+ * {@link encodeTransaction} writes them. The client reads so what it asks the
+ * enclave to sign. Internal: the package does not export it.
+ *
+ * @throws {CerebralError} `invalid_argument` with `details.reason` `bad_tx_encoding`
+ *   or `unknown_kind`, as {@link decodeSignedTx} names them.
+ */
+export function decodeTransaction(bytes: Uint8Array): Transaction {
+  const kind = signedTxKind(bytes);
+  return asRefusal(() => {
+    const r = new Reader(bytes);
+    const tx = readTransaction(r, kind);
+    r.finish('transaction');
+    return tx;
+  });
+}
+
+/** Run a read, its failure turned into the node's refusal of bytes that are no transaction. */
+function asRefusal<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof DecodeError) {
+      throw refused('bad_tx_encoding', error.message);
+    }
+    throw error;
+  }
 }
 
 /** A salted reference with the salt that proves it. */
@@ -424,7 +459,7 @@ export interface SaltedReference {
  * Called with the text alone, it draws a random 16-byte salt from
  * `crypto.getRandomValues` and returns it with the reference. Called with an
  * explicit salt, it returns the reference only, which reproduces a reference
- * from a stored salt.
+ * from a stored salt to prove it.
  *
  * @throws {CerebralError} `platform_unsupported` if the runtime has no
  *   `crypto.getRandomValues` (on React Native, install a polyfill such as
@@ -440,7 +475,7 @@ export function saltedReference(salt: Hex, text: string): Hex;
 export function saltedReference(saltOrText: string, text?: string): Hex | SaltedReference {
   if (text === undefined) {
     const salt = bytesToHex(randomBytes(16));
-    return { salt, reference: saltedReference(salt, saltOrText) };
+    return { salt, reference: made(saltedReference(salt, saltOrText)) };
   }
   const saltBytes = fixedBytes(saltOrText, 16, 'salt');
   const textBytes = utf8Bytes(text);
@@ -451,13 +486,98 @@ export function saltedReference(saltOrText: string, text?: string): Hex | Salted
 }
 
 /**
- * A random 32-byte reference (ADR-011 rule PD2), hex. Use it when the
+ * A random 32-byte reference (ADR-011 rule PD3), hex. Use it when the
  * reference only has to tell payments apart.
  *
  * @throws {CerebralError} `platform_unsupported` if the runtime has no `crypto.getRandomValues`.
  */
 export function randomReference(): Hex {
-  return bytesToHex(randomBytes(32));
+  return made(bytesToHex(randomBytes(32)));
+}
+
+/**
+ * The references this process made, by {@link randomReference} or by
+ * {@link saltedReference} called with the text alone, so under a salt it drew:
+ * the newest {@link MAX_MADE_REFERENCES} of them. Any other reference may be
+ * the hash of a personal value that can be guessed, which looks like any other
+ * 32 bytes. One reproduced from a stored salt is not among them, since that
+ * salt may not be random. The set belongs to the loaded module: a second copy
+ * of the package, such as the CommonJS one beside the ES module, has its own.
+ * Internal: the package does not export it.
+ */
+export const MADE_REFERENCES = new Set<Hex>();
+
+/** How many made references are kept, the oldest dropped first. */
+export const MAX_MADE_REFERENCES = 65_536;
+
+function made(reference: Hex): Hex {
+  MADE_REFERENCES.add(reference);
+  if (MADE_REFERENCES.size > MAX_MADE_REFERENCES) {
+    MADE_REFERENCES.delete(MADE_REFERENCES.values().next().value as Hex);
+  }
+  return reference;
+}
+
+/**
+ * Why a reference is neither of the two values ADR-011 rule PD3 allows, 32
+ * random bytes or a salted hash:
+ *
+ * - `reads_as_text`: its bytes, the zero bytes left out, are UTF-8 text with no
+ *   control character but a tab, a line feed or a carriage return. Zero bytes
+ *   pad a short text, and stand beside each letter of ASCII text in UTF-16.
+ * - `zero_padded`: 8 or more of its bytes in a row are zero, the mark of a
+ *   short value, such as a number, padded to 32 bytes.
+ */
+export type ReferenceProblem = 'reads_as_text' | 'zero_padded';
+
+const REFERENCE_PROBLEM: Record<ReferenceProblem, string> = {
+  reads_as_text: 'reads as text',
+  zero_padded: 'holds 8 or more zero bytes in a row, the mark of a short value padded to 32 bytes',
+};
+
+/** 8 zero bytes in a row, in hex and counted from a whole byte. */
+const ZERO_RUN = /^(?:..)*(?:00){8}/;
+
+/** Every control character but the tab, the line feed and the carriage return. */
+const CONTROL_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+
+/**
+ * Check that a reference may be one that ADR-011 rule PD3 allows, and return it
+ * as lowercase hex. All zero, the value for none, passes, and so does every
+ * reference in {@link MADE_REFERENCES}, whatever its bytes. It finds text and
+ * padded values alone: no check can tell a hash of a personal value from a
+ * salted one. Internal: the package does not export it.
+ *
+ * @throws {CerebralError} `invalid_argument` for a value that is not 32 bytes, or with
+ *   `details.reason` `not_opaque` and `details.detail` a {@link ReferenceProblem}. The
+ *   message never holds the value, which may be personal data, since messages reach logs.
+ */
+export function checkOpaqueReference(value: Hex): Hex {
+  const reference = bytesToHex(fixedBytes(value, 32, 'reference'));
+  const problem = referenceProblem(reference);
+  if (problem !== undefined) {
+    throw new CerebralError(
+      CerebralErrorCode.InvalidArgument,
+      `reference ${REFERENCE_PROBLEM[problem]}. A block is public and permanent, so a reference is 32 random bytes or a salted hash (ADR-011 rule PD3): pass randomReference(), or the reference of saltedReference(text), and keep the text and its salt in the app.`,
+      { details: { reason: 'not_opaque', detail: problem } },
+    );
+  }
+  return reference;
+}
+
+function referenceProblem(reference: Hex): ReferenceProblem | undefined {
+  if (reference === ZERO_REFERENCE || MADE_REFERENCES.has(reference)) {
+    return undefined;
+  }
+  try {
+    const text = decodeURIComponent(reference.replace(/../g, (byte) => (byte === '00' ? '' : `%${byte}`)));
+    if (!CONTROL_CHARACTER.test(text)) {
+      return 'reads_as_text';
+    }
+  } catch {
+    // The bytes are no UTF-8, so no text.
+  }
+  return ZERO_RUN.test(reference) ? 'zero_padded' : undefined;
 }
 
 /**
@@ -496,9 +616,10 @@ export function verifySignedTx(signed: SignedTx): boolean {
  * noble's own check (with `zip215: false`) covers the encodings, `s` and a
  * small-order key, and uses the cofactored equation, which accepts an order-8
  * component on `R`. The checks after it close that gap and refuse a small-order
- * `R`, which the cofactored equation also accepts under some keys.
+ * `R`, which the cofactored equation also accepts under some keys. Internal: the
+ * package does not export it.
  */
-function verifyEd25519Strict(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): boolean {
+export function verifyEd25519Strict(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): boolean {
   if (!ed25519.verify(signature, message, publicKey, { zip215: false })) {
     return false;
   }
@@ -544,7 +665,7 @@ const UNSPENDABLE_ADDRESS: Record<UnspendableAddressReason, string> = {
  *
  * @param address The receiving address, 32-byte hex.
  * @param label   Field name used in error messages, such as `to` or `payee`.
- * @param scheme  The account scheme of the address (0, Ed25519, the only one enabled).
+ * @param scheme  The account scheme of the address (0, Ed25519, the only one this SDK takes).
  * @throws {CerebralError} `invalid_argument` naming the reason in the message, with
  *   `details.reason` set to an {@link UnspendableAddressReason}, or for a scheme
  *   this SDK cannot check.
@@ -552,7 +673,7 @@ const UNSPENDABLE_ADDRESS: Record<UnspendableAddressReason, string> = {
 export function checkReceivingAddress(address: Address, label: string, scheme: number = SCHEME_ED25519): Address {
   if (scheme === SCHEME_P256) {
     throw CerebralError.invalidArgument(
-      `${label} is a scheme 1 (P-256) account, which no network enables yet; send to a scheme 0 (Ed25519) address.`,
+      `${label} is a scheme 1 (P-256) account, which this SDK does not take; send to a scheme 0 (Ed25519) address.`,
     );
   }
   if (scheme !== SCHEME_ED25519) {
@@ -681,7 +802,7 @@ function writeTransaction(w: Writer, tx: Transaction): void {
   const kind = tx.body?.type;
   if (typeof kind !== 'string' || !Object.hasOwn(LAYOUT, kind)) {
     throw CerebralError.invalidArgument(
-      `body.type must name a transaction kind (${Object.keys(TxKind).join(', ')}); got ${JSON.stringify(kind)}.`,
+      `body.type must name a transaction kind (${Object.keys(TxKind).join(', ')}).`,
     );
   }
   w.u16(TX_VERSION);
@@ -710,12 +831,8 @@ function writeTransaction(w: Writer, tx: Transaction): void {
   }
 }
 
-/**
- * Read the fields and the signature, keeping the signature's scheme byte for
- * rule G6. An unassigned scheme byte fails a decode check (rule G4); scheme 0
- * and scheme 1 are both 64 bytes and are judged after rule G5.
- */
-function readSignedTx(r: Reader, kind: TxKindName): { signed: SignedTx; signatureScheme: number } {
+/** Read the fields before the signature: the header, then the body of `kind`. */
+function readTransaction(r: Reader, kind: TxKindName): Transaction {
   r.u16('transaction version');
   const chainId = bytesToHex(r.take(32, 'chain id'));
   r.u8('transaction kind');
@@ -739,13 +856,23 @@ function readSignedTx(r: Reader, kind: TxKindName): { signed: SignedTx; signatur
         break;
     }
   }
+  return { chainId, signer, nonce, body: body as unknown as TxBody };
+}
+
+/**
+ * Read the fields and the signature, keeping the signature's scheme byte for
+ * rule G6. An unassigned scheme byte fails a decode check (rule G4); scheme 0
+ * and scheme 1 are both 64 bytes and are judged after rule G5.
+ */
+function readSignedTx(r: Reader, kind: TxKindName): { signed: SignedTx; signatureScheme: number } {
+  const tx = readTransaction(r, kind);
   const signatureScheme = r.u8('signature scheme');
   if (signatureScheme !== SCHEME_ED25519 && signatureScheme !== SCHEME_P256) {
     throw new DecodeError('scheme_unknown', 'signature scheme');
   }
   const signature = bytesToHex(r.take(64, 'signature'));
   r.finish('signed transaction');
-  return { signed: { tx: { chainId, signer, nonce, body: body as unknown as TxBody }, signature }, signatureScheme };
+  return { signed: { tx, signature }, signatureScheme };
 }
 
 function refused(reason: TxRefusalReason, detail: string): CerebralError {

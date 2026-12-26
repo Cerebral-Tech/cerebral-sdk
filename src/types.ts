@@ -142,9 +142,9 @@ export interface CerebralClientOptions {
    *
    * Required before any transfer is signed: the transaction binds it, and a
    * node of another network refuses the transaction with `wrong_chain`. Reads
-   * work without it. The node does not report its chain identifier over REST
-   * or JSON-RPC yet, so take it from the network's operator or its genesis
-   * build output.
+   * work without it. Take it from the network's operator. A node reports its
+   * own, which {@link import('./client.js').CerebralClient.fromNode} compares
+   * with this value.
    */
   chainId?: ChainId;
   /**
@@ -178,7 +178,7 @@ export interface CerebralClientOptions {
 export interface SignPayload {
   /** Domain-separation tag hashed in front of the bytes. See {@link DomainTag}. */
   domain: DomainTag;
-  /** Raw bytes to sign, hex-encoded. The enclave hashes them under `domain` and signs the digest. */
+  /** The bytes to sign, hex-encoded: a transaction's, as `encodeTransaction` writes them. The enclave hashes them under `domain` and signs the digest. */
   bytes: Hex;
 }
 
@@ -207,9 +207,10 @@ export interface TransferIntent {
   /** Sender nonce this transfer is valid at. Must equal the account's current nonce. */
   nonce: number | bigint;
   /**
-   * Optional 32-byte payment reference, hex. Defaults to all zero, the value
-   * for none. To bind an invoice number without publishing it, pass
-   * `saltedReference(salt, text)`.
+   * Optional 32-byte payment reference, hex: one that `randomReference()` or
+   * `saltedReference(text)` made in this process, and no other. Defaults to all
+   * zero, the value for none. The reference of `saltedReference(text)` binds an
+   * invoice number without publishing it.
    */
   reference?: Hex;
 }
