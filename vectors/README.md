@@ -6,14 +6,23 @@
 
 | Vector | Check |
 | --- | --- |
-| Every `SignedTx` in `transactions.json` | Encoding from the fields matches `tx_hex`, `tx_id` and `bytes_hex`; decoding returns the fields; Ed25519 over the `cerebral:tx:v2` digest with `signing_seed` reproduces `signature_hex` |
-| Every `RefusedTx` | The decoder refuses it with the node's reason code under the node's rules; for `signature_invalid` the bytes decode and `verifySignedTx` returns false |
+| Every `SignedTx` in `transactions.json` | Encoding from the fields matches `tx_hex`, `tx_id` and `bytes_hex`; decoding returns the fields and encodes back; Ed25519 over the `cerebral:tx:v2` digest with `signing_seed` reproduces `signature_hex`; under another `chain_id` the signature fails, and the decoder refuses the bytes as `wrong_chain` |
+| Every `RefusedTx` | The decoder refuses it with the node's reason code under the node's rules; a signature of the right scheme that does not verify decodes, and `verifySignedTx` returns false. The one of each reserved kind, refused for its kind alone, also encodes back byte for byte and is held to its `chain_id` as the signed ones are |
 | Every vector in `signatures.json` | The bytes decode under the node's rules, and `verifySignedTx` gives the node's answer: false for each `RefusedTx`, true for `sig_accepted_mixed_order_key` |
-| `block_payload_v2_mixed_kinds` | The transaction list splits at the listed offsets by the fixed length of each kind |
+| Every vector in `signatures_p256.json` | A payment with the vector's key as its signer is refused as `bad_tx_encoding`, the node's answer where the genesis file leaves scheme 1 out. The SDK takes no scheme 1 key, so the vector's own verdict stays unchecked |
+| `block_payload_v2_mixed_kinds` | The payload decodes and encodes back byte for byte; its transaction list splits at the listed offsets by the fixed length of each kind |
+| `block_refused_unknown_kind`, `block_refused_reserved_kind` | The payload decoder refuses each for its second transaction, which it names, with the node's reason for such a transaction |
+| `block_refused_trailing_bytes`, `block_refused_count_over` | The payload decoder refuses each as `bad_block_encoding`, a reason of the SDK's own |
+| `block`, `commit_certificate_v2`, `committed_block`, `block_request` and `block_response` in `consensus.json` | Each decodes and encodes back byte for byte; the block hashes to `block_hash`; the certificate verifies for it under the network of `genesis.json`, and not under another chain's |
+| `envelope_v2_commit` in `consensus.json` | The envelope that the certificate's first signer signed, and its hash, match |
 | `reference_salted_hash` in `state.json` | `saltedReference` matches |
 | `genesis_launch_nonce` in `genesis.json` | The chain identifier of every file is the `cerebral:genesis:v1` hash of its genesis bytes |
 
-The consensus, block payload, state root and genesis encodings stay unchecked beyond those rows: the SDK has no encoder for them.
+The last test of `src/codec.test.ts` fails when no test of that file read a `tx_` or `block_` vector of the node.
+
+`src/build.test.ts` holds the builders to the signed transactions, with the reference all zero for the six kinds that the node now refuses with any other, and `src/genesis.test.ts` the genesis reader to both files of `genesis_launch_nonce` and to the kinds in `genesis_ledger_section`. The other consensus messages, the phase tags beyond the commit's, the state root, `fee_table` and `mandate_period_table` stay unchecked: the SDK has no code for them.
+
+`src/node.generated.ts` holds values read from the node's source: the versions and limits of the SDK's block codec and genesis reader, the reason codes of the rules a builder checks, and those of the node's interface. The script that copies the vectors writes it from the same commit.
 
 ## Refresh
 
@@ -24,4 +33,4 @@ scripts/refresh-vectors.sh ~/repos/cerebral/cerebral-node <commit>
 npm test
 ```
 
-The script copies the files from the git objects of that commit and rewrites `SHA256SUMS` and `SOURCE`. `scripts/refresh-vectors.sh --check <checkout>` confirms the vendored copy still equals the pinned commit.
+The script copies every file of the node's vectors folder from the git objects of that commit and rewrites `SHA256SUMS`, `SOURCE` and `src/node.generated.ts`. `scripts/refresh-vectors.sh --check <checkout>` confirms that all of it still is what the commit in `SOURCE` gives.

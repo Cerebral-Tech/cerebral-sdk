@@ -211,7 +211,8 @@ assigned and refused until a genesis file enables it. The enclave signs
 `SHA-256("cerebral:tx:v2" || 0x00 || bytes before the signature)`, and that
 digest is the transaction id. Every kind encodes and decodes through
 `encodeTransaction`, `encodeSignedTx` and `decodeSignedTx`; the node applies
-`InstantPayment` only, and its genesis file enables no other kind yet.
+every kind but the reserved `IdentityAttest` and `NameRegister`, once the
+genesis file of its network enables it.
 `decodeSignedTx` refuses what the node refuses before it checks the signature,
 with the node's reason code (`bad_tx_encoding`, `unknown_kind`,
 `kind_not_enabled`, `wrong_chain`, `signature_invalid`).
@@ -232,7 +233,7 @@ npm run build        # dual CJS + ESM build via tsup
 npm run typecheck    # tsc --noEmit
 npm run test         # vitest, including the golden vectors
 scripts/refresh-vectors.sh <cerebral-node checkout> [<commit>]   # re-vendor the vectors
-scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the pinned commit
+scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the commit in vectors/SOURCE
 ```
 
 ## License

@@ -166,7 +166,7 @@ describe('vendored golden vectors', () => {
     expect(readdirSync(NODE_VECTORS).sort()).toEqual(listed);
   });
 
-  it.fails('come from the cerebral-node commit that the values of node.generated.ts were read from', () => {
+  it('come from the cerebral-node commit that the values of node.generated.ts were read from', () => {
     const source = readFileSync(new URL('SOURCE', VECTORS), 'utf8');
     expect(source).toMatch(/^repo=Cerebral-Tech\/cerebral-node$/m);
     expect(source).toMatch(/^commit=[0-9a-f]{40}$/m);
@@ -330,7 +330,7 @@ describe('golden vectors: Ed25519 verification rule', () => {
 });
 
 describe('golden vectors: key scheme 1, ECDSA P-256', () => {
-  it.fails('cs4_g4_refuses the key of every vector, as a node does whose genesis file leaves scheme 1 out', () => {
+  it('cs4_g4_refuses the key of every vector, as a node does whose genesis file leaves scheme 1 out', () => {
     const p256 = vectorFile('signatures_p256.json');
     expect(p256.format).toBe('cerebral-golden-vectors/1');
     expect(p256.vectors).toHaveLength(13);

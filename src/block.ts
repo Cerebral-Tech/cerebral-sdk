@@ -31,10 +31,9 @@
  * trust is 0 (rule Q1). They then read the block's payload under the network's
  * chain identifier and enabled kinds, hold it to the block's own height and
  * parent, and check each transaction's own signature (rule G6). What the
- * transactions do, the state root they lead to and the genesis file's limits on
- * a block stay the node's to judge, and so does any rule the node has gained
- * since the commit named below, for example that some kinds leave their
- * reference all zero.
+ * transactions do, the state root they lead to, the genesis file's limits on a
+ * block and the rule that some kinds leave their reference all zero stay the
+ * node's to judge.
  *
  * The layouts are those of `cerebral-consensus-core` (the block, the
  * certificate, the envelope) and `cerebral-state` (the committed block, block

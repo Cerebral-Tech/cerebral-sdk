@@ -14,7 +14,7 @@ CEREBRAL_WRITE_VECTORS=1 cargo test -p cerebral-cli --test golden_vectors
 | --- | --- |
 | `consensus.json` | Envelope v2 for each flat-path message (pre-prepare 16, prepare 17, commit 18, view change 19 with and without a lock, new view 20), commit certificate v2, block, committed block, block sync request and response, and the phase tag table |
 | `transactions.json` | One signed transaction of every kind of ADR-011, the refusal vectors with their reason codes, and block payload v2 framing with its refusals |
-| `state.json` | The salted reference of rule PD3 and the state root over the five state tables |
+| `state.json` | The salted reference of rule PD3, the state root over the five state tables, the fee of each kind under rules F1 and F2 (`fee_table`), and the period index of a mandate with the worked example of ADR-011's debit order section (`mandate_period_table`) |
 | `genesis.json` | The ADR-011 ledger section under testnet defaults, and two `genesis.bin` builds of one source that differ only in `launch_nonce`, with their chain identifiers |
 | `signatures.json` | Ed25519 signatures that the verification rule of ADR-010 note 17 refuses, each on an `InstantPayment` that passes every rule before G6, and one signature it accepts |
 | `signatures_p256.json` | ECDSA P-256 signatures of scheme 1 that rules CS1 to CS4 of ADR-010 and rule G6 of ADR-011 refuse, and one signature they accept, as `Signature` vectors |
@@ -69,4 +69,4 @@ The codec of `crates/cerebral-consensus-core/src/codec.rs` writes integers as fi
 
 ## Not yet pinned
 
-`fee_table`, `mandate_period_table` and `block_payload_v2_all_kinds` of the ADR-011 vector table need the ledger rules of ADR-011 build steps 2 to 4, and land with those steps.
+`fee_table` of the ADR-011 vector table landed with ADR-011 build step 2 (queue row A01), and `mandate_period_table` with build step 3 (queue row A02). `block_payload_v2_all_kinds` needs the ledger rules of ADR-011 build step 4, and lands with that step.

@@ -13,9 +13,9 @@
  *
  * This module mirrors `cerebral-state/src/tx.rs` byte for byte and is checked
  * against the node's golden vectors in `vectors/node/transactions.json`.
- * Every assigned kind encodes and decodes. A node built from cerebral-node at
- * the pinned commit applies `InstantPayment` only, and its genesis file
- * enables no other kind.
+ * Every assigned kind encodes and decodes. A node built from the commit
+ * `node.generated.ts` names applies every kind but the two reserved ones, once
+ * the genesis file of its network enables it.
  */
 
 import {

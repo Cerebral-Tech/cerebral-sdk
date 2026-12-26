@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Copy the golden vectors of cerebral-node into vectors/node/ and write
-# src/node.generated.ts from the same commit, or check that the vendored copy
-# and the generated module still match the commits they name.
+# src/node.generated.ts from the same commit, or check that both still are what
+# cerebral-node holds at the commit vectors/SOURCE names.
 #
 # Usage:
 #   scripts/refresh-vectors.sh <cerebral-node checkout> [<commit>]
 #   scripts/refresh-vectors.sh --check <cerebral-node checkout>
 #
 # The copy is taken from the git object store at <commit> (default:
-# origin/holiday), so the working tree of the checkout does not matter.
-# --check reads the vectors at the commit vectors/SOURCE names and the
-# generated module at the commit its NODE_SOURCE names, each of which the
-# last refresh wrote. src/codec.test.ts fails when a vendored file no longer
-# matches vectors/SHA256SUMS.
+# origin/holiday), so the working tree of the checkout does not matter. Every
+# file of the node's vectors folder is copied, so none that the node adds is
+# left behind, and nothing is written here before all of it has been read.
+# src/codec.test.ts fails when a vendored file no longer matches
+# vectors/SHA256SUMS, or when the generated module names another commit than
+# vectors/SOURCE.
 #
 # src/node.generated.ts holds the node values the SDK restates: each limit of
 # the block codec and of the genesis reader from its `pub const` in the
@@ -21,9 +22,9 @@
 # the ADR's rule tables, and every reason code of the node's interface from
 # its docs/api.md, for the SDK's code to import.
 set -euo pipefail
+unset CDPATH # it leads cd to other folders
 
 VECTOR_PATH="crates/cerebral-consensus-core/tests/vectors"
-FILES=(README.md consensus.json genesis.json signatures.json state.json transactions.json)
 ADR_011="docs/adr/adr-011-transaction-model.md"
 API_MD="docs/api.md"
 PHASES_RS="crates/cerebral-consensus-core/src/message.rs"
@@ -140,7 +141,7 @@ phase_tag() {
 # A limit the node's genesis decoder writes as a literal where it reads a
 # field, with no constant naming it: the number in the field's one line,
 # "let enabled_schemes = r.var_bytes(256, ...)" or "enabled_kinds:
-# r.var_bytes(256, W)?", so a change of it in the node fails --check.
+# r.var_bytes(256, W)?", so a refresh takes a change of it in the node.
 genesis_literal() {
   local field="$1" lines
   lines="$(git -C "$node_repo" show "$commit:$GENESIS_RS" |
@@ -235,49 +236,44 @@ generated() {
   printf '] as const;\n'
 }
 
-
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-for f in "${FILES[@]}"; do
-  git -C "$node_repo" show "$commit:$VECTOR_PATH/$f" >"$tmp/$f"
-done
-
-if $check; then
-  for f in "${FILES[@]}"; do
-    cmp -s "$tmp/$f" "$out/node/$f" || {
-      echo "vectors/node/$f differs from cerebral-node $commit" >&2
-      exit 1
-    }
-  done
-  (cd "$out/node" && sha256sum -c --quiet ../SHA256SUMS)
-  echo "vectors/node matches cerebral-node $commit"
-  commit="$(sed -n "s/^export const NODE_SOURCE = '\([0-9a-f]\{40\}\)';$/\1/p" "$root/$GENERATED")"
-  if [[ -z "$commit" ]]; then
-    echo "$GENERATED names no NODE_SOURCE commit" >&2
-    exit 1
-  fi
-  read_values
-  generated >"$tmp/node.generated.ts"
-  cmp -s "$tmp/node.generated.ts" "$root/$GENERATED" || {
-    echo "$GENERATED differs from what cerebral-node $commit gives" >&2
-    exit 1
-  }
-  echo "$GENERATED matches cerebral-node $commit"
-  exit 0
+# All that a refresh writes, made in a folder of its own first.
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/cerebral-vectors.XXXXXX")"
+trap 'rm -rf "${tmp:?}"' EXIT
+mkdir "$tmp/node"
+FILES=()
+while IFS= read -r file; do
+  file="${file#"$VECTOR_PATH/"}"
+  git -C "$node_repo" show "$commit:$VECTOR_PATH/$file" >"$tmp/node/$file"
+  FILES+=("$file")
+done < <(git -C "$node_repo" ls-tree -r --name-only "$commit" "$VECTOR_PATH/")
+if [[ ${#FILES[@]} -eq 0 ]]; then
+  echo "cerebral-node $commit has no files under $VECTOR_PATH" >&2
+  exit 1
 fi
-
-mkdir -p "$out/node"
-rm -f "$out"/node/*
-for f in "${FILES[@]}"; do
-  cp "$tmp/$f" "$out/node/$f"
-done
-(cd "$out/node" && sha256sum "${FILES[@]}") >"$out/SHA256SUMS"
-cat >"$out/SOURCE" <<EOF
+(cd "$tmp/node" && sha256sum "${FILES[@]}") >"$tmp/SHA256SUMS"
+cat >"$tmp/SOURCE" <<EOF
 repo=Cerebral-Tech/cerebral-node
 commit=$commit
 path=$VECTOR_PATH
 EOF
-echo "vectors/node refreshed from cerebral-node $commit"
 read_values
-generated >"$root/$GENERATED"
-echo "$GENERATED written from cerebral-node $commit"
+generated >"$tmp/node.generated.ts"
+
+if $check; then
+  same=true
+  for made in node SHA256SUMS SOURCE; do
+    diff -rq "$tmp/$made" "$out/$made" >&2 || same=false
+  done
+  diff -q "$tmp/node.generated.ts" "$root/$GENERATED" >&2 || same=false
+  if ! $same; then
+    echo "not what cerebral-node $commit gives; a refresh writes it" >&2
+    exit 1
+  fi
+  echo "vectors/ and $GENERATED match cerebral-node $commit"
+  exit 0
+fi
+
+rm -rf "${out:?}/node"
+cp -R "$tmp/node" "$tmp/SHA256SUMS" "$tmp/SOURCE" "$out/"
+cp "$tmp/node.generated.ts" "$root/$GENERATED"
+echo "vectors/ and $GENERATED written from cerebral-node $commit"

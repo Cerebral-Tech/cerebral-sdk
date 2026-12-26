@@ -564,7 +564,7 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
     });
   });
 
-  it.fails("h8_counts a reason the node's interface does not define as unknown_reason, never by what the node wrote", async () => {
+  it("h8_counts a reason the node's interface does not define as unknown_reason, never by what the node wrote", async () => {
     // `enclave_error` and `enclave_unreachable` are error codes of the SDK, here written by a node.
     const refused = ['Mrs Example, account 8001015009087', 'mempool_full', 'reference_not_zero', 'enclave_error'];
     const answers = [

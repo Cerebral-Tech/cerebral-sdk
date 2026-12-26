@@ -1,0 +1,248 @@
+{
+  "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+  "description": "ECDSA P-256 signatures of scheme 1 that rules CS1 to CS4 and G6 refuse, and one they accept",
+  "format": "cerebral-golden-vectors/1",
+  "group": "signatures-p256",
+  "vectors": [
+    {
+      "description": "ECDSA P-256 over SHA-256(D), D = domain_hash(cerebral:tx:v2, message), with an RFC 6979 nonce and s at most (n - 1) / 2 (rules CS1 to CS3)",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+      "encoded_signature_hex": "013b85b8468389d973bdfb93d658e44fa8d4e89e40fe1794a243d0652a9197a73b3cb36feb862d459a576116cc2affe8f6d21915c792b947e5e49d19d764e85744",
+      "key_refused": false,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_valid",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "accepted"
+    },
+    {
+      "description": "The valid signature with s replaced by n - s, which the p256 crate's own check accepts (rule CS2)",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+      "encoded_signature_hex": "013b85b8468389d973bdfb93d658e44fa8d4e89e40fe1794a243d0652a9197a73bc34c901379d2ba66a89ee933d5001708eacde4e6145e569f0f1cb0eb977ace0d",
+      "key_refused": false,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_high_s_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "signature_invalid",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    },
+    {
+      "description": "The valid signature under the key of another scalar",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "010313b2b8c3ae26e7548746c94fae32e32f9dcb327a5000df215f7c077a6b16383b",
+      "encoded_signature_hex": "013b85b8468389d973bdfb93d658e44fa8d4e89e40fe1794a243d0652a9197a73b3cb36feb862d459a576116cc2affe8f6d21915c792b947e5e49d19d764e85744",
+      "key_refused": false,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_wrong_key_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "signature_invalid",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    },
+    {
+      "description": "The signer key with prefix 0x04 in place of 0x02 or 0x03 (rule CS1)",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "0104af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+      "encoded_signature_hex": "013b85b8468389d973bdfb93d658e44fa8d4e89e40fe1794a243d0652a9197a73b3cb36feb862d459a576116cc2affe8f6d21915c792b947e5e49d19d764e85744",
+      "key_refused": true,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_bad_prefix_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "signature_invalid",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    },
+    {
+      "description": "A key of 33 zero bytes, the identity written in place of a compressed point, refused by its prefix (rule CS1)",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "01000000000000000000000000000000000000000000000000000000000000000000",
+      "encoded_signature_hex": "013b85b8468389d973bdfb93d658e44fa8d4e89e40fe1794a243d0652a9197a73b3cb36feb862d459a576116cc2affe8f6d21915c792b947e5e49d19d764e85744",
+      "key_refused": true,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_identity_key_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "signature_invalid",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    },
+    {
+      "description": "A key whose x coordinate, 1, has no point on the curve: the first such x from 1 (rule CS1)",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "01020000000000000000000000000000000000000000000000000000000000000001",
+      "encoded_signature_hex": "013b85b8468389d973bdfb93d658e44fa8d4e89e40fe1794a243d0652a9197a73b3cb36feb862d459a576116cc2affe8f6d21915c792b947e5e49d19d764e85744",
+      "key_refused": true,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_off_curve_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "signature_invalid",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    },
+    {
+      "description": "A key whose x coordinate is the field prime p, which is not a field element (rule CS1)",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "0102ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+      "encoded_signature_hex": "013b85b8468389d973bdfb93d658e44fa8d4e89e40fe1794a243d0652a9197a73b3cb36feb862d459a576116cc2affe8f6d21915c792b947e5e49d19d764e85744",
+      "key_refused": true,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_x_not_below_p_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "signature_invalid",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    },
+    {
+      "description": "The valid signature with s = 0 (rule CS2)",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+      "encoded_signature_hex": "013b85b8468389d973bdfb93d658e44fa8d4e89e40fe1794a243d0652a9197a73b0000000000000000000000000000000000000000000000000000000000000000",
+      "key_refused": false,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_zero_scalar_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "signature_invalid",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    },
+    {
+      "description": "The valid signature with r = 0 (rule CS2)",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+      "encoded_signature_hex": "0100000000000000000000000000000000000000000000000000000000000000003cb36feb862d459a576116cc2affe8f6d21915c792b947e5e49d19d764e85744",
+      "key_refused": false,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_zero_r_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "signature_invalid",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    },
+    {
+      "description": "The valid signature with r = n (rule CS2)",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+      "encoded_signature_hex": "01ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc6325513cb36feb862d459a576116cc2affe8f6d21915c792b947e5e49d19d764e85744",
+      "key_refused": false,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_r_not_below_n_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "signature_invalid",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    },
+    {
+      "description": "ECDSA with D itself as the hash, the output of iOS ecdsaSignatureDigestX962SHA256 or Android NONEwithECDSA given D, low s. Rule CS3 hashes D with SHA-256 first, so the curve operation differs",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+      "encoded_signature_hex": "01867c01a08fb85d507639fa2f2a69d9a59b1dfed14acb63f5b6f102e7001bfecd57362ac541215e7dcbc57759044ef0b2b6ed7f6ee521fcd79f2599087301bd5a",
+      "key_refused": false,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_prehash_of_d_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "signature_invalid",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    },
+    {
+      "description": "The valid signature behind scheme byte 0 under the scheme 1 key (rule G6)",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "encoded_key_hex": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+      "encoded_signature_hex": "003b85b8468389d973bdfb93d658e44fa8d4e89e40fe1794a243d0652a9197a73b3cb36feb862d459a576116cc2affe8f6d21915c792b947e5e49d19d764e85744",
+      "key_refused": false,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_scheme_mismatch_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "signature_invalid",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    },
+    {
+      "description": "The valid key and signature on a network whose genesis file lists scheme 0 alone, refused at decode (rules CS4 and G4)",
+      "digest_hex": "7aa9fa63e9977738c95e3334b61953a720a1a04b848a87a30adcf095541e556a",
+      "enabled_schemes": [
+        0
+      ],
+      "encoded_key_hex": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+      "encoded_signature_hex": "013b85b8468389d973bdfb93d658e44fa8d4e89e40fe1794a243d0652a9197a73b3cb36feb862d459a576116cc2affe8f6d21915c792b947e5e49d19d764e85744",
+      "key_refused": false,
+      "message_hex": "636572656272616c20736368656d65203120676f6c64656e20766563746f72",
+      "name": "sig_p256_scheme_disabled_refused",
+      "prehash_hex": "ad28f84d958c88242b9b1a8f4e00e3ec056aff2672401888b718923fbe01a14c",
+      "reason": "bad_tx_encoding",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "tag": "cerebral:tx:v2",
+      "type": "Signature",
+      "verdict": "refused"
+    }
+  ]
+}
