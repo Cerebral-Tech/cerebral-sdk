@@ -28,4 +28,13 @@ describe('the copy of the contract', () => {
     expect(changed((s) => s.ChainStatus.required.pop())).toThrow('ChainStatus.fee_refusals: a field that is not required');
     expect(changed((s) => (s.AccountState.properties.balance = { type: 'number' }))).toThrow('AccountStateBalance: a form');
   });
+
+  it('reads a field of newer nodes where it is given, also once the document names it', () => {
+    const newer = structuredClone(document);
+    const { BlockEvent } = newer.components.schemas;
+    BlockEvent.required.push('parent');
+    BlockEvent.properties.parent = { $ref: '#/components/schemas/Hash', description: 'Hash of the block before.' };
+    expect(generate(newer, commit)).toBe(generate(document, commit));
+    expect(generate(document, commit)).toContain('  parent?: Hex;');
+  });
 });

@@ -111,6 +111,15 @@ describe('the answers of a gateway', () => {
     expect(fault('Block', { ...block, transitions: [{ height: 4 }] }).message).toContain("'transitions[0].type'");
   });
 
+  it('reads the parent of a block event where it is given, and refuses one of another form', () => {
+    const event = { type: 'block', height: 4, hash: 'ab'.repeat(32), tx_count: 0, transition_count: 0 };
+    expect(decodeAnswer('StreamEvent', event, '/v1/x')).not.toHaveProperty('parent');
+    expect(decodeAnswer('StreamEvent', { ...event, parent: 'cd'.repeat(32) }, '/v1/x')).toMatchObject({ parent: 'cd'.repeat(32) });
+    for (const parent of [null, 5, 'xyz']) {
+      expect(fault('StreamEvent', { ...event, parent }).message).toContain("'parent'");
+    }
+  });
+
   it('takes a new word for a state', () => {
     expect(decodeAnswer('NetworkStatus', { ...example('NetworkStatus'), state: 'resting' }, '/v1/x')).toMatchObject({ state: 'resting' });
   });
