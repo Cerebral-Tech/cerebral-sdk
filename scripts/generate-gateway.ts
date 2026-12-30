@@ -202,6 +202,9 @@ export const INTERFACE_VERSION = ${Number(document.info.version)};
 /** How many requests a second a gateway takes from one address, by its defaults. */
 export const REQUESTS_PER_SECOND = ${document['x-limits'].find(({ id }: Json) => id === 'gateway.rate_per_sec').value};
 
+/** How far above an account's next nonce a node still takes a transaction, by its defaults. It holds none that is further. */
+export const MAX_NONCES_AHEAD = ${document['x-limits'].find(({ id }: Json) => id === 'pool.max_nonce_ahead').value};
+
 /** The most items of one page. */
 export const MAX_PAGE_ITEMS = ${parameters.Limit.schema.maximum};
 
