@@ -7,8 +7,9 @@
  * can do without the organiser, and say what they add up to.
  */
 
-import { buildInstantPayment, type Address, type Gateway, type GatewayClient, type SafeSender } from '@cerebral/sdk';
+import { buildInstantPayment, checkReceivingAddress, type Address, type Gateway, type GatewayClient, type SafeSender } from '@cerebral/sdk';
 import { pay } from '../shared/account.ts';
+import { nameOf } from '../shared/cli.ts';
 
 /** What the group agreed on. Each member keeps a copy. Amounts are in the smallest unit. */
 export interface Terms {
@@ -53,6 +54,14 @@ export interface Pot {
   other: Array<Entry & { what: string }>;
   /** Who may collect from the account now, by a mandate that the organiser signed at any time. */
   mandates: Gateway.Mandate[];
+  /** Whether money kept coming while this was read, so that `holds` may be of a later block than the rest. */
+  isMoving: boolean;
+}
+
+/** A transaction that was read, with the money that it moves. */
+interface Known extends Entry {
+  tx: Gateway.Transaction;
+  move: Move | undefined;
 }
 
 /** Money that a transaction moves. */
@@ -66,6 +75,27 @@ interface Move {
 
 const sumOf = ({ contribution, members }: Terms): bigint => BigInt(contribution) * BigInt(members.length);
 
+/**
+ * The terms from a file that somebody gave, each value held to its kind. A
+ * number in place of a text would read the same to a person and count no payment.
+ */
+export function readTerms(text: string): Terms {
+  const { chainId, pot, contribution, startsAt, roundBlocks, members } = (JSON.parse(text) ?? {}) as Partial<Record<keyof Terms, unknown>>;
+  const need = (holds: boolean, what: string): void => {
+    if (!holds) throw new Error(`These terms do not hold: ${what}.`);
+  };
+  const isAddress = (value: unknown): value is Address => typeof value === 'string' && checkReceivingAddress(value, 'an address in the terms') === value;
+  const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+  need(typeof chainId === 'string' && /^[0-9a-f]{64}$/.test(chainId), 'chainId is 64 hexadecimal digits');
+  need(isAddress(pot), 'pot is an address');
+  need(typeof contribution === 'string' && /^[1-9]\d{0,14}$/.test(contribution), 'contribution is a whole number, as a text');
+  need(isCount(startsAt) && isCount(roundBlocks), 'startsAt and roundBlocks are whole numbers from 1');
+  need(Array.isArray(members) && members.length > 0 && members.every((one) => isAddress(one?.address) && one.address !== pot && nameOf(one.name)), 'each member has a name and an address, which is not that of the pot');
+  const people = (members as Terms['members']).map(({ name, address }) => ({ name, address }));
+  need(new Set(people.flatMap(({ name, address }) => [name, address])).size === 2 * people.length, 'no name and no address is there twice');
+  return { chainId, pot, contribution, startsAt, roundBlocks, members: people } as Terms;
+}
+
 /** What was agreed, for the members to compare. Two copies of the terms that differ give other lines. */
 export const agreement = ({ pot, contribution, members, roundBlocks, startsAt }: Terms): string[] => [
   `the pot is the account ${pot}`,
@@ -78,20 +108,39 @@ export const agreement = ({ pot, contribution, members, roundBlocks, startsAt }:
  * that the organiser says.
  *
  * A member's first payment of the agreed amount is for round 1, the second for
- * round 2, and so on. A payment that was made twice counts for the next round.
+ * round 2, and so on. A payment that was made twice counts for the next round,
+ * and in the last round for none.
  */
-export async function readPot(gateway: GatewayClient, terms: Terms): Promise<Pot> {
-  const newest = async (): Promise<string> => JSON.stringify((await gateway.getAccountHistory(terms.pot, { limit: 1 })).items);
-  for (;;) {
-    const before = await newest();
-    const pot = await readOnce(gateway, terms);
-    // A payment that came while this was read would be in one of the two numbers alone.
-    if ((await newest()) === before) return pot;
+export async function readPot(gateway: GatewayClient, terms: Terms, say: (line: string) => void = () => undefined): Promise<Pot> {
+  const known: Known[] = [];
+  let head: string | undefined;
+  let now: Pick<Pot, 'height' | 'mandates' | 'holds'> | undefined;
+  for (let tries = 1; ; tries += 1) {
+    const { height } = await gateway.getChainStatus();
+    const newer = await newerThan(gateway, terms, known.at(-1)?.txId);
+    // When nothing came since the balance was read, the payments and the balance are of one moment. Anybody can pay in
+    // all the time, and that must keep no member from looking: so it is not tried for ever.
+    const isMoving = newer.head !== head;
+    if (now && (!isMoving || tries > MOST_TRIES)) return { ...addUp(terms, known), ...now, isMoving };
+    head = newer.head;
+    if (newer.entries.length > 50) say(`reading ${newer.entries.length} payments of the organiser's account, up to ten in a second`);
+    for (const entry of newer.entries) {
+      const tx = await gateway.getTransaction(entry.txId);
+      known.push({ ...entry, tx, move: await moveOf(gateway, tx) });
+    }
+    const mandates: Gateway.Mandate[] = [];
+    for await (const page of gateway.pages((cursor) => gateway.listMandates(terms.pot, { role: 'payer', ...(cursor === undefined ? {} : { cursor }) }))) {
+      mandates.push(...page.mandates.filter(({ role }) => role === 'payer'));
+    }
+    now = { height, mandates, holds: BigInt((await gateway.getAccount(terms.pot)).balance) };
   }
 }
 
-async function readOnce(gateway: GatewayClient, terms: Terms): Promise<Pot> {
-  const { height } = await gateway.getChainStatus();
+/** How often the pot is read again because something came in meanwhile. What is read once is not read again. */
+const MOST_TRIES = 10;
+
+/** What the payments make, from the oldest to the newest. */
+function addUp(terms: Terms, known: Known[]): Pick<Pot, 'rounds' | 'mustHold' | 'other'> {
   const { members, startsAt, roundBlocks, contribution, pot } = terms;
   const rounds: Round[] = members.map((receiver, i) => ({ number: i + 1, receiver, begins: startsAt + i * roundBlocks, ends: startsAt + (i + 1) * roundBlocks, paid: new Map() }));
   const other: Pot['other'] = [];
@@ -99,10 +148,8 @@ async function readOnce(gateway: GatewayClient, terms: Terms): Promise<Pot> {
   /** What members paid that is for no round, by their address. */
   const tooMuch = new Map<Address, bigint>();
   let mustHold = 0n;
-  for (const { id: txId, height: at } of await sinceStart(gateway, terms)) {
-    const tx = await gateway.getTransaction(txId);
-    const entry = { txId, height: at };
-    const move = await moveOf(gateway, tx);
+  for (const { txId, height, tx, move } of known) {
+    const entry = { txId, height };
     if (move === undefined) {
       const lets = tx.kind === 'mandate_create' ? (tx.signer === pot ? `a mandate that lets ${who(tx.fields.payee)} collect` : `a mandate of ${who(tx.signer)}`) : undefined;
       other.push({ ...entry, what: lets ?? (tx.kind === 'unknown' ? 'a transaction of a new kind' : tx.kind) });
@@ -113,55 +160,59 @@ async function readOnce(gateway: GatewayClient, terms: Terms): Promise<Pot> {
     const member = members.find(({ address }) => address === (to === pot ? from : to));
     const extra = tooMuch.get(member?.address ?? '') ?? 0n;
     const turn = rounds.find(({ paidOut }) => paidOut === undefined);
+    // A protected payment can still go back, and a mandate is no gift. A refund is as final as a payment.
+    const isFinal = how === '' || how === REFUND;
     let note = how;
-    if (to === pot && member && how === '') {
+    if (to === pot && member && isFinal) {
       mustHold += amount;
-      const unpaid = move.amount === contribution ? rounds.find(({ paid }) => !paid.has(member.name)) : undefined;
+      const unpaid = how === '' && move.amount === contribution ? rounds.find(({ paid }) => !paid.has(member.name)) : undefined;
       if (unpaid) {
         unpaid.paid.set(member.name, entry);
         continue;
       }
       tooMuch.set(member.address, extra + amount);
-      note = ': for no round';
+      note += ': for no round';
     } else if (from === pot && turn && to === turn.receiver.address && amount === sumOf(terms) && how === '') {
       turn.paidOut = entry;
       mustHold -= amount;
       continue;
-    } else if (from === pot && member && amount <= extra && how === '') {
+    } else if (from === pot && member && amount <= extra && isFinal) {
       mustHold -= amount;
       tooMuch.set(member.address, extra - amount);
-      note = ': given back';
+      note += ': given back';
+    } else if (to === pot && member) {
+      note += ': counts for nothing here';
     }
     other.push({ ...entry, what: `${amount} ${to === pot ? `in, from ${who(from)}` : `out, to ${who(to)}`}${note}` });
   }
-  const mandates: Gateway.Mandate[] = [];
-  for await (const page of gateway.pages((cursor) => gateway.listMandates(pot, { role: 'payer', ...(cursor === undefined ? {} : { cursor }) }))) {
-    mandates.push(...page.mandates.filter(({ role }) => role === 'payer'));
-  }
-  return { height, rounds, holds: BigInt((await gateway.getAccount(pot)).balance), mustHold, other, mandates };
+  return { rounds, mustHold, other };
 }
+
+const REFUND = ', as a refund';
 
 /** Who pays whom how much by a transaction, or undefined when it moves no money by itself. */
 async function moveOf(gateway: GatewayClient, tx: Gateway.Transaction): Promise<Move | undefined> {
   if (tx.kind === 'instant_payment') return { from: tx.signer, to: tx.fields.to, amount: tx.fields.amount, how: '' };
-  if (tx.kind === 'refund') return { from: tx.signer, to: tx.fields.to, amount: tx.fields.amount, how: ', as a refund' };
+  if (tx.kind === 'refund') return { from: tx.signer, to: tx.fields.to, amount: tx.fields.amount, how: REFUND };
   if (tx.kind === 'protected_payment') return { from: tx.signer, to: tx.fields.to, amount: tx.fields.amount, how: ', as a protected payment' };
   // What is collected names the mandate alone. The mandate tells who pays.
   if (tx.kind === 'mandate_collect') return { from: (await gateway.getMandate(tx.fields.mandateId)).payer, to: tx.signer, amount: tx.fields.amount, how: ', by a mandate' };
   return undefined;
 }
 
-/** The transactions of the pot's account since the start, the oldest first. */
-async function sinceStart(gateway: GatewayClient, { pot, startsAt }: Terms): Promise<Array<{ id: string; height: number }>> {
-  const found: Array<{ id: string; height: number }> = [];
+/** The transactions of the pot's account after `last`, or since the start, the oldest first. `head` is the newest entry of any kind. */
+async function newerThan(gateway: GatewayClient, { pot, startsAt }: Terms, last: string | undefined): Promise<{ head: string; entries: Entry[] }> {
+  const entries: Entry[] = [];
+  let head: string | undefined;
   for await (const { items } of gateway.pages((cursor) => gateway.getAccountHistory(pot, { limit: 200, ...(cursor === undefined ? {} : { cursor }) }))) {
+    head ??= JSON.stringify(items[0] ?? null);
     for (const item of items) {
       if (item.type !== 'tx') continue;
-      if (item.height < startsAt) return found.reverse();
-      found.push({ id: item.id, height: item.height });
+      if (item.height < startsAt || item.id === last) return { head, entries: entries.reverse() };
+      entries.push({ txId: item.id, height: item.height });
     }
   }
-  return found.reverse();
+  return { head: head ?? '', entries: entries.reverse() };
 }
 
 /** Who has not paid for a round. */
@@ -201,7 +252,7 @@ export async function payOut(gateway: GatewayClient, terms: Terms, sender: SafeS
 }
 
 /** What a member sees. */
-export function describe(terms: Terms, { height, rounds, holds, mustHold, other, mandates }: Pot): string[] {
+export function describe(terms: Terms, { height, rounds, holds, mustHold, other, mandates, isMoving }: Pot): string[] {
   const lines: string[] = [];
   for (const round of rounds.filter(({ begins, paid }) => begins <= height + 1 || paid.size > 0)) {
     lines.push(`round ${round.number}, for ${round.receiver.name}: ${round.paidOut ? `paid out in block ${round.paidOut.height}` : 'not paid out'}`);
@@ -215,6 +266,8 @@ export function describe(terms: Terms, { height, rounds, holds, mustHold, other,
   for (const { counterparty, capPerPeriod, periodBlocks, expiresAt } of mandates) {
     lines.push(`WARNING: ${terms.members.find(({ address }) => address === counterparty)?.name ?? counterparty} may collect up to ${capPerPeriod} from this account every ${periodBlocks} blocks, until block ${expiresAt}`);
   }
-  lines.push(`the organiser's account holds ${holds} and must hold ${mustHold}: ${holds >= mustHold ? 'enough' : `SHORT BY ${mustHold - holds}`}`);
+  if (isMoving) lines.push('Payments kept coming in while this was read, so the next line may be a few blocks behind.');
+  const must = mustHold < 0n ? `0, since the organiser has advanced ${-mustHold}` : mustHold;
+  lines.push(`the organiser's account holds ${holds} and must hold ${must}: ${holds >= mustHold ? 'enough' : `SHORT BY ${mustHold - holds}`}`);
   return lines;
 }

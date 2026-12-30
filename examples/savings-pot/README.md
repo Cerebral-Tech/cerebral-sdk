@@ -105,7 +105,7 @@ the organiser's account holds 1100000 and must hold 100000: enough
 round 1 is not paid out: it waits for cy
 ```
 
-A member's payments of the exact amount count, each for one round. Whoever pays with another app has to pay exactly 50000 for each round: one payment of 100000 is for no round. `show` then lists it as other money, and counts it to what the account must hold until Sam gives it back.
+A member's payments of the exact amount count, each for one round. Whoever pays with another app has to pay exactly 50000 for each round: one payment of 100000 is for no round. `show` then lists it as `for no round`, and counts it to what the account must hold until Sam gives it back, by a payment or a refund. A protected payment counts for nothing here, since it can still go back.
 
 ## What nobody can stop
 
@@ -226,15 +226,15 @@ The organiser's own money is in the same account, and the fee of each payout com
 ## How nobody pays twice
 
 - **One name for each payment.** A contribution always goes to [`SafeSender`](../../README.md#pay-through-it-and-never-twice) under the name of its round, and so does a payout. A name is paid once, however often it is sent.
-- **The chain is asked first.** Before anything is sent, the app reads what was paid already. So a person who has the key and not the record of what they sent does not pay a round again that a block holds. A payment that is still on its way does not show there. The organiser's file matters most, since without that record a payout on its way could be sent a second time. Key and record are in one file, `data/<name>.db`, and the app makes a new key only at `start`: who loses the file loses the account, and all that is in it.
+- **The chain is asked first.** Before anything is sent, the app reads what was paid already. So a person who has the key and not the record of what they sent does not pay a round again that a block holds. A payment that is still on its way does not show there. The organiser's file matters most, since without that record a payout on its way could be sent a second time. Key and record are in one file, `data/<name>.db`, and the app makes a new key only at `start`: who loses the file loses the account, and all that is in it. Who still has the key and not the record follows ["When the store is lost"](../../README.md#when-the-store-is-lost) in the SDK's README before paying anything. This app has no command for it.
 - **In doubt is not failed.** When a payment is in no block after five minutes, the app says that it may still be made and to run the same command again.
-- **A second payment is not lost.** A member's payments are counted in their order, so one that was made twice pays the next round.
+- **A second payment is seen.** A member's payments are counted in their order, so one that was made twice pays the next round. In the last round there is no next one: it is shown as `for no round`, and Sam has to give it back.
 
 It rests on the three things that the [SDK's README](../../README.md#pay-through-it-and-never-twice) names at the end of that section. The first is that the gateway is one honest node, and always the same one.
 
 ## Take it out
 
-The app needs the folder `shared/` beside it and the SDK above both. [`examples/README.md`](../README.md#take-an-example-out) has the commands that copy it into a project of your own.
+The app needs the folder `shared/` beside it and the SDK above both. [`take-out.sh`](../README.md#take-an-example-out) copies it into a folder of your own.
 
 ## Test it
 

@@ -2,11 +2,11 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as pause } from 'node:timers/promises';
-import { buildInstantPayment, checkReceivingAddress } from '@cerebral/sdk';
+import { buildInstantPayment } from '@cerebral/sdk';
 import { accountOf, fund, makeAccount, pay, senderOf, type Net } from '../shared/account.ts';
 import { nameOf, runCommand, whole } from '../shared/cli.ts';
 import type { Store } from '../shared/store.ts';
-import { agreement, contribute, describe, payOut, readPot, type Terms } from './pot.ts';
+import { agreement, contribute, describe, payOut, readPot, readTerms, type Terms } from './pot.ts';
 
 const senderFor = (net: Net, store: Store) => senderOf(net, accountOf(store, 'me'), store);
 
@@ -26,22 +26,15 @@ await runCommand(import.meta.dirname, {
   open: ['<organiser> <contribution> <blocks in a round> <name=address ...> <file>', async ({ gateway, chainId }, store, _, contribution, blocks, people, file) => {
     if (store.getItem('terms') !== null) throw new Error('This person holds a pot already.');
     const pot = accountOf(store, 'me').address;
-    const members = (people as string).trim().split(/\s+/).map((one) => {
-      const [name, address = ''] = one.split('=');
-      return { name: nameOf(name), address: checkReceivingAddress(address, `the address of ${name}`) };
-    });
-    if (new Set(members.flatMap(({ name, address }) => [name, address])).size < 2 * members.length) throw new Error('A name or an address is there twice.');
-    if (members.some(({ address }) => address === pot)) throw new Error('The account that holds the pot cannot be that of a member.');
-    const terms: Terms = {
-      chainId, pot, contribution: String(whole(contribution as string, 'The contribution')),
-      startsAt: (await gateway.getChainStatus()).height + 1, roundBlocks: whole(blocks as string, 'A round'), members,
-    };
+    const members = (people as string).trim().split(/\s+/).map((one) => ({ name: one.split('=')[0], address: one.split('=')[1]?.toLowerCase() }));
+    const startsAt = (await gateway.getChainStatus()).height + 1;
+    const terms = readTerms(JSON.stringify({ chainId, pot, contribution, startsAt, roundBlocks: whole(blocks as string, 'A round'), members }));
     writeFileSync(file as string, `${JSON.stringify(terms, null, 2)}\n`);
     store.setItem('terms', JSON.stringify(terms));
     agreement(terms).forEach((line) => console.log(line));
   }],
   join: ['<name> <file>', async ({ chainId }, store, name, file) => {
-    const terms = JSON.parse(readFileSync(file as string, 'utf8')) as Terms;
+    const terms = readTerms(readFileSync(file as string, 'utf8'));
     if (store.getItem('terms') !== null) throw new Error('This person is in a pot already.');
     if (terms.chainId !== chainId) throw new Error('This pot is on another network.');
     if (!terms.members.some((one) => one.name === name && one.address === accountOf(store, 'me').address)) throw new Error(`These terms do not have ${name} with the address of their account.`);
@@ -51,7 +44,7 @@ await runCommand(import.meta.dirname, {
   terms: ['<name>', async (_net, store) => agreement(termsOf(store)).forEach((line) => console.log(line))],
   show: ['<name>', async ({ gateway }, store) => {
     const terms = termsOf(store);
-    describe(terms, await readPot(gateway, terms)).forEach((line) => console.log(line));
+    describe(terms, await readPot(gateway, terms, console.error)).forEach((line) => console.log(line));
   }],
   contribute: ['<name>', async (net, store, name) => console.log(await contribute(net.gateway, termsOf(store), name as string, senderFor(net, store)))],
   'pay-out': ['<organiser>', async (net, store) => console.log(await payOut(net.gateway, termsOf(store), senderFor(net, store)))],

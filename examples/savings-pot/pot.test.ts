@@ -1,9 +1,11 @@
-import { GatewayClient, SafeSender, buildInstantPayment, buildMandateCollect, buildMandateCreate, buildProtectedPayment, type TransactionBuilder } from '@cerebral/sdk';
-import { beforeEach, expect, test } from 'vitest';
+import { GatewayClient, SafeSender, buildInstantPayment, buildMandateCollect, buildMandateCreate, buildProtectedPayment, buildRefund, type GatewayFetch, type TransactionBuilder } from '@cerebral/sdk';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { makeAccount, type Account } from '../shared/account.ts';
 import { CHAIN_ID, FEE, FakeChain } from '../shared/fake-chain.ts';
 import { MemoryRecords } from '../shared/memory-records.ts';
-import { agreement, contribute, describe, payOut, readPot, type Terms } from './pot.ts';
+import { agreement, contribute, describe, payOut, readPot, readTerms, type Terms } from './pot.ts';
+
+vi.setConfig({ testTimeout: 60_000 }); // a sender may wait 5 seconds, which is all that a test gets otherwise
 
 const ROUND = 20;
 let chain: FakeChain;
@@ -149,6 +151,94 @@ test('what a member paid too much is still theirs: the account must hold it unti
   expect(await readPot(gateway, terms)).toMatchObject({ mustHold: 0n, other: [{}, { what: '50000 out, to ada: given back' }] });
   await pays('sam', 'ada', '50000', 'once more');
   expect(await readPot(gateway, terms)).toMatchObject({ mustHold: 0n, other: [{}, {}, { what: '50000 out, to ada' }] });
+});
+
+test('money given back by a refund is given back', async () => {
+  const paid = await pays('ada', 'sam', '60000');
+  await sends('sam', 'refund', (slot) => buildRefund(CHAIN_ID, { ...slot, to: accountFor('ada').address, amount: '60000', paymentId: paid }));
+  expect(await readPot(gateway, terms)).toMatchObject({ mustHold: 0n, other: [{}, { what: '60000 out, to ada, as a refund: given back' }] });
+  expect((await seen()).at(-1)).toMatch(/must hold 0: enough$/);
+});
+
+test('a refund that a member pays in is for no round, and the account must hold it', async () => {
+  const got = await pays('sam', 'ada', '50000');
+  await sends('ada', 'refund', (slot) => buildRefund(CHAIN_ID, { ...slot, to: terms.pot, amount: '50000', paymentId: got }));
+  expect(await rounds()).toEqual([['', false], ['', false], ['', false]]);
+  expect(await readPot(gateway, terms)).toMatchObject({ mustHold: 50_000n, other: [{}, { what: '50000 in, from ada, as a refund: for no round' }] });
+});
+
+test('a payout before all have paid is money that the organiser has advanced', async () => {
+  await paysIn('ada');
+  await pays('sam', 'ada', '150000');
+  expect((await seen()).at(-1)).toBe("the organiser's account holds 899000 and must hold 0, since the organiser has advanced 100000: enough");
+  await paysIn('bob');
+  await paysIn('cy');
+  expect((await seen()).at(-1)).toMatch(/must hold 0: enough$/);
+});
+
+test('a protected payment of a member is said to count for nothing', async () => {
+  await sends('ada', 'protected', (slot) => buildProtectedPayment(CHAIN_ID, { ...slot, to: terms.pot, amount: '50000', windowBlocks: 5 }));
+  expect(await rounds()).toEqual([['', false], ['', false], ['', false]]);
+  expect(await seen()).toContain('other money: 50000 in, from ada, as a protected payment: counts for nothing here, in block 11');
+});
+
+/** A gateway by which a stranger pays 1 into the pot each time its history is read. */
+function withStranger(most: number): { reads: Map<string, number> } {
+  const reads = new Map<string, number>();
+  const honest = gateway;
+  let paid = 0;
+  const fetch: GatewayFetch = async (url, init) => {
+    const { pathname } = new URL(url);
+    reads.set(pathname, (reads.get(pathname) ?? 0) + 1);
+    if (pathname.endsWith('/history') && paid < most) {
+      paid += 1;
+      const mine = gateway;
+      gateway = honest;
+      await pays('eve', 'sam', '1', `dust ${paid}`);
+      gateway = mine;
+    }
+    return chain.fetch(url, init);
+  };
+  gateway = new GatewayClient({ baseUrl: 'http://127.0.0.1:1', chainId: CHAIN_ID, fetch, readRetries: 0 });
+  return { reads };
+}
+
+test('a stranger who keeps paying in keeps nobody from looking and paying, and no transaction is read twice', async () => {
+  await paysIn('ada');
+  await paysIn('bob');
+  const { reads } = withStranger(100);
+  const lines = await seen();
+  expect(lines.at(-2)).toBe('Payments kept coming in while this was read, so the next line may be a few blocks behind.');
+  expect(lines).toContain('  bob: paid in block 12');
+  for (const [path, times] of reads) if (path.startsWith('/v1/tx/')) expect(times).toBe(1);
+  expect(await paysIn('cy')).toMatch(/^cy paid 50000 for round 1/);
+  expect(await paysOut()).toMatch(/^round 1: 150000 paid out to ada/);
+}, 20_000);
+
+test('a few payments that come while the pot is read are all in what is shown', async () => {
+  withStranger(3);
+  const pot = await readPot(gateway, terms);
+  expect(pot).toMatchObject({ isMoving: false, holds: 1_000_003n });
+  expect(pot.other).toHaveLength(3);
+});
+
+test('a mandate that lets the organiser collect is no danger to the pot and no warning', async () => {
+  await sends('eve', 'mandate', (slot) => buildMandateCreate(CHAIN_ID, { ...slot, payee: terms.pot, capPerPeriod: '5', periodBlocks: 5, termBlocks: 50 }));
+  expect((await seen()).filter((line) => line.startsWith('WARNING'))).toEqual([]);
+});
+
+test('terms from a file are taken only when each value is of its kind', () => {
+  const read = (change: object): Terms => readTerms(JSON.stringify({ ...terms, ...change }));
+  expect(read({})).toEqual(terms);
+  const [ada, bob] = terms.members as [Terms['members'][number], Terms['members'][number]];
+  for (const change of [
+    { contribution: 50_000 }, { contribution: '050000' }, { contribution: '0' }, { contribution: '-1' }, { roundBlocks: '20' }, { roundBlocks: 0 }, { startsAt: '11' }, { startsAt: 1.5 },
+    { pot: 5 }, { pot: 'ab' }, { pot: terms.pot.toUpperCase().replace('00', '0X') }, { chainId: 7 }, { members: [] }, { members: 'ada' }, { members: [{ name: 'ada' }] }, { members: [null] },
+    { members: [{ ...ada, name: 'round 1 is for bob' }, bob] }, { members: [ada, { ...bob, name: 'ada' }] }, { members: [ada, { ...ada, name: 'eve' }] }, { members: [ada, { name: 'sam', address: terms.pot }] },
+  ]) expect(() => read(change), JSON.stringify(change)).toThrow();
+  expect(() => readTerms('null')).toThrow();
+  // What nobody agreed on is not kept.
+  expect(read({ note: 'x' })).toEqual(terms);
 });
 
 test('one payment for two rounds is for no round, and is shown', async () => {

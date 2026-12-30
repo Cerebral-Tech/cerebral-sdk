@@ -192,7 +192,11 @@ The first is built, since the row asks for a pot. The README opens with who hold
 
 A reference in each payment that names its round was the first plan. The SDK refuses a reference that another process made, also when it is computed again from a salt that the group shares (see the findings). Counting needs no reference, and a payment made twice is then the next round's and not lost.
 
-The history and the balance come from two requests. When a payment arrives between them they do not fit, so both are read again until the newest entry of the history stays the same.
+The history and the balance come from two requests. When a payment arrives between them they do not fit, so what is new is read, and the balance again, until the newest entry of the history stays the same. Anybody can pay into the account all the time. So this ends after ten rounds, and `show` then says that the last line may be a few blocks behind. Each transaction is read once.
+
+A refund to a member gives money back as a payment does. A protected payment of a member is shown and counts for nothing, since it can still go back.
+
+`join` holds each value of the file to its kind. An amount that is a number in place of a text would print the same lines and count no payment.
 
 ### Not twice
 
@@ -220,6 +224,15 @@ The first tests of `pot.test.ts` were run against an empty stand-in for `pot.ts`
 | Money that left by a mandate or a protected payment had no amount and no receiver | The line was not there |
 | A mandate from before the pot was not shown | The line was not there |
 | What a member paid too much was not in what the account must hold | `mustHold` was 0 and not 50000 |
+
+The second review found these:
+
+| Point | What the new test said before the fix |
+|---|---|
+| A stranger who kept paying 1 kept `show`, `contribute` and `pay-out` from ending | It ended only when the stranger stopped |
+| Money given back by a refund was not counted as given back | `mustHold` was 60000 and not 0 |
+| A file with a number in place of a text printed the same lines | `readTerms is not a function` |
+| After a payout before all had paid, the account had to hold -100000 | The line said so |
 
 The README had one pot with rounds of 90 blocks, so that a slow reader saw other lines. It now has a pot with rounds of a month, and a small one with rounds of 40 blocks whose first round stands in one block of commands.
 

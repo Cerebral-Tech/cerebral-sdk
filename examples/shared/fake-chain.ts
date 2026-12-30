@@ -76,7 +76,7 @@ export class FakeChain {
     const height = inBlock ? this.height : this.height + 1;
     if (Number(tx.nonce) < this.nonce(signer)) return 'nonce_too_low';
     if (Number(tx.nonce) > this.nonce(signer)) return 'nonce_mismatch';
-    if (body.type !== 'MandateCancel' && this.balance(signer) < FEE + (body.type === 'InstantPayment' || body.type === 'ProtectedPayment' ? body.amount : 0n)) return 'insufficient_balance';
+    if (body.type !== 'MandateCancel' && this.balance(signer) < FEE + (body.type === 'InstantPayment' || body.type === 'Refund' || body.type === 'ProtectedPayment' ? body.amount : 0n)) return 'insufficient_balance';
     if (body.type === 'MandateCollect') {
       const mandate = this.#mandateAt(body.mandateId, height);
       if (!mandate) return 'mandate_not_found';
@@ -98,7 +98,7 @@ export class FakeChain {
     };
     this.nonces.set(signer, Number(nonce) + 1);
     if (body.type !== 'MandateCancel') this.balances.set(signer, this.balance(signer) - FEE);
-    if (body.type === 'InstantPayment') move(signer, body.to, body.amount);
+    if (body.type === 'InstantPayment' || body.type === 'Refund') move(signer, body.to, body.amount);
     if (body.type === 'ProtectedPayment') this.balances.set(signer, this.balance(signer) - body.amount); // held, and paid out by nobody here
     if (body.type === 'MandateCreate') {
       this.mandates.set(id, {
@@ -182,13 +182,14 @@ const PARAMS = {
   },
 };
 
-const KINDS: Record<string, string> = { InstantPayment: 'instant_payment', ProtectedPayment: 'protected_payment', MandateCreate: 'mandate_create', MandateCollect: 'mandate_collect', MandateCancel: 'mandate_cancel' };
+const KINDS: Record<string, string> = { InstantPayment: 'instant_payment', Refund: 'refund', ProtectedPayment: 'protected_payment', MandateCreate: 'mandate_create', MandateCollect: 'mandate_collect', MandateCancel: 'mandate_cancel' };
 
 /** A committed transaction as the gateway writes it. */
 function answerOf(id: string, { tx }: SignedTx, height: number): object {
   const { body } = tx;
   const fields: Record<string, unknown> =
     body.type === 'InstantPayment' ? { to: body.to, amount: String(body.amount) }
+    : body.type === 'Refund' ? { payment_id: body.paymentId, to: body.to, amount: String(body.amount) }
     : body.type === 'ProtectedPayment' ? { to: body.to, amount: String(body.amount), window_blocks: Number(body.windowBlocks) }
     : body.type === 'MandateCreate' ? { payee: body.payee, cap_per_period: String(body.capPerPeriod), period_blocks: Number(body.periodBlocks), term_blocks: Number(body.termBlocks) }
     : body.type === 'MandateCollect' ? { mandate_id: body.mandateId, amount: String(body.amount) }
@@ -196,5 +197,5 @@ function answerOf(id: string, { tx }: SignedTx, height: number): object {
     : {};
   const reference = 'reference' in body ? body.reference : null;
   const fee = body.type === 'MandateCancel' ? '0' : String(FEE);
-  return { id, kind: KINDS[body.type], signer: tx.signer, nonce: Number(tx.nonce), fields, reference, fee, height, position: 0, linked: null };
+  return { id, kind: KINDS[body.type], signer: tx.signer, nonce: Number(tx.nonce), fields, reference, fee, height, position: 0, linked: body.type === 'Refund' ? true : null };
 }

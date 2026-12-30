@@ -28,7 +28,7 @@ Each example has its own `README.md` with prerequisites and run instructions. `d
 
 ## Take an example out
 
-`debit-orders/` runs outside this repository too. `take-out.sh` copies it into a new folder, with `shared/` beside it, a `.gitignore` that keeps the keys in `data/` out of your commits, and the SDK installed above both. The folder must not exist yet, and the script deletes nothing. From this folder, with the SDK built:
+`debit-orders/` and `savings-pot/` run outside this repository too. `take-out.sh` copies the one that you name into a new folder, with `shared/` beside it, a `.gitignore` that keeps the keys in `data/` out of your commits, and the SDK installed above both. The folder must not exist yet, and the script deletes nothing. From this folder, with the SDK built:
 
 ```bash
 NEW=$(mktemp -d)/my-shop  # or a path of your own
