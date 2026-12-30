@@ -127,3 +127,10 @@ test('the CommonJS build shares the SDK with its app', async () => {
   const { GatewayClient } = require('@cerebral/sdk') as typeof import('@cerebral/sdk');
   await harness.withDevnet({ checkout }, async ({ gateway }) => ok(gateway instanceof GatewayClient));
 });
+
+test('twelve accounts that are asked for at once are all funded', async () => {
+  await withDevnet({ checkout }, async ({ gateway, newAccount }) => {
+    const accounts = await Promise.all(Array.from({ length: 12 }, () => newAccount()));
+    for (const { address } of accounts) equal((await gateway.getAccount(address)).balance, '1000000');
+  });
+});
