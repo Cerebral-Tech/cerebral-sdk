@@ -62,6 +62,8 @@ export interface CerebralErrorDetails {
   detail?: string;
   /** HTTP status code, when the failure came from an HTTP response. */
   httpStatus?: number;
+  /** With the reason `not_settled`: how many nonces a recovery still has to use up, each by one payment. */
+  unsettled?: number;
   /** JSON-RPC error code, when the failure came from a `/rpc` response. */
   rpcCode?: number;
   /** Position of the refused item in a list, such as a transaction in a block payload. */

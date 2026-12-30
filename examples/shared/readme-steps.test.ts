@@ -44,6 +44,7 @@ test.each([
   ['an sh block with no reason', block('sh', 'nosuch'), 'does not say why it is not run'],
   ['output that follows no command', block('text', 'x'), 'follows no command'],
   ['two outputs', block('bash', 'echo one') + block('text', 'one') + block('text', 'two'), 'follows no command'],
+  ['commands within a comment', `<!--\n${block('bash', 'echo hidden')}${block('text', 'hidden')}-->\n`, 'could hide a block'],
   ['a failure that && hides', block('bash', 'false && echo x'), 'a && in a bash block'],
   ['a placeholder that nothing defines', block('bash', 'echo one') + block('text', '<any>'), 'unknown placeholder <any>'],
 ])('refuses %s', (_, text, why) => {

@@ -142,6 +142,8 @@ export { SafeSender } from './send.js';
 export type {
   CommittedPayment,
   OutcomeCases,
+  RecoverOptions,
+  RecoveredStore,
   RefusedPayment,
   ReplacedPayment,
   SafeSenderOptions,

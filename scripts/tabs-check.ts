@@ -5,6 +5,11 @@
  *
  * Usage: CHROMIUM=<program> npm run test:tabs -- [<rounds>] [no-revision | no-locks]
  *
+ * The rounds show what the locks do. A read of an old record is too rare to show
+ * in them, so before them the two tabs count in the store as fast as they can,
+ * with and without the revision that `src/tabs.ts` keeps in the browser's
+ * database, and tell how often a tab that had the lock read an old number.
+ *
  * It takes a Chromium that is on the machine and downloads none. The network is
  * the small one of the tests, behind a server of this script, and loses answers
  * on the way. With the second word the sender goes without what lets a tab see
@@ -70,6 +75,17 @@ let [one, two]: [Tab, Tab] = [await browser.open(url), await browser.open(url)];
 const { version, pages } = await browser.about();
 console.log(`${version}, two tabs, ${pages} processes for pages${mode ? `, ${mode}` : ''}`);
 
+const TIMES = 25_000;
+let lostCounts = 0;
+for (const told of [false, true]) {
+  const name = told ? 'with' : 'without';
+  const old = await Promise.all([one, two].map((tab) => tab.run<number>(`count('${name}', ${TIMES}, ${told})`)));
+  await pause(500);
+  const count = Number(await one.run<string>(`localStorage.getItem('${name}')`));
+  if (told) lostCounts = 2 * TIMES - count;
+  console.log(`${2 * TIMES} steps of a count ${name} the revision: ${2 * TIMES - count} lost, an old number was read ${old[0]! + old[1]!} times`);
+}
+
 const paid = (amount: number): number => [...network.chain.values()].filter(({ signed }) => (signed.tx.body as { amount: bigint }).amount === BigInt(amount)).length;
 const errors = new Map<string, number>();
 const noted = (error: Error): { outcome: string } => {
@@ -115,4 +131,4 @@ server.close();
 console.log(`${rounds} rounds: ${Object.entries(counts).map(([kind, count]) => `${count} with ${kind}`).join(', ')}`);
 console.log(`${names.length} names, ${network.chain.size} payments in blocks, ${doubles.length} names paid twice, ${left.length} never paid`);
 for (const [what, count] of errors) console.log(`${count} calls failed: ${what.slice(0, 260)}`);
-process.exit(doubles.length === 0 && left.length === 0 && network.chain.size === names.length ? 0 : 1);
+process.exit(lostCounts === 0 && doubles.length === 0 && left.length === 0 && network.chain.size === names.length ? 0 : 1);

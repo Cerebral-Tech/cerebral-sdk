@@ -71,7 +71,7 @@ ada: period 1 collected, 20000 in block <block>
 nothing more to collect now
 ```
 
-Run `collect` as often as you like, for example each minute by a timer. What is paid is not collected again.
+A real shop has a timer run `collect`, for example each minute, or leaves `watch` running. What is paid is not collected again, however often it runs.
 
 ```bash
 node merchant.ts collect
@@ -182,6 +182,8 @@ A customer who signs a new mandate after that is added again under the same name
 
 Keep `data/shop.db` safe and do not put back an old copy. It also holds the shop's key, without which nobody can collect or use what was collected. When the file is gone or empty the app says so, and makes a new shop only when you run `start`.
 
+When the sender's part of the file is damaged, each command says so and sends nothing. What was sent is then not known, and the way on is that of ["When the store is lost"](../../README.md#when-the-store-is-lost) in the SDK's README. This app has no command for it.
+
 It rests on the three things that the [SDK's README](../../README.md#pay-through-it-and-never-twice) names at the end of that section. The first is that the gateway is one honest node, and always the same one.
 
 ## When a collection is stuck
@@ -192,7 +194,7 @@ The shop gives such a collection up. It cannot call it back, so it signs a payme
 
 ## Take it out
 
-The app needs the folder `shared/` beside it and the SDK above both. [`examples/README.md`](../README.md#take-an-example-out) has the commands that copy it into a project of your own.
+The app needs the folder `shared/` beside it and the SDK above both. [`take-out.sh`](../README.md#take-an-example-out) copies it into a folder of your own.
 
 ## Test it
 

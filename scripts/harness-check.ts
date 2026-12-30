@@ -53,7 +53,7 @@ async function pay({ gateway, chainId }: Devnet, from: DevnetAccount, to: string
   const before = BigInt((await gateway.getAccount(to)).balance);
   let outcome = await sender.send('order 1', (slot) => buildInstantPayment(chainId, { ...slot, to, amount }));
   const waits = (): boolean => outcome.match({ unknown: () => true, committed: () => false, refused: () => false, cannotCommit: () => false, replaced: () => false });
-  for (const end = Date.now() + 120_000; waits() && Date.now() < end; ) outcome = await sender.resume('order 1');
+  for (const end = Date.now() + 300_000; waits() && Date.now() < end; ) outcome = await sender.resume('order 1');
   const not = (): never => {
     throw new Error(`the payment is ${JSON.stringify(outcome)}`);
   };

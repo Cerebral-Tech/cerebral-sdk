@@ -11,6 +11,8 @@
  * - `text` is all that the commands before it print. A line of three points
  *   stands for any lines. <block>, <address> and <transaction> stand for one.
  * - `sh` is not run. The comment <!-- not run: why --> comes before it.
+ *
+ * It has no other comment, since one could hide commands from the reader.
  */
 
 import { fail } from 'node:assert/strict';
@@ -64,6 +66,8 @@ export function blocksOf(readme: string): Block[] {
     } else if (line === '<!-- prints nothing -->') {
       if (open === undefined) refuse('a comment on output that follows no command');
       open = undefined;
+    } else if (line.includes('<!--') && !/^<!-- not run: .+ -->$/.test(line)) {
+      refuse('a comment that is none of the two known ones, and could hide a block');
     } else if (title !== undefined) {
       if (open !== undefined) refuse('a bash block that does not say what it prints');
       heading = title;

@@ -1,6 +1,10 @@
 import { join } from 'node:path';
+import { CerebralError } from '@cerebral/sdk';
 import { connect, type Net } from './account.ts';
 import { Store } from './store.ts';
+
+/** The reasons of a sender whose record is damaged or lost. */
+const LOST = ['store_unreadable', 'store_lost', 'history_not_read'];
 
 /** A command: how it is called, and what it does with its arguments and the records. */
 export type Command = [usage: string, run: (net: Net, store: Store, ...args: string[]) => Promise<void>];
@@ -24,6 +28,8 @@ export async function runCommand(folder: string, commands: Record<string, Comman
     await run(await connect(store), store, ...args);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
+    const reason = CerebralError.is(error) ? error.details?.reason : undefined;
+    if (LOST.includes(String(reason))) console.error('What this account sent is no longer known for sure. Send nothing more, by no program, and follow "When the store is lost" in the README of the SDK.');
     process.exitCode = 1;
   } finally {
     store?.close();
