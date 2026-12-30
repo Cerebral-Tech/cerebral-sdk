@@ -495,7 +495,7 @@ case (`OutcomeCases`). Leaving one out does not compile.
 | `committed` (`CommittedPayment`) | A block holds the payment as the name was first asked to make it. Final | Deliver |
 | `unknown` (`UnknownPayment`) | It may be paid now or later | Show it as pending, with its `reason`, and call `resume` |
 | `refused` (`RefusedPayment`) | No node of the network can ever take it as it is, for example an amount of zero or a payment to oneself. Nothing was paid | Leave it, or correct it: `forget` the name, then `send` the corrected payment with it |
-| `cannotCommit` (`SentPayment`) | Another transaction used its nonce, and no copy is on the chain. Nothing was paid | Call `send` with the same name, which signs it at a new nonce. To pay something else instead, `forget` the name first |
+| `cannotCommit` (`SentPayment`) | Another transaction used its nonce, and no copy is on the chain. Nothing was paid | Call `send` with the same name, which signs it at a new nonce. To pay something else instead, `forget` the name first. If that fails as `not_over`, the payment may have gone through after all: `resume` it |
 | `replaced` (`ReplacedPayment`) | A block holds what you signed with `replace`, and `paid` says what that was. The payment itself can no longer be made | Look at `paid`. If it went to the same receiver, they have that money: do not pay it again. If it went to an account of your own, nothing was paid for the order, and a new name pays it |
 
 What depends on the state of a node, such as `insufficient_balance` or a limit of
@@ -504,10 +504,10 @@ and another may hold a copy that still goes through. Show the reason, and when i
 is mended call `resume`.
 
 A payment that stays `unknown` has one way out, and `replace` is for that alone. It
-signs another payment at the same nonce, one that goes through, such as a small one to another account of your own. Then wait
-until one of the two is in a block, which gives `replaced` or `committed`. Until
-then the first may still be paid, so do not tell the customer that it failed, and
-do not take the money in another way. For a payment of which nothing is out,
+signs another payment at the same nonce, one that goes through, such as a small
+one to another account of your own. Then wait until one of the two is in a block,
+which gives `replaced` or `committed`. Until then the first may still be paid, so
+do not tell the customer that it failed, and do not take the money in another way. For a payment of which nothing is out,
 `replace` fails with the reason `nothing_to_replace`, and its message names the way on.
 
 - The replacement needs balance too, for its amount and its fee. If the account
