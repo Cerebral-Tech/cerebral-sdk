@@ -51,14 +51,14 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 928 tests in 21 files, golden vectors and recorded gateway answers included |
+| Tests | `npm test` | pass, 942 tests in 21 files, golden vectors and recorded gateway answers included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |
 | Vectors | `scripts/refresh-vectors.sh --check <cerebral-node checkout>` | pass at the commit in `vectors/SOURCE` |
 | Contract | `scripts/refresh-contract.sh --check <cerebral-node checkout>` | pass at the commit in `contract/SOURCE` |
 | Devnet | `npm run test:devnet -- <cerebral-node checkout>` | pass at the same commit |
-| Harness | `npm run test:harness -- <cerebral-node checkout>` | pass, 6 tests |
+| Harness | `npm run test:harness -- <cerebral-node checkout>` | pass, 7 tests |
 | Tabs | `CHROMIUM=<program> npm run test:tabs -- 600` | pass with Chromium 145, 900 payments and none made twice. It downloads no browser |
 | Measure | `npm run bench` | the time the checks take on the machine it runs on |
 

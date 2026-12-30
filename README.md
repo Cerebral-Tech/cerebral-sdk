@@ -686,10 +686,13 @@ What `startDevnet` gives (`Devnet`):
   second. A `signer` signs as a device's enclave would.
 - `logs()`, the end of each program's log, `folder` and `processes` (each a
   `DevnetProcess`). A `RunningDevnet` is all this without the client and the accounts.
-- `stop()`, which resolves once no process of it is left and its folder is deleted.
+- `stop()`, which stops the devnet's process group and resolves once no process of it is left and its folder is deleted.
 
 `withDevnet(options, async (devnet) => { ... })` starts one, does the work and
 stops it, also when the work throws.
+
+`DEVNET_PORT` and `DEVNET_DIR` of the environment are ignored. The folder is
+deleted at the end, and one port for all would keep a second devnet from starting.
 
 Several devnets run at once, in one test file or in many, each with ports, a folder
 and a chain of its own. Each is seven programs, so start one for a file and not one
@@ -698,7 +701,10 @@ for a test.
 A start that fails throws a `DevnetError` and leaves nothing. Its message has the
 end of the devnet's log, and its `code` (`DevnetErrorCode`) is `no_checkout`,
 `no_program`, `port_in_use`, `start_timeout`, `start_failed`, `aborted`,
-`bad_option` or `unsupported_platform`. `stop_failed` comes from `stop`.
+`bad_option` or `unsupported_platform`. Two come from `stop`: `stop_failed` when
+processes may still run, and `folder_left` when all have ended and the folder could
+not be deleted. When a start fails and what it started does not stop, both are told
+in one `AggregateError`.
 
 **When the test process ends without `stop`**, by an error, by Ctrl-C or even by
 SIGKILL, a small guard process stops the devnet and deletes its folder within a
@@ -706,14 +712,16 @@ second or so. Only when that guard is killed by SIGKILL too, as when a machine r
 out of memory, does the devnet stay. Then find it and end it by hand:
 
 ```bash
-ps -A -ww -o pgid=,args= | grep '[/]cerebral-harness\.'   # the first number is the process group
+ps -A -ww -o pgid= -o args= | grep '[/]cerebral-harness\.'   # the first number is the process group
 kill -KILL -- -<that number>
 rm -rf "${TMPDIR:-/tmp}"/cerebral-harness.<its six letters>
 ```
 
 A devnet of a test that still runs is in that list too, so go by the folder. The
 harness itself never looks for a process by its name. It stops the one process group
-that it made.
+that it made, so a program that leaves its group is not stopped. None of the node's
+does. A SIGKILL in the instant between the making of the folder and the start of the
+guard leaves an empty folder and no process.
 
 ## Architecture
 

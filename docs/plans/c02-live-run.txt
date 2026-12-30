@@ -1,33 +1,36 @@
 npm run test:harness, on 2026-12-30.
-SDK fdff046. The devnet script is that of cerebral-node 462029c, and the programs were built before.
+SDK 1526b2a. The devnet script is that of cerebral-node 462029c, and the programs were built before.
 
 TAP version 13
 # Subtest: a test starts the devnet through the harness, pays, stops it and finds no process left
 ok 1 - a test starts the devnet through the harness, pays, stops it and finds no process left
-  duration_ms: 8939.360584
-# paid; running: 259554 259643 259644 259645 259646 259647 259648 259649 259555
+  duration_ms: 9047.439549
+# paid; running: 850417 850515 850516 850517 850518 850519 850520 850521 850418
 # stopped; none of them is left
 # Subtest: two at once are two chains, and to stop one leaves the other
 ok 2 - two at once are two chains, and to stop one leaves the other
-  duration_ms: 18319.715995
+  duration_ms: 18934.399973
 # Subtest: a test process that ends by SIGTERM leaves nothing for long
 ok 3 - a test process that ends by SIGTERM leaves nothing for long
-  duration_ms: 6540.387352
+  duration_ms: 6927.751523
 # Subtest: a test process that ends by SIGKILL leaves nothing for long
 ok 4 - a test process that ends by SIGKILL leaves nothing for long
-  duration_ms: 6532.222604
+  duration_ms: 6610.289452
 # Subtest: a start that fails is told by the devnet's own words
 ok 5 - a start that fails is told by the devnet's own words
-  duration_ms: 2510.973962
+  duration_ms: 2530.951655
 # Subtest: the CommonJS build shares the SDK with its app
 ok 6 - the CommonJS build shares the SDK with its app
-  duration_ms: 6421.798237
-1..6
-# tests 6
+  duration_ms: 8234.263976
+# Subtest: twelve accounts that are asked for at once are all funded
+ok 7 - twelve accounts that are asked for at once are all funded
+  duration_ms: 20641.488514
+1..7
+# tests 7
 # suites 0
-# pass 6
+# pass 7
 # fail 0
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 49271.160342
+# duration_ms 72934.450214
