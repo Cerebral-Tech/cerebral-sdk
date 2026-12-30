@@ -105,7 +105,7 @@ What stands for each part, in Chromium 145:
 | Part | Evidence |
 |---|---|
 | The locks | `scripts/tabs-check.ts` runs the sender in two tabs, for one name and for two, and closes a tab in the middle of a call. Of 900 names in 600 rounds each was paid once. Without the locks 21 of 90 were paid twice |
-| The number in the database | Those rounds say nothing of it: without it no name was paid twice either, since a read of an old record is rare. The same script counts in the store in two tabs, one step for each lock, through `src/tabs.ts` itself. Of 50,000 steps 2 were lost without the number. With it an old value was read 3 times, and none was lost |
+| The number in the database | Those rounds say nothing of it: without it no name was paid twice either, since a read of an old record is rare. The same script counts in the store in two tabs, one step for each lock, through `src/tabs.ts` itself. Of 50,000 steps 2 were lost without the number in one run and 10 in another. With it none was lost in either. In the first of them a tab read an old value 3 times and waited, in the second none came up, so the evidence that it catches one is those 3 |
 
 No other browser was tested.
 
