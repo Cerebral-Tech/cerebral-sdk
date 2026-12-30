@@ -24,6 +24,7 @@ const asked: string[] = [];
 /** The next refusals of a read of an account. */
 const limited: string[] = [];
 let paysOut = true;
+let retryAfter = '0';
 let server: Server;
 let checkout = '';
 const paid = new Set<string>();
@@ -32,6 +33,7 @@ beforeEach(async () => {
   refusals.length = asked.length = limited.length = 0;
   paid.clear();
   paysOut = true;
+  retryAfter = '0';
   server = createServer(async (request, response) => {
     let body = '';
     for await (const part of request) body += part;
@@ -44,7 +46,7 @@ beforeEach(async () => {
       asked.push(account);
       const [status, reason] = refusals.shift() ?? [];
       if (paysOut && (status === undefined || reason === 'faucet_timeout')) paid.add(account);
-      if (status !== undefined) return answer(status, { reason, detail: 'no' }, { 'retry-after': '0' });
+      if (status !== undefined) return answer(status, { reason, detail: 'no' }, { 'retry-after': retryAfter });
       return answer(202, { account, amount: '1000000', fee: '1000', status: 'accepted', tx: 'ab'.repeat(32) });
     }
     const account = request.url?.split('/').at(-1) as string;
@@ -123,6 +125,32 @@ describe('@cerebral/sdk/devnet', () => {
     expect(asked).toHaveLength(3);
     expect(limited).toEqual([]);
   });
+
+  it('waits for money no longer than its time, whatever the gateway asks for, and tells the last refusal', async () => {
+    const devnet = await start();
+    const { timeout } = AbortSignal;
+    const limits: number[] = [];
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      limits.push(ms);
+      return timeout.call(AbortSignal, Math.min(ms, 1_000)); // for the minute that it has
+    });
+    try {
+      for (const [reason, wait] of [['faucet_window', '100'], ['rate_limited', '0']] as const) {
+        retryAfter = wait;
+        refusals.push(...Array.from({ length: 10_000 }, (): [number, string] => [429, reason]));
+        const before = Date.now();
+        const error = await devnet.newAccount().then(() => undefined, (failed: unknown) => failed);
+        expect(Date.now() - before).toBeLessThan(4_000);
+        expect(error).toMatchObject({ name: 'DevnetError', code: 'start_failed', message: expect.stringContaining('in 60 seconds'), cause: { details: { reason } } });
+        refusals.length = 0;
+      }
+      paysOut = false;
+      await expect(devnet.newAccount()).rejects.toMatchObject({ code: 'start_failed', message: expect.stringContaining('in 60 seconds') });
+      expect(limits).toContain(60_000);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }, 20_000);
 
   it('holds the client to the network of the genesis file', async () => {
     const { gateway } = await start();
