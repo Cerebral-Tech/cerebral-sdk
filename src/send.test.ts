@@ -259,6 +259,23 @@ describe('what the fourth review found', () => {
       use(undefined);
     }
   };
+  /** Recover, and declare the history read. */
+  const recovered = async (sender: SafeSender, options: Parameters<SafeSender['recover']>[0] = { settle }): Promise<{ settledBelow: number; lost: string[] }> => {
+    const found = await sender.recover(options);
+    await sender.confirmHistoryRead(found.settledBelow);
+    return found;
+  };
+  /** Send as an app does that waits for another tab to end the recovery. */
+  const sendOnce = async (send: () => Promise<SendOutcome>): Promise<SendOutcome> => {
+    for (;;) {
+      try {
+        return await send();
+      } catch (error) {
+        if ((error as CerebralError).details?.reason !== 'history_not_read') throw error;
+        await new Promise((done) => setTimeout(done, 1));
+      }
+    }
+  };
   const reasonOf = async (work: Promise<unknown>): Promise<string | undefined> => (await failure(work)).details?.reason;
 
   it('a cleared store is refused by every call, with its cause, until the app recovers it', () =>
@@ -276,7 +293,7 @@ describe('what the fourth review found', () => {
         expect(error.details?.reason).toBe('store_lost');
         expect(error.message).toMatch(/cleared.*sessionStorage.*recover/s);
       }
-      expect(await start().recover()).toEqual({ settledBelow: 1, lost: [] }); // its nonce is used: nothing is open
+      expect(await recovered(start(), {})).toEqual({ settledBelow: 1, lost: [] }); // its nonce is used: nothing is open
       expect(read(await start().send('order C', pay(7)))).toMatchObject({ is: 'committed', nonce: 1 });
     }), 60_000);
 
@@ -296,7 +313,7 @@ describe('what the fourth review found', () => {
       expect(error.message).toContain('0 to 1');
       expect([signer.signed.length, store.kept.size]).toEqual([signed, 0]);
       network.after = () => network.commit();
-      expect(await start().recover({ settle })).toEqual({ settledBelow: 2, lost: [] });
+      expect(await recovered(start())).toEqual({ settledBelow: 2, lost: [] });
       // Nonce 0 went to the lost payment, which the history shows, and nonce 1 to the app's own.
       expect([paidTo(network, shop), paidTo(network, own)]).toEqual([['5'], ['1']]);
       // Now the app pays order B again. Its lost copy can do nothing any more.
@@ -314,7 +331,7 @@ describe('what the fourth review found', () => {
     network.after = () => network.commit();
     expect(await reasonOf(start().send('order B', pay(5)))).toBe('store_unreadable');
     expect(await reasonOf(start().recover())).toBe('not_settled');
-    expect(await start().recover({ settle, waitMs: 5_000 })).toEqual({ settledBelow: 17, lost: [] });
+    expect(await recovered(start(), { settle, waitMs: 5_000 })).toEqual({ settledBelow: 17, lost: [] });
     // The lost one has committed by now, so 15 above the next nonce is 16.
     expect([paidTo(network, shop), paidTo(network, own).length]).toEqual([['5'], 16]);
     // What was there is kept aside, and not thrown away.
@@ -322,7 +339,7 @@ describe('what the fourth review found', () => {
     expect(read(await start().send('order B', pay(5)))).toMatchObject({ is: 'committed', nonce: 17 });
   });
 
-  it('believes nothing of an old or a damaged record but the names, and refuses those until the app has read the history', () =>
+  it('believes nothing of an old or a damaged record, and tells the names that it still has', () =>
     withTabs(async (tabs) => {
       for (const how of ['old', 'damaged', 'cut off']) {
         const { network, store, sender, start } = setup();
@@ -334,22 +351,116 @@ describe('what the fourth review found', () => {
         store.kept.set(key, how === 'old' ? old : how === 'damaged' ? now.replace(/"id":"./, '"id":"x') : now.slice(0, -40));
         const lost = how === 'old' ? ['order A'] : ['order A', 'order "B"'];
         expect([how, await start().recover({ settle })]).toEqual([how, { settledBelow: 2, lost }]);
-        const submits = network.submits().length;
-        for (const name of lost) {
-          for (const call of [() => start().send(name, pay(5)), () => start().resume(name), () => start().replace(name, pay(1))]) {
-            const error = await failure(call());
-            expect(error.details?.reason).toBe('name_lost');
-            expect(error.message).toMatch(/history.*forget/s);
-          }
-        }
-        expect([await start().unfinished(), network.submits().length]).toEqual([[], submits]);
-        await start().forget('order A');
+        await start().confirmHistoryRead(2);
+        // The app has declared what it knows. A name is free again, and stands for nothing that the old record said.
         expect(read(await start().send('order A', pay(7)))).toMatchObject({ is: 'committed', nonce: 2 });
+        // Only one that does not read is worth the room of a second copy.
+        expect([...store.kept.keys()].filter((other) => other.includes(':lost:'))).toHaveLength(how === 'old' ? 0 : 1);
         tabs.kept.clear();
       }
     }), 30_000);
 
-  it('marks a name that another tab was about to pay while the store was recovered', () =>
+  it('refuses everything until the app says that it has read the history, after a restart and in every tab', () =>
+    withTabs(async () => {
+      const { network, store, signer, sender, start } = setup();
+      commitAtOnce(network);
+      await sender.send('order A', pay(5));
+      const [key] = [...store.kept.keys()] as [string];
+      store.kept.clear();
+      expect(await start().recover()).toEqual({ settledBelow: 1, lost: [] });
+      // The app is ended before it has read the history. Its start-up sends each order that has no outcome.
+      const before = store.kept.get(key);
+      const calls = [
+        () => start().send('order A', pay(5)), () => start().send('order B', pay(6)), () => start().resume('order A'), () => start().replace('order A', pay(1)),
+        () => start().forget('order A'), () => start().unfinished(),
+      ];
+      for (const call of calls) {
+        const error = await failure(call());
+        expect(error.details?.reason).toBe('history_not_read');
+        expect(error.message).toMatch(/recover again.*history.*confirmHistoryRead/s);
+      }
+      // It finds its way back: the same answer, without a payment, a write or a node.
+      network.instead = () => refusal(502, 'node_unreachable');
+      expect(await start().recover({ settle })).toEqual({ settledBelow: 1, lost: [] });
+      network.instead = () => undefined;
+      expect([store.kept.get(key), signer.signed.length, paid(network)]).toEqual([before, 1, ['5']]);
+      // The declaration is of this recovery and no other.
+      for (const other of [0, 2, NaN, undefined as never]) expect(await reasonOf(start().confirmHistoryRead(other))).toBe('other_recovery');
+      expect(await reasonOf(start().send('order B', pay(6)))).toBe('history_not_read');
+      await start().confirmHistoryRead(1);
+      await start().confirmHistoryRead(1); // the app was ended before it knew
+      expect(read(await start().send('order B', pay(6)))).toMatchObject({ is: 'committed', nonce: 1 });
+      expect(await reasonOf(start().recover({ settle }))).toBe('nothing_lost');
+      store.kept.clear();
+      expect(await reasonOf(start().confirmHistoryRead(1))).toBe('store_lost');
+    }), 30_000);
+
+  it('takes no declaration before the recovery has ended', async () => {
+    const { network, start } = setup();
+    network.submitWay = () => 'lost_before';
+    expect(await reasonOf(start().recover({ settle, waitMs: 20 }))).toBe('not_settled');
+    expect(await reasonOf(start().confirmHistoryRead(16))).toBe('store_lost');
+    expect(await reasonOf(setup().sender.confirmHistoryRead(16))).toBe('other_recovery'); // nor for a store that knows of none
+  });
+
+  it('takes a count up again as no more certain than it was', async () => {
+    const { network, start } = setup();
+    network.nonces.set(payer.address, 10);
+    network.submitWay = () => 'lost_before';
+    network.instead = ({ url }) =>
+      url.includes('/accounts/') ? answer(200, { account: payer.address, balance: '9', nonce: 2, exists: true, held_incoming: '0', held_outgoing: '0' }) : undefined;
+    expect((await failure(start().recover({ settle, waitMs: 20 }))).details?.unsettled).toBe(16);
+    network.instead = () => undefined; // the node has caught up
+    network.submitWay = () => 'pass';
+    network.after = () => network.commit();
+    expect(await start().recover({ settle, waitMs: 5_000 })).toMatchObject({ settledBelow: 26 });
+  });
+
+  it('goes by no older recovery than the last', () =>
+    withTabs(async (tabs) => {
+      const { network, store, sender, start } = setup();
+      commitAtOnce(network);
+      await sender.send('order A', pay(5));
+      const [key] = [...store.kept.keys()] as [string];
+      store.kept.clear();
+      await start().recover();
+      const old = store.kept.get(key) as string;
+      await start().confirmHistoryRead(1);
+      await start().send('order B', pay(6));
+      store.kept.set(key, old); // the store loses what came after
+      expect(await reasonOf(start().send('order B', pay(6)))).toBe('store_lost');
+      expect(await start().recover()).toEqual({ settledBelow: 2, lost: [] });
+      expect(tabs.kept.get(key)?.below).toBe(2);
+    }), 30_000);
+
+  it('does not say how many payments it takes before it knows', () =>
+    withTabs(async (tabs) => {
+      const { network, start } = setup();
+      await tabs.set(`cerebral-sends:${CHAIN}:${payer.address}`, { rev: 9, below: 500 });
+      network.instead = () => refusal(502, 'node_unreachable');
+      const error = await failure(start().recover({ waitMs: 50 }));
+      expect(error.details).toEqual({ reason: 'not_settled' });
+      expect(error.message).toContain('node_unreachable');
+    }), 30_000);
+
+  it('goes on in a store that has no room for a second copy', async () => {
+    const { network, store, sender, start } = setup();
+    commitAtOnce(network);
+    await sender.send('order A', pay(5));
+    const [[key, text]] = [...store.kept] as [[string, string]];
+    store.kept.set(key, text.slice(0, -40));
+    const full = {
+      getItem: store.getItem,
+      setItem: (name: string, value: string) => {
+        if ([...store.kept].reduce((sum, [other, one]) => sum + (other === name ? 0 : one.length), value.length) > text.length) throw new Error('quota');
+        store.setItem(name, value);
+      },
+    };
+    expect(await recovered(start({ store: full }), { settle, waitMs: 5_000 })).toEqual({ settledBelow: 17, lost: ['order A'] });
+    expect([...store.kept.keys()]).toEqual([key]);
+  });
+
+  it('refuses a name that another tab was about to pay while the store was recovered', () =>
     withTabs(async () => {
       const { network, store, signer, sender, start } = setup();
       commitAtOnce(network);
@@ -360,7 +471,7 @@ describe('what the fourth review found', () => {
       const recovering = start().recover({ settle });
       const late = failure(start({ staleMs: 1_000 }).send('order C', pay(8)));
       expect(await recovering).toEqual({ settledBelow: 2, lost: ['order C'] });
-      expect((await late).details?.reason).toBe('name_lost');
+      expect((await late).details?.reason).toBe('history_not_read');
       expect(signer.signed).toHaveLength(2); // and nobody was asked to approve it
     }), 30_000);
 
@@ -381,7 +492,7 @@ describe('what the fourth review found', () => {
       no(new Error('the user said no'));
       await first;
       expect(await recovering).toEqual({ settledBelow: 1, lost: ['order C'] });
-      expect((await late).details?.reason).toBe('name_lost');
+      expect((await late).details?.reason).toBe('history_not_read');
       expect(signer.signed).toHaveLength(1);
     }), 30_000);
 
@@ -393,7 +504,7 @@ describe('what the fourth review found', () => {
       await start().send('order B', pay(6));
       const [name, { rev }] = [...tabs.kept][0] as [string, Last];
       store.kept.clear();
-      expect(await start().recover()).toEqual({ settledBelow: 2, lost: [] });
+      expect(await recovered(start(), {})).toEqual({ settledBelow: 2, lost: [] });
       expect(JSON.parse(store.kept.get(name) as string).rev).toBeGreaterThan(rev);
       network.stuck[0] = 1; // a node that has fallen behind says that the nonce is 0
       expect(read(await start().send('order C', pay(7))).nonce).toBe(2);
@@ -439,7 +550,7 @@ describe('what the fourth review found', () => {
     expect(read(await running).is).toBe('committed');
     expect(await recovering).toBe('nothing_lost');
     store.kept.clear();
-    const [, late] = await Promise.all([start().recover({ settle, waitMs: 5_000 }), new Promise((done) => setTimeout(done, 5)).then(() => start({ staleMs: 5_000 }).send('order B', pay(6)))]);
+    const [, late] = await Promise.all([recovered(start(), { settle, waitMs: 5_000 }), new Promise((done) => setTimeout(done, 5)).then(() => sendOnce(() => start({ staleMs: 5_000 }).send('order B', pay(6))))]);
     expect(read(late)).toMatchObject({ is: 'committed', nonce: 17 });
   });
 
@@ -457,7 +568,7 @@ describe('what the fourth review found', () => {
     expect(await reasonOf(start().send('order A', pay(5)))).toBe('store_lost');
     expect((await failure(start().recover())).details?.unsettled).toBe(7);
     store.kept.set('other', 'untouched');
-    expect(await start().recover({ settle, waitMs: 5_000 })).toEqual({ settledBelow: 16, lost: [] });
+    expect(await recovered(start(), { settle, waitMs: 5_000 })).toEqual({ settledBelow: 16, lost: [] });
     expect(paidTo(network, own)).toHaveLength(16);
     expect(read(await start().send('order A', pay(5)))).toMatchObject({ is: 'committed', nonce: 16 });
   });
@@ -558,7 +669,7 @@ describe('what the fourth review found', () => {
     await new Promise((done) => setTimeout(done, 20));
     store.kept.clear();
     network.after = () => network.commit();
-    await start().recover({ settle, waitMs: 5_000 });
+    await recovered(start(), { settle, waitMs: 5_000 });
     // The history shows no payment of it, so the app pays it again.
     expect(paidTo(network, shop)).not.toContain('5');
     expect(read(await start().send('far', pay(5))).is).toBe('committed');
@@ -584,12 +695,13 @@ describe('what the fourth review found', () => {
       expect(await reasonOf(start().send('order A', pay(5)))).toBe('store_lost');
     }), 30_000);
 
-  it('refuses a list of lost names that does not read', async () => {
+  it('refuses a recovery that does not read', async () => {
     const { store, sender, start } = setup();
     await sender.send('order A', pay(5));
     const [[key, text]] = [...store.kept] as [[string, string]];
-    for (const [lost, recovering] of [['x', undefined], [[{ name: 1 }], undefined], [[], { below: 'x', sure: true }], [[], { below: 1 }]]) {
-      store.kept.set(key, JSON.stringify({ ...JSON.parse(text), lost, recovering }));
+    const good = { below: 1, sure: true, done: true, lost: [] };
+    for (const recovering of [null, { ...good, lost: 'x' }, { ...good, lost: [{ name: 1 }] }, { ...good, below: 'x' }, { ...good, sure: 1 }, { ...good, done: undefined }]) {
+      store.kept.set(key, JSON.stringify({ ...JSON.parse(text), recovering }));
       expect(await reasonOf(start().unfinished())).toBe('store_unreadable');
     }
   });
@@ -1900,6 +2012,7 @@ describe('random faults', () => {
   const both = wallet(90).address;
 
   it('never pay a name twice, never commit what was called over, and settle each name by a payment of its own', async () => {
+    let broken = 0;
     const seen: Record<string, number> = {};
     let lost = 0;
     for (let seed = 1; seed <= RUNS; seed += 1) {
@@ -1976,7 +2089,7 @@ describe('random faults', () => {
       const { setItem } = store;
       store.setItem = (key, value) => (written.push(value), setItem(key, value));
       // A few names in each run, so that they meet each other and what happened to them before.
-      const names = loses ? [...ALONE] : [...ALONE.filter(() => chance(0.4)), ...(chance(0.5) ? TWINS.slice(0, 2) : TWINS.slice(2))];
+      const names = loses && chance(0.5) ? [...ALONE] : [...ALONE.filter(() => chance(0.4)), ...(chance(0.5) ? TWINS.slice(0, 2) : TWINS.slice(2))];
 
       const check = (): void => {
         const to = [...network.chain.values()].map(({ signed }) => (signed.tx.body as { to: string }).to);
@@ -2060,15 +2173,78 @@ describe('random faults', () => {
         }
       };
 
-      /** The steps of the README after a recovery, by an app that does what they say and no more. */
-      const afterLoss = async ({ lost: marked }: { lost: string[] }): Promise<void> => {
-        for (const name of ALONE) {
-          // The history says of each order whether it was paid. Its receiver tells it from every other.
-          const isPaid = [...network.chain.values()].some(({ signed }) => (signed.tx.body as { to: string }).to === shopOf(name));
-          if (marked.includes(name)) await start().forget(name);
-          if (isPaid) times.set(name, (times.get(name) as number) + 1); // it is settled, and the next is another order
-          else note(name, await start({ waitMs: 20 }).send(name, builder(name)));
+      /** What the app does at each start: it pays every order that has no outcome. False when it is sent to recover first. */
+      const startUp = async (): Promise<boolean> => {
+        for (const name of names) {
+          if (settled.has(orderOf(name))) continue;
+          try {
+            note(name, await start({ waitMs: 5 }).send(name, builder(name)));
+          } catch (error) {
+            const { details, message } = error as CerebralError;
+            if (['store_lost', 'store_unreadable', 'history_not_read'].includes(details?.reason ?? '')) return false;
+            expect(['node_unreachable', 'name_in_use'], `seed ${seed}: ${message}`).toContain(details?.reason);
+          }
         }
+        return true;
+      };
+      /** Read the history, and note each order that is there as paid. Its receiver, and of two alike the count, tells which it is. */
+      const readHistory = (): void => {
+        const mine = new Set([...settled.values()].map(({ txId }) => txId));
+        for (const name of names) {
+          const kind = name.startsWith('debit') ? 'MandateCreate' : 'InstantPayment';
+          const asked = `${kind} ${shopOf(name)} ${amountOf(name)}`;
+          if (!settled.has(orderOf(name))) {
+            const txId = [...network.chain.keys()].find((id) => !mine.has(id) && said(id).startsWith(`${kind} ${shopOf(name)} `));
+            if (txId === undefined) continue;
+            mine.add(txId);
+            settled.set(orderOf(name), { is: said(txId) === asked ? 'committed' : 'replaced', txId, asked });
+          }
+          times.set(name, (times.get(name) as number) + 1); // the next is another order
+        }
+      };
+      /** The steps of the README when the store is lost. The app may be ended after each, and in the middle of one, and then starts as it always does. */
+      const recoverAll = async (): Promise<void> => {
+        const settle: TransactionBuilder = ({ from, nonce }) => buildInstantPayment(CHAIN, { from, nonce, to: wallet(91).address, amount: '1' });
+        let before: { settledBelow: number; lost: string[] } | undefined;
+        for (let turn = 0; ; turn += 1) {
+          expect(turn, `seed ${seed}: the recovery does not end`).toBeLessThan(300);
+          network.balances.set(payer.address, 1_000n);
+          // The node may be behind when a turn begins, and catches up in the middle of it.
+          const late = chance(0.3) ? Math.floor(random() * 12) : 0;
+          network.stuck.fill(late > 0 ? Math.max(1, network.height - 1 - Math.floor(random() * 12)) : Infinity);
+          network.readAt = undefined;
+          let asked = 0;
+          const { after } = network;
+          network.after = (request) => (after?.(request), (asked += 1) >= late ? void network.stuck.fill(Infinity) : undefined);
+          if (chance(0.4)) await startUp();
+          app = live(chance(0.3) ? Math.floor(random() * 5) : Infinity);
+          const [sender] = app.senders as [SafeSender, SafeSender];
+          const { life } = app;
+          const answered = await sender.recover({ settle, waitMs: chance(0.3) ? 4 : 400 }).catch((error: CerebralError) => {
+            const reason = error.details?.reason ?? error.message;
+            if (life.alive) expect(['nothing_lost', 'not_settled', 'the user said no', 'node_unreachable'], `seed ${seed}`).toContain(reason);
+            return life.alive ? reason : 'ended';
+          });
+          network.after = after;
+          network.stuck.fill(Infinity);
+          if (answered === 'nothing_lost') {
+            // Only a last write that the app did not live to confirm is lost unseen, or the declaration was taken when the app ended.
+            break;
+          }
+          if (typeof answered === 'string') {
+            broken += 1;
+            continue;
+          }
+          if (before !== undefined) expect(answered, `seed ${seed}`).toEqual(before);
+          else lost += 1;
+          before = answered;
+          if (chance(0.3)) continue;
+          readHistory();
+          if (chance(0.3)) continue;
+          const done = await sender.confirmHistoryRead(answered.settledBelow).then(() => life.alive, () => false);
+          if (done) break;
+        }
+        expect(await startUp(), `seed ${seed}: the start after a recovery`).toBe(true);
       };
 
       if (chance(0.5)) {
@@ -2081,28 +2257,11 @@ describe('random faults', () => {
         if (!app.life.alive || chance(0.1)) app = live();
         const [key] = [...store.kept.keys()];
         if (loses && chance(0.2) && key !== undefined) {
-          // The store is cleared, or loses its last writes. The app recovers it, by one node that is not behind.
+          // The store is cleared, or loses its last writes. The app recovers it.
           if (chance(0.3)) store.kept.clear();
           else store.kept.set(key, written.at(-2 - Math.floor(random() * 6)) ?? (written[0] as string));
-          const before = store.kept.get(key);
-          app = live();
-          network.stuck.fill(Infinity);
-          network.readAt = undefined;
           behind = 0;
-          const { instead } = network;
-          network.instead = () => undefined;
-          network.balances.set(payer.address, 1_000n);
-          const settle: TransactionBuilder = ({ from, nonce }) => buildInstantPayment(CHAIN, { from, nonce, to: wallet(91).address, amount: '1' });
-          const recovered = await start({ waitMs: 5_000 }).recover({ settle }).catch((error: CerebralError) => {
-            // Only a last write that the app did not live to confirm can be lost unseen, and nothing was sent on its word.
-            expect([error.details?.reason, store.kept.get(key), JSON.parse(before ?? '{"rev":0}').rev >= (tabs.kept.get(key)?.rev ?? 0)], `seed ${seed}`).toEqual(['nothing_lost', before, true]);
-            return undefined;
-          });
-          if (recovered !== undefined) {
-            lost += 1;
-            await afterLoss(recovered);
-          }
-          network.instead = instead;
+          await recoverAll();
           written.length = 0;
           check();
         }
@@ -2154,6 +2313,7 @@ describe('random faults', () => {
     use(undefined);
     // Enough runs reach every case.
     if (RUNS >= 100) expect(lost).toBeGreaterThan(10);
+    if (RUNS >= 100) expect(broken).toBeGreaterThan(10);
     if (RUNS >= 100) expect(Object.keys(seen).sort()).toEqual(['cannotCommit', 'committed', 'refused', 'replaced', 'unknown']);
   }, Math.max(600_000, RUNS * 1_000));
 });
