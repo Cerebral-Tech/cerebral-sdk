@@ -34,7 +34,8 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
   `Gateway`. The error codes `gateway_unreachable`, `gateway_error`, `bad_answer`
   and `aborted`, and `details.retryAfterMs` and `details.txId`, come with it.
 - `SafeSender`, which pays through a gateway and never twice, with its
-  `SendOutcome` and the count `send`.
+  `SendOutcome` of five cases and the count `send`. It gives a payment without a
+  reference a random one.
 
 ### Changed
 

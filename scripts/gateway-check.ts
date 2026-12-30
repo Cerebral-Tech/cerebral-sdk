@@ -98,13 +98,14 @@ const stateOf = (outcome: SendOutcome): string =>
     unknown: ({ waits, reason }) => `unknown (${reason ?? (waits ? 'it waits for a block' : 'no answer yet')})`,
     refused: ({ reason }) => `refused (${reason})`,
     cannotCommit: () => 'cannot commit',
+    replaced: ({ height }) => `replaced at height ${height}`,
   });
 function paidBy(what: string, outcome: SendOutcome): CommittedPayment {
   say(`${what}: ${stateOf(outcome)}`);
   const not = (): never => {
     throw new Error(`${what} is ${stateOf(outcome)}`);
   };
-  return outcome.match({ committed: (payment) => payment, unknown: not, refused: not, cannotCommit: not });
+  return outcome.match({ committed: (payment) => payment, unknown: not, refused: not, cannotCommit: not, replaced: not });
 }
 
 // New accounts, so that this runs beside devnet-check.ts on one devnet: a phone's P-256 key and a shop's Ed25519 key.
@@ -163,9 +164,15 @@ const dear = await appOf(phone).send('too dear', (slot) => buildInstantPayment(c
 say(`too dear: ${stateOf(dear)}`);
 equal(stateOf(dear), 'unknown (insufficient_balance)');
 const small: TransactionBuilder = (slot) => buildInstantPayment(chainId, { ...slot, to: shop.address, amount: '1' });
-const instead = paidBy('its replacement', await appOf(phone).replace('too dear', small));
-deepEqual([instead.nonce, instead.txIds.length, instead.txIds.indexOf(instead.txId)], [2, 2, 1]);
-committed.push(instead);
+const instead = await appOf(phone).replace('too dear', small);
+say(`its replacement: ${stateOf(instead)}`);
+const none = (): never => {
+  throw new Error(`the replacement is ${stateOf(instead)}`);
+};
+// The name is told as replaced and never as paid, with what was paid instead.
+const { paid: body, ...replaced } = instead.match({ replaced: (payment) => payment, committed: none, unknown: none, refused: none, cannotCommit: none });
+deepEqual([replaced.nonce, replaced.txIds.length, replaced.txIds.indexOf(replaced.txId), 'amount' in body && body.amount], [2, 2, 1, 1n]);
+committed.push(replaced);
 
 // 3. A mandate, and a collection under it by the shop.
 const mandate = await send(phone, 'mandate', (slot) =>
