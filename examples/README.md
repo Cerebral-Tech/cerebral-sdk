@@ -24,18 +24,11 @@ Each example has its own `README.md` with prerequisites and run instructions. `d
 
 ## Take an example out
 
-`debit-orders/` runs outside this repository too, with `shared/` beside it and the SDK installed in the folder above both. From this folder, with the SDK built:
+`debit-orders/` runs outside this repository too. `take-out.sh` copies it into a new folder, with `shared/` beside it, a `.gitignore` that keeps the keys in `data/` out of your commits, and the SDK installed above both. The folder must not exist yet, and the script deletes nothing. From this folder, with the SDK built:
 
 ```bash
-NEW=$(mktemp -d)  # or a folder of your own
-SDK=$(dirname "$PWD")
-cp -r debit-orders shared "$NEW"
-cd "$NEW"
-rm -rf */node_modules */data */*.test.ts
-npm init -y >/dev/null
-npm pkg set type=module
-npm pkg delete dependencies --prefix debit-orders
-npm install --silent --no-audit --no-fund "$SDK"
+NEW=$(mktemp -d)/my-shop  # or a path of your own
+./take-out.sh debit-orders "$NEW"
 ```
 
 <!-- prints nothing -->
@@ -43,8 +36,8 @@ npm install --silent --no-audit --no-fund "$SDK"
 The app then starts as its README says, without the `npm install` there:
 
 ```bash
+cd "$NEW/debit-orders"
 export NODE_OPTIONS=--disable-warning=ExperimentalWarning
-cd debit-orders
 SHOP=$(node merchant.ts start)
 node merchant.ts collect
 ```
