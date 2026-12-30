@@ -260,12 +260,12 @@ The README had one pot with rounds of 90 blocks, so that a slow reader saw other
 
 ### Faults planted
 
-29 faults were planted one at a time, and a test failed for each.
+41 faults were planted one at a time, and a test fails for each. Two passed at first and got a test.
 
 | Fault | Tests | The first of them |
 |---|---|---|
 | A member's payment is counted twice | 6 | each member pays once in each round, and one is paid out |
-| The amount of a contribution is not looked at | 2 | a payment counts once, and one that was made twice is for the next round |
+| The amount of a contribution is not looked at | 3 | a payment counts once, and one that was made twice is for the next round |
 | Anybody's payment counts for the first who has not paid | 1 | a payment counts once, and one that was made twice is for the next round |
 | A round is paid out although a member has not paid | 2 | each member pays once in each round, and one is paid out |
 | A payout goes to the first member each time | 2 | each member pays once in each round, and one is paid out |
@@ -279,20 +279,32 @@ The README had one pot with rounds of 90 blocks, so that a slow reader saw other
 | A member is late one block early | 1 | shows who has paid, who has not, and who is late |
 | Payments from before the pot count | 2 | what was paid before the pot was opened does not count |
 | The missing money is not told | 1 | money that the organiser takes is shown, and is no payout |
-| What was paid out is not taken off | 2 | each member pays once in each round, and one is paid out |
+| What was paid out is not taken off | 3 | each member pays once in each round, and one is paid out |
 | A member pays for a round that has not begun | 3 | each member pays once in each round, and one is paid out |
 | The organiser is not stopped when the money is short | 1 | money that the organiser takes is shown, and is no payout |
-| Other money is not shown | 4 | a payment counts once, and one that was made twice is for the next round |
+| Other money is not shown | 5 | a payment counts once, and one that was made twice is for the next round |
 | A restart does not ask the chain what was paid | 4 | each member pays once in each round, and one is paid out |
 | Any account can pay out | 1 | only the account that holds the pot pays out, and only a member pays in |
 | Any account can pay a member's contribution | 1 | only the account that holds the pot pays out, and only a member pays in |
-| What a member paid too much is not in what must be held | 2 | a payment counts once, and one that was made twice is for the next round |
-| What is given back is not taken off | 1 | what a member paid too much is still theirs: the account must hold it until it is given back |
+| What a member paid too much is not in what must be held | 3 | a payment counts once, and one that was made twice is for the next round |
+| What is given back is not taken off | 2 | what a member paid too much is still theirs: the account must hold it until it is given back |
 | More than was paid too much counts as given back | 2 | money that the organiser takes is shown, and is no payout |
 | Money that leaves by a mandate has no amount | 1 | money that leaves by a mandate or a protected payment is shown with its amount and who gets it |
-| Money that leaves by a protected payment has no amount | 1 | money that leaves by a mandate or a protected payment is shown with its amount and who gets it |
-| The terms are printed without the order of the members | 1 | what was agreed names the account, the terms and the members in their order, so that two copies can be compared |
+| Money that leaves by a protected payment has no amount | 2 | a protected payment of a member is said to count for nothing |
 | A mandate from before the pot is not shown | 1 | a mandate that the organiser signed before the pot was opened is shown while it is in effect |
+| The terms are printed without the order of the members | 1 | what was agreed names the account, the terms and the members in their order, so that two copies can be compared |
+| A stranger can keep the pot from being read | 1 | a stranger who keeps paying in keeps nobody from looking and paying, and no transaction is read twice |
+| What was read is read again | 2 | a stranger who keeps paying in keeps nobody from looking and paying, and no transaction is read twice |
+| The balance and the payments are of two moments | 1 | a few payments that come while the pot is read are all in what is shown |
+| That money kept coming is not told | 1 | a stranger who keeps paying in keeps nobody from looking and paying, and no transaction is read twice |
+| A refund does not give back | 1 | money given back by a refund is given back |
+| A refund counts as a contribution | 1 | a refund that a member pays in is for no round, and the account must hold it |
+| A protected payment counts as money that is owed | 1 | a protected payment of a member is said to count for nothing |
+| A protected payment of a member has no word on what it counts for | 1 | a protected payment of a member is said to count for nothing |
+| The account must hold less than nothing | 1 | a payout before all have paid is money that the organiser has advanced |
+| Mandates that let the organiser collect are warned of | 1 | a mandate that lets the organiser collect is no danger to the pot and no warning |
+| An amount in the file may be a number | 1 | terms from a file are taken only when each value is of its kind |
+| A member in the file may be there twice | 1 | terms from a file are taken only when each value is of its kind |
 
 ## Findings about the SDK
 
