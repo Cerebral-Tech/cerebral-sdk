@@ -15,14 +15,24 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./devnet": {
-      "types": "./dist/devnet.d.ts",
-      "import": "./dist/devnet.js",
-      "require": "./dist/devnet.cjs"
+      "import": {
+        "types": "./dist/devnet.d.ts",
+        "default": "./dist/devnet.js"
+      },
+      "require": {
+        "types": "./dist/devnet.d.cts",
+        "default": "./dist/devnet.cjs"
+      }
     }
   },
   "files": [

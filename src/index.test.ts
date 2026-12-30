@@ -126,6 +126,16 @@ describe('the package entry point', () => {
     expect([...read].filter((file) => file.includes('devnet'))).toEqual([]);
   });
 
+  it('gives each kind of import the types of its own kind', () => {
+    const { exports } = JSON.parse(readFileSync(path('../package.json'), 'utf8'));
+    for (const [entry, file] of [['.', 'index'], ['./devnet', 'devnet']] as const) {
+      expect(exports[entry]).toEqual({
+        import: { types: `./dist/${file}.d.ts`, default: `./dist/${file}.js` },
+        require: { types: `./dist/${file}.d.cts`, default: `./dist/${file}.cjs` },
+      });
+    }
+  });
+
   it('names in the README everything that 0.2.0-pre adds', () => {
     const added = [...VALUES['0.2.0-pre'], ...TYPES['0.2.0-pre']];
     expect(added.filter((name) => !new RegExp(`\\b${name}\\b`).test(README))).toEqual([]);
