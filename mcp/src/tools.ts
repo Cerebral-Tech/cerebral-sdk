@@ -205,7 +205,6 @@ export class ChainTools {
       if (status.chainId !== chainId) {
         throw new Refusal('wrong_chain', `The transaction is signed for the chain ${chainId}, and the gateway serves the chain ${status.chainId}.`);
       }
-      signal.throwIfAborted();
       return client;
     } catch (error) {
       const { code, message, more } = explain(error, late.aborted);

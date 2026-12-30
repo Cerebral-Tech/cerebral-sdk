@@ -411,16 +411,17 @@ describe('submitting', () => {
     expect(network.submits()).toEqual([]);
   });
 
-  it('finds out what became of bytes although the call was ended while they left', async () => {
+  it.each([['pass', 'waits', '/v1/submit_tx'], ['lost_after', 'unknown', '/v1/tx/']] as const)(
+    'goes on to its end when the call is ended while the bytes leave (%s)', async (way, state, last) => {
     const network = new FakeNetwork();
     const end = new AbortController();
     network.after = ({ url }) => {
       if (url.endsWith('/v1/submit_tx')) end.abort();
     };
-    network.submitWay = () => 'lost_after';
+    network.submitWay = () => way;
     const result = await on(network).call('submit_signed_transaction', { signedTransaction: (await signed()).raw }, end.signal);
-    expect(result.structuredContent).toMatchObject({ state: 'unknown' });
-    expect(network.requests.at(-1)!.url).toContain('/v1/tx/');
+    expect(result.structuredContent).toMatchObject({ state });
+    expect(network.requests.at(-1)!.url).toContain(last);
   });
 });
 

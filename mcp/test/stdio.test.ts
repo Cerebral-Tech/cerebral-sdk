@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
-import { REVISIONS, SERVER, connect } from './client.ts';
+import { REVISIONS, SERVER, served, type Connected } from './client.ts';
 
 const recording = JSON.parse(readFileSync(new URL('../../recordings/gateway.json', import.meta.url), 'utf8'));
 const exchange = (name: string): any => recording.exchanges.find((one: any) => one.name === name);
@@ -33,12 +33,14 @@ before(async () => {
   ({ port } = gateway.address() as AddressInfo);
   env = { CEREBRAL_GATEWAY_URL: `http://127.0.0.1:${port}`, CEREBRAL_MCP_SUBMIT: 'on' };
 });
-after(() => gateway.close());
+after(() => {
+  gateway.close();
+  gateway.closeAllConnections();
+});
 
 for (const revision of REVISIONS) {
   test(`serves a client of revision ${revision}`, async () => {
-    const { client, call, log } = await connect(env, revision);
-    try {
+    const work = async ({ client, call }: Connected): Promise<void> => {
       equal(client.getNegotiatedProtocolVersion(), revision);
       const { tools } = await client.listTools();
       deepEqual(tools.map(({ name }) => name), ['get_chain_status', 'get_account', 'get_transaction', 'get_account_history', 'submit_signed_transaction']);
@@ -51,9 +53,8 @@ for (const revision of REVISIONS) {
       equal((await call('submit_signed_transaction', { signedTransaction: recording.payment.raw })).state, 'waits');
       equal((await call('get_account', { account: KEY })).error, 'maybe_private_key');
       equal((await call(KEY)).error, 'no_such_tool');
-    } finally {
-      await client.close();
-    }
+    };
+    const { log } = await served(env, work, { revision });
     match(log(), /get_chain_status/);
     doesNotMatch(log(), new RegExp([ann, KEY, recording.payment.id, recording.payment.raw].join('|')));
   });
@@ -69,11 +70,12 @@ net.Socket.prototype.connect = function (...args) {
   return connect.apply(this, args);
 };
 setInterval(() => { console.log('NOISE'); console.info('NOISE'); console.debug('NOISE'); }, 20).unref();`;
-  const { client, call, log } = await connect(env, '2026-07-28', ['--import', `data:text/javascript,${encodeURIComponent(spy)}`]);
-  await call('get_account', { account: ann });
-  await new Promise((done) => setTimeout(done, 100));
-  await call('submit_signed_transaction', { signedTransaction: recording.payment.raw });
-  await client.close();
+  const work = async ({ call }: Connected): Promise<void> => {
+    await call('get_account', { account: ann });
+    await new Promise((done) => setTimeout(done, 100));
+    await call('submit_signed_transaction', { signedTransaction: recording.payment.raw });
+  };
+  const { log } = await served(env, work, { node: ['--import', `data:text/javascript,${encodeURIComponent(spy)}`] });
   const connections = [...log().matchAll(/^CONNECT (.*)$/gm)].map(([, to]) => to);
   ok(connections.length > 0);
   deepEqual([...new Set(connections)], [`127.0.0.1:${port}`]);
@@ -101,7 +103,7 @@ const initialize = JSON.stringify({
 
 test('writes nothing but messages to stdout, repeats no input that does not read, and ends with its input', async () => {
   const { stdout, stderr, code } = await raw(
-    [initialize, `{"key": "${KEY}"`, KEY, JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 7, arguments: KEY } }), JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' })],
+    [initialize, `{"key": "${KEY}"`, KEY, JSON.stringify({ [KEY]: 1 }), JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 7, arguments: KEY } }), JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' })],
     env,
   );
   equal(code, 0);
@@ -125,11 +127,11 @@ test('does not start without its address, or with arguments, and says why on std
 
 test('submits nothing when that is not turned on', async () => {
   const { CEREBRAL_GATEWAY_URL = '' } = env;
-  const { client, call } = await connect({ CEREBRAL_GATEWAY_URL });
-  const before = asked.length;
-  equal((await call('submit_signed_transaction', { signedTransaction: recording.payment.raw })).error, 'submit_off');
-  equal(asked.length, before);
-  await client.close();
+  await served({ CEREBRAL_GATEWAY_URL }, async ({ call }) => {
+    const before = asked.length;
+    equal((await call('submit_signed_transaction', { signedTransaction: recording.payment.raw })).error, 'submit_off');
+    equal(asked.length, before);
+  });
 });
 
 test('gave the gateway no key in all of this', () => {

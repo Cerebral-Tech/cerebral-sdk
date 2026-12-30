@@ -17,7 +17,7 @@ export interface Connected {
 }
 
 /** Start the server with these settings and connect to it. `node` are options of the server's Node. */
-export async function connect(env: Record<string, string>, revision: (typeof REVISIONS)[number] = '2026-07-28', node: string[] = []): Promise<Connected> {
+async function connect(env: Record<string, string>, revision: (typeof REVISIONS)[number], node: string[]): Promise<Connected> {
   const transport = new StdioClientTransport({ command: process.execPath, args: [...node, SERVER], env, stderr: 'pipe' });
   let log = '';
   transport.stderr?.on('data', (chunk: Buffer) => (log += chunk.toString()));
@@ -25,8 +25,13 @@ export async function connect(env: Record<string, string>, revision: (typeof REV
     { name: 'cerebral-mcp-test', version: '0' },
     { versionNegotiation: { mode: revision === '2025-11-25' ? 'legacy' : { pin: revision } } },
   );
-  await client.connect(transport);
-  await client.listTools(); // from here on it knows the output schemas
+  try {
+    await client.connect(transport);
+    await client.listTools(); // from here on it knows the output schemas
+  } catch (error) {
+    await client.close();
+    throw error;
+  }
   return {
     client,
     log: () => log,
@@ -37,4 +42,19 @@ export async function connect(env: Record<string, string>, revision: (typeof REV
       return { isError: result.isError === true, ...JSON.parse(block.text) };
     },
   };
+}
+
+/** Do `work` with a server, and end it also when `work` throws. A server that is left would keep the test process from ending. */
+export async function served(
+  env: Record<string, string>,
+  work: (server: Connected) => Promise<void>,
+  { revision = '2026-07-28', node = [] }: { revision?: (typeof REVISIONS)[number]; node?: string[] } = {},
+): Promise<Connected> {
+  const server = await connect(env, revision, node);
+  try {
+    await work(server);
+  } finally {
+    await server.client.close();
+  }
+  return server;
 }

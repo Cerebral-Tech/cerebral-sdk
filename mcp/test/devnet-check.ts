@@ -13,7 +13,7 @@ import { deepEqual, equal, match, notEqual, ok } from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { DomainTag, buildInstantPayment, buildMandateCreate, bytesToHex, encodeSignedTx, encodeTransaction, transactionId, type Transaction } from '@cerebral/sdk';
 import { startDevnet, type Devnet, type DevnetAccount } from '@cerebral/sdk/devnet';
-import { REVISIONS, connect, type Connected } from './client.ts';
+import { REVISIONS, served, type Connected } from './client.ts';
 
 const [checkout = process.env['CEREBRAL_NODE_CHECKOUT']] = process.argv.slice(2);
 if (!checkout) {
@@ -41,19 +41,12 @@ async function inBlock({ call }: Connected, id: string): Promise<any> {
   }
   throw new Error(`no block holds ${id}`);
 }
-/** Start the server for the devnet, do `work` and end it. */
-async function served(env: Record<string, string>, revision: (typeof REVISIONS)[number], work: (server: Connected) => Promise<void>): Promise<void> {
-  const server = await connect({ CEREBRAL_GATEWAY_URL: devnet.gatewayUrl, ...env }, revision);
-  try {
-    await work(server);
-  } finally {
-    await server.client.close();
-  }
-}
+/** The settings of a server that asks the devnet. */
+const asks = (more: Record<string, string>): Record<string, string> => ({ CEREBRAL_GATEWAY_URL: devnet.gatewayUrl, ...more });
 
 for (const revision of REVISIONS) {
   test(`status, account, submit, lookup and history over revision ${revision}`, async (t) => {
-    await served({ CEREBRAL_CHAIN_ID: devnet.chainId, CEREBRAL_MCP_SUBMIT: 'on' }, revision, async (server) => {
+    const work = async (server: Connected): Promise<void> => {
       const { call } = server;
       const [payer, payee] = devnet.accounts;
 
@@ -93,13 +86,14 @@ for (const revision of REVISIONS) {
       const second = await call('get_account_history', { account: payer.address, limit: 1, cursor: first.nextCursor });
       deepEqual(second.items.map(({ id, kind }: any) => [id, kind]), [[payment.id, 'instant_payment']]);
       t.diagnostic(`paid by ${payment.id} in block ${transaction.height}`);
-      t.diagnostic(`the server's log:\n${server.log().trimEnd()}`);
-    });
+    };
+    const { log } = await served(asks({ CEREBRAL_CHAIN_ID: devnet.chainId, CEREBRAL_MCP_SUBMIT: 'on' }), work, { revision });
+    for (const line of log().trimEnd().split('\n')) t.diagnostic(line);
   });
 }
 
 test('a refusal of the node is unknown and not a failure, with its reason', async () => {
-  await served({ CEREBRAL_MCP_SUBMIT: 'on' }, '2026-07-28', async ({ call }) => {
+  await served(asks({ CEREBRAL_MCP_SUBMIT: 'on' }), async ({ call }) => {
     const [payer, payee] = devnet.accounts;
     const { nonce, balance } = await call('get_account', { account: payer.address });
     const pay = (at: number, amount: string) => signed(payer, buildInstantPayment(devnet.chainId, { from: payer.address, to: payee.address, amount, nonce: BigInt(at) }));
@@ -118,14 +112,14 @@ test('bytes for another chain, or for a server that is switched off, are not sen
   const waiting = async (): Promise<number> => (await devnet.gateway.getChainStatus()).mempoolSize;
   const { nonce } = await devnet.gateway.getAccount(payer.address);
   const tx = (chainId: string): Transaction => buildInstantPayment(chainId, { from: payer.address, to: payee.address, amount: '9', nonce: BigInt(nonce) });
-  await served({ CEREBRAL_MCP_SUBMIT: 'on' }, '2026-07-28', async ({ call }) => {
+  await served(asks({ CEREBRAL_MCP_SUBMIT: 'on' }), async ({ call }) => {
     equal((await call('submit_signed_transaction', { signedTransaction: (await signed(payer, tx(other))).raw })).error, 'wrong_chain');
   });
-  await served({}, '2026-07-28', async ({ call }) => {
+  await served(asks({}), async ({ call }) => {
     equal((await call('get_chain_status')).submitting, false);
     equal((await call('submit_signed_transaction', { signedTransaction: (await signed(payer, tx(devnet.chainId))).raw })).error, 'submit_off');
   });
-  await served({ CEREBRAL_CHAIN_ID: other }, '2026-07-28', async ({ call }) => {
+  await served(asks({ CEREBRAL_CHAIN_ID: other }), async ({ call }) => {
     equal((await call('get_chain_status')).error, 'wrong_chain');
   });
   equal(await waiting(), 0);
