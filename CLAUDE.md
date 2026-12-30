@@ -51,7 +51,7 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 964 tests in 25 files, golden vectors, recorded gateway answers and the examples' tests without a network included |
+| Tests | `npm test` | pass, 1005 tests in 25 files, golden vectors, recorded gateway answers and the examples' tests without a network included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |
@@ -59,7 +59,7 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 | Contract | `scripts/refresh-contract.sh --check <cerebral-node checkout>` | pass at the commit in `contract/SOURCE` |
 | Devnet | `npm run test:devnet -- <cerebral-node checkout>` | pass at the same commit |
 | Harness | `npm run test:harness -- <cerebral-node checkout>` | pass, 7 tests |
-| Examples | `npm run test:examples -- <cerebral-node checkout>` | pass, 1 README |
+| Examples | `npm run test:examples -- <cerebral-node checkout>` | pass, 1 README, and an example copied out of the repository |
 | Tabs | `CHROMIUM=<program> npm run test:tabs -- 600` | pass with Chromium 145, 900 payments and none made twice. It downloads no browser |
 | Measure | `npm run bench` | the time the checks take on the machine it runs on |
 

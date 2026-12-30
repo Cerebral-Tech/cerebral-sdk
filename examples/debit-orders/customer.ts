@@ -4,7 +4,7 @@
  */
 
 import { buildInstantPayment, buildMandateCancel, buildMandateCreate } from '@cerebral/sdk';
-import { accountOf, fund, pay, senderOf, type Net } from '../shared/account.ts';
+import { accountOf, fund, makeAccount, pay, senderOf, type Net } from '../shared/account.ts';
 import { nameOf, runCommand, whole } from '../shared/cli.ts';
 import type { Store } from '../shared/store.ts';
 
@@ -12,7 +12,7 @@ const senderFor = (net: Net, store: Store) => senderOf(net, accountOf(store, 'cu
 
 await runCommand(import.meta.dirname, {
   start: ['<name>', async ({ gateway }, store) => {
-    const { address } = accountOf(store, 'customer');
+    const { address } = makeAccount(store, 'customer');
     await fund(gateway, address);
     console.log(address);
   }],

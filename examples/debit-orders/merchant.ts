@@ -1,6 +1,6 @@
 /** The shop's command line. Its records and its test keys are in data/shop.db. */
 
-import { accountOf, fund, senderOf, type Net } from '../shared/account.ts';
+import { accountOf, fund, makeAccount, senderOf, type Net } from '../shared/account.ts';
 import { runCommand, whole } from '../shared/cli.ts';
 import type { Store } from '../shared/store.ts';
 import { Collector } from './collector.ts';
@@ -12,7 +12,8 @@ const collectorOf = (net: Net, store: Store): Collector => {
 
 await runCommand(import.meta.dirname, {
   start: ['', async ({ gateway }, store) => {
-    const { address } = accountOf(store, 'shop');
+    const { address } = makeAccount(store, 'shop');
+    makeAccount(store, 'spare');
     await fund(gateway, address);
     console.log(address);
   }],
@@ -24,6 +25,7 @@ await runCommand(import.meta.dirname, {
     if (await collectorOf(net, store).collectDue()) console.log('nothing more to collect now');
     else process.exitCode = 1;
   }],
-  watch: ['<period>', async (net, store, period) => collectorOf(net, store).watch(whole(period as string, 'The period'))],
+  // Collects from everybody, and ends once this customer's period was tried. With a high number it goes on until the mandate ends.
+  watch: ['<customer> <period>', async (net, store, customer, period) => collectorOf(net, store).watch(whole(period as string, 'The period'), customer)],
   list: ['', async (net, store) => (await collectorOf(net, store).list()).forEach((line) => console.log(line))],
 }, () => 'shop.db');

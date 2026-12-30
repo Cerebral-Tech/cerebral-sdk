@@ -21,42 +21,41 @@ A devnet that is started again is a new network. Delete `data/` then.
 
 ## Set up
 
-Run everything below in one terminal, in this folder. Node 22 still calls two of its parts experimental, SQLite and running TypeScript, and the second line keeps it from saying so each time.
+Run everything below in one terminal, in this folder. Paste each block as a whole, and take as long as you like between two blocks.
+
+Node 22 still calls two of its parts experimental, SQLite and running TypeScript. The second line keeps it from saying so each time.
 
 ```bash
-npm install --no-audit --no-fund
+npm install --silent --no-audit --no-fund
 export NODE_OPTIONS=--disable-warning=ExperimentalWarning
 ```
 
-The shop and two customers each make a key, and the faucet pays each of them 1000000. `start` prints the address.
+<!-- prints nothing -->
+
+The shop and three customers each make a key, and the faucet pays each of them 1000000. `start` prints the address, which goes into a variable here.
 
 ```bash
 SHOP=$(node merchant.ts start)
 ADA=$(node customer.ts start ada)
 BOB=$(node customer.ts start bob)
+CY=$(node customer.ts start cy)
 ```
 
-## Sign the mandates
+<!-- prints nothing -->
 
-Time on the chain is counted in blocks, about one a second. Here a period is 60 blocks, so that you see several. A month is about 2592000.
+## Sign a mandate
 
-Ada allows the shop to collect up to 40000 in a period, and her mandate ends after 180 blocks. Bob allows 20000, for 600 blocks. `sign` prints the id of the mandate.
+Time on the chain is counted in blocks, about one a second, so a month is about 2592000.
 
-```bash
-ADA_MANDATE=$(node customer.ts sign ada gym "$SHOP" 40000 60 180)
-BOB_MANDATE=$(node customer.ts sign bob gym "$SHOP" 20000 60 600)
-```
-
-The shop takes them on for 20000 a period each. It reads the terms from the chain and not from the customer.
+Ada allows the shop to collect up to 40000 in a month, for twelve months. `sign` prints the id of the mandate. The shop takes it on for 20000 a month. It reads the terms from the chain and not from the customer.
 
 ```bash
+ADA_MANDATE=$(node customer.ts sign ada gym "$SHOP" 40000 2592000 31104000)
 node merchant.ts add ada "$ADA_MANDATE" 20000
-node merchant.ts add bob "$BOB_MANDATE" 20000
 ```
 
 ```text
-ada: 20000 every 60 blocks until block <block>
-bob: 20000 every 60 blocks until block <block>
+ada: 20000 every 2592000 blocks until block <block>
 ```
 
 ## Collect
@@ -69,7 +68,6 @@ node merchant.ts collect
 
 ```text
 ada: period 1 collected, 20000 in block <block>
-bob: period 1 collected, 20000 in block <block>
 nothing more to collect now
 ```
 
@@ -84,87 +82,105 @@ node merchant.ts list
 nothing more to collect now
 ada: paid 20000, owes 0, mandate active until block <block>
   period 1: paid in block <block> by <transaction>
-bob: paid 20000, owes 0, mandate active until block <block>
-  period 1: paid in block <block> by <transaction>
 ```
 
 ## A customer without funds
 
-Ada spends nearly all she has. `watch 2` then follows the chain, collects when a period begins, and ends once period 2 of every mandate has been tried.
+Bob signs too, and then spends nearly all that he has.
 
 ```bash
-node customer.ts pay ada rent "$BOB" 970000
-node merchant.ts watch 2
+BOB_MANDATE=$(node customer.ts sign bob gym "$SHOP" 20000 2592000 31104000)
+node merchant.ts add bob "$BOB_MANDATE" 20000
+node customer.ts pay bob rent "$ADA" 990000
+node merchant.ts collect
 node merchant.ts list
 ```
 
 ```text
-ada: period 2 not collected, the account holds 8000
-ada: paid 20000, owes 20000, mandate active until block <block>
-  period 2: owed
+bob: 20000 every 2592000 blocks until block <block>
+paid 990000 in block <block>
+bob: period 1 not collected, the account holds 8000
+nothing more to collect now
+...
+bob: paid 0, owes 20000, mandate active until block <block>
+  period 1: owed
   last try: the account holds 8000
 ```
 
-The shop looks at the account first, so a try without funds costs no fee. Ada gets money again, and the next `collect` takes what she owes. `watch` tries ten times in a period by itself.
+The shop looks at the account first, so a try without funds costs no fee. Bob gets money again, and the next `collect` takes what he owes.
 
 ```bash
-node customer.ts pay bob loan "$ADA" 500000
+node customer.ts pay ada loan "$BOB" 500000
 node merchant.ts collect
 ```
 
 ```text
-ada: period 2 collected, 20000 in block <block>
+paid 500000 in block <block>
+bob: period 1 collected, 20000 in block <block>
+nothing more to collect now
 ```
 
 What was missed can be collected in a later period too, when the mandate has room for it. Ada's has, with 40000 for an instalment of 20000. Bob's has not: an instalment of his that is missed for a whole period stays owed.
 
-## Stop it in the middle
+## Period after period, and killed in the middle
 
-Kill the program at any moment, as a power cut would, and start it again. Here that is after 20 seconds.
+`watch` follows the chain and collects from every customer when a period begins. Who could not pay is tried ten times in a period. `watch cy 3` ends once period 3 of Cy's mandate was tried.
+
+Cy's periods are 30 blocks, so that you see three of them, and the mandate ends after 90 blocks. The program is killed after 20 seconds, as by a power cut, and started again.
 
 ```bash
-node merchant.ts watch 3 &
+CY_MANDATE=$(node customer.ts sign cy gym "$SHOP" 20000 30 90)
+node merchant.ts add cy "$CY_MANDATE" 20000
+node merchant.ts watch cy 3 &
 sleep 20
-kill -9 $!
-wait $! || true
-node merchant.ts watch 3
+kill -9 $! || true
+wait $! 2>/dev/null || true
+node merchant.ts watch cy 3
 node merchant.ts list
 ```
 
 ```text
-ada: paid 60000, owes 0, mandate active until block <block>
-  period 3: paid in block <block> by <transaction>
-bob: paid 60000, owes 0, mandate active until block <block>
+cy: 20000 every 30 blocks until block <block>
+...
+cy: paid 60000, owes 0, mandate active until block <block>
+  period 1: paid in block <block> by <transaction>
+  period 2: paid in block <block> by <transaction>
   period 3: paid in block <block> by <transaction>
 ```
 
 ## A mandate that ends
 
-Bob cancels. He needs neither the shop nor a fee for that. Ada's mandate comes to the end of its 180 blocks.
+Bob cancels. He needs neither the shop nor a fee for that. Cy's mandate comes to the end of its 90 blocks, and `watch` ends with it.
 
 ```bash
 node customer.ts cancel bob gym
-node merchant.ts watch 4
+node merchant.ts watch cy 4
+node merchant.ts collect
 node merchant.ts list
 ```
 
 ```text
 cancelled in block <block>
-bob: period 4 not collected, the mandate is cancelled
-ada: paid 60000, owes 0, mandate expired at block <block>
-bob: paid 60000, owes 0, mandate cancelled at block <block>
+nothing more to collect now
+...
+bob: paid 20000, owes 0, mandate cancelled at block <block>
+  period 1: paid in block <block> by <transaction>
+cy: paid 60000, owes 0, mandate expired at block <block>
+...
 ```
 
-An instalment that is still owed when the mandate has ended stays on the list. The chain no longer lets the shop collect it, so the shop has to ask for it in another way.
+An instalment that is still owed when the mandate has ended stays on the list. The chain no longer lets the shop collect it, so the shop has to ask for it in another way. The app has no command to note what a customer pays by hand.
+
+A customer who signs a new mandate after that is added again under the same name.
 
 ## How it does not collect twice
 
 - **One name for each instalment.** The collection for a period always goes to [`SafeSender`](../../README.md#pay-through-it-and-never-twice) under the same name, made of the mandate, the period and the number of the try. A name is paid once, however often it is sent.
-- **In doubt is not failed.** When no answer comes, the outcome is `unknown` and the collection may still go through. The shop then sends nothing else, and asks for that one first the next time.
+- **In doubt is not failed.** When no answer comes, the outcome is `unknown` and the collection may still go through. The shop then sends nothing else, and asks for that one first the next time. It does so also when the customer has cancelled since, because the block that ended the mandate may hold the collection as well.
 - **One file for all records.** What the sender signed and what the shop noted are in `data/shop.db`, so one is not lost without the other. A second program that opens the file is refused.
 - **The chain has the last word.** Before each collection the shop compares the mandate's collections with its records. When the chain has one that the records do not know, as after an old copy of the file was put back, it collects nothing more from that customer and says so.
 
-Keep `data/shop.db` safe and do not put back an old copy.
+Keep `data/shop.db` safe and do not put back an old copy. It also holds the shop's key, without which nobody can collect or use what was collected. When the file is gone or empty the app says so, and makes a new shop only when you run `start`.
 
 It rests on the three things that the [SDK's README](../../README.md#pay-through-it-and-never-twice) names at the end of that section. The first is that the gateway is one honest node, and always the same one.
 
@@ -172,11 +188,17 @@ It rests on the three things that the [SDK's README](../../README.md#pay-through
 
 A customer can spend the money, or cancel, in the second between the shop's look and the block. The node may then hold the collection for minutes, and every other collection of the shop waits behind it, since the chain takes the transactions of one account in their order.
 
-The shop gives such a collection up. It cannot call it back, so it signs a payment of 1 to a second account of its own for the same place in the order, and the chain takes only one of the two. On a devnet that took five to ten minutes. The outcome is then `replaced`, nothing was collected, and the next try gets a new name.
+The shop gives such a collection up. It cannot call it back, so it signs a payment of 1 to a second account of its own for the same place in the order, and the chain takes only one of the two. That takes five to seven minutes, and over ten with an older node. The outcome is then `replaced`, nothing was collected, and the next try gets a new name.
+
+## Take it out
+
+The app needs the folder `shared/` beside it and the SDK above both. [`examples/README.md`](../README.md#take-an-example-out) has the commands that copy it into a project of your own.
 
 ## Test it
 
 `npm test` starts a devnet, runs the commands of this README in their order, and compares what they print with what stands here. After each part it reads from the chain what was really collected. It needs a checkout of cerebral-node, whose repository is not public, or its built programs. The SDK's README tells [how to name them](../../README.md#test-an-app-against-a-devnet).
+
+<!-- not run: it starts the test that runs this README -->
 
 ```sh
 CEREBRAL_NODE_CHECKOUT=<cerebral-node checkout> npm test
