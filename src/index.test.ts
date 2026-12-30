@@ -88,7 +88,7 @@ function program(): ts.Program {
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
-    paths: { '@cerebral/sdk': [ENTRY] },
+    paths: { '@cerebral/sdk': [ENTRY], '@cerebral/sdk/devnet': [path('devnet.ts')] },
   };
   const host = ts.createCompilerHost(options);
   const { fileExists, readFile } = host;
@@ -112,6 +112,20 @@ describe('the package entry point', () => {
     expect(names.filter((name) => !(name in sdk)).sort()).toEqual(all(TYPES));
   });
 
+  it('takes in no module of Node and nothing of the devnet harness', () => {
+    // Every module that the entry leads to, by the paths and names that they import.
+    const read = new Set<string>();
+    const follow = (file: string): string[] => {
+      if (read.has(file)) return [];
+      read.add(file);
+      const { importedFiles } = ts.preProcessFile(readFileSync(file, 'utf8'), true, true);
+      return importedFiles.flatMap(({ fileName }) => (fileName.startsWith('./') ? follow(path(fileName.replace(/\.js$/, '.ts'))) : [fileName]));
+    };
+    expect([...new Set(follow(ENTRY))].filter((name) => !name.startsWith('@noble/'))).toEqual([]);
+    expect(read.size).toBeGreaterThan(15);
+    expect([...read].filter((file) => file.includes('devnet'))).toEqual([]);
+  });
+
   it('names in the README everything that 0.2.0-pre adds', () => {
     const added = [...VALUES['0.2.0-pre'], ...TYPES['0.2.0-pre']];
     expect(added.filter((name) => !new RegExp(`\\b${name}\\b`).test(README))).toEqual([]);
@@ -126,7 +140,7 @@ describe('the package entry point', () => {
       }),
     );
     expect(faults).toEqual([]);
-    expect(EXAMPLES.size).toBe(14);
+    expect(EXAMPLES.size).toBe(15);
   });
 
   it("i16_builds a transaction to the node's bytes by the names it exports", () => {

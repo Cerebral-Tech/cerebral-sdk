@@ -18,6 +18,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
+    },
+    "./devnet": {
+      "types": "./dist/devnet.d.ts",
+      "import": "./dist/devnet.js",
+      "require": "./dist/devnet.cjs"
     }
   },
   "files": [
@@ -30,10 +35,11 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsup",
+    "build": "npm run --silent clean && tsup",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:devnet": "scripts/devnet-test.sh",
+    "test:harness": "npm run --silent build && node scripts/harness-check.ts",
     "test:tabs": "tsup --no-config --silent --format esm --platform node --target es2022 --external tsup --out-dir .tabs scripts/tabs-check.ts && node .tabs/tabs-check.js",
     "typecheck": "tsc --noEmit && tsc -p scripts",
     "bench": "tsup --no-config --silent --format esm --out-dir .bench scripts/bench-checks.ts && node .bench/bench-checks.js",

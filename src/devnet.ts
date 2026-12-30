@@ -1,0 +1,122 @@
+/**
+ * `@cerebral/sdk/devnet`: a devnet of cerebral-node for an app's tests, on this
+ * machine. It runs in Node on Linux and macOS, and an app's own code never
+ * imports it. The package's main entry does not either.
+ *
+ * It takes the SDK by the package's name and not by a path, so that a test and
+ * its app share one copy of it: a `Network` or a reference of another copy is
+ * refused.
+ */
+
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { CerebralError, GatewayClient, networkFromGenesis, type Address, type Network, type TransactionSigner } from '@cerebral/sdk';
+import { ed25519Key, p256Key } from './devnet-keys.js';
+import { DevnetError, launch, stopFor, type DevnetOptions, type RunningDevnet } from './devnet-process.js';
+
+export { DevnetError } from './devnet-process.js';
+export type { DevnetErrorCode, DevnetOptions, DevnetProcess, RunningDevnet } from './devnet-process.js';
+
+/** An account of the devnet with money. Its key was made for the test and is worth nothing elsewhere. */
+export interface DevnetAccount {
+  readonly address: Address;
+  /** Signs as the enclave of a device would. It is a `signer` of `SafeSender`. */
+  readonly signer: TransactionSigner;
+}
+
+/** A devnet that takes payments. */
+export interface Devnet extends RunningDevnet {
+  /** The network as its genesis file has it. */
+  readonly network: Network;
+  /** A client of its gateway, held to `network`. */
+  readonly gateway: GatewayClient;
+  /** Two accounts of scheme 0 with money of the faucet. */
+  readonly accounts: readonly [DevnetAccount, DevnetAccount];
+  /** Make another account and have the faucet fund it. The faucet pays once a second. Scheme 1 is that of a phone's keystore, and 0 is taken when not set. */
+  newAccount(options?: { scheme?: 0 | 1 }): Promise<DevnetAccount>;
+}
+
+/** How long the faucet and its payment may take. */
+const FUNDS_MS = 60_000;
+
+/** A new account that nobody has paid yet. */
+function makeAccount(scheme: 0 | 1): DevnetAccount {
+  const { address, signDigest } = scheme === 1 ? p256Key() : ed25519Key(randomBytes(32));
+  return {
+    address,
+    signer: {
+      async sign({ domain, bytes }) {
+        const digest = createHash('sha256').update(`${domain}\0`).update(bytes, 'hex').digest();
+        return { signer: address, signature: signDigest(digest).toString('hex') };
+      },
+    },
+  };
+}
+
+/** Have the faucet pay `account`, and wait until a block holds the payment. */
+async function fund(gateway: GatewayClient, account: Address, signal: AbortSignal | undefined): Promise<void> {
+  const end = Date.now() + FUNDS_MS;
+  const late = (): DevnetError => new DevnetError('start_failed', `The faucet of the devnet did not fund ${account} in ${FUNDS_MS / 1000} seconds.`);
+  for (;;) {
+    try {
+      await gateway.fundAccount(account, { signal });
+      break;
+    } catch (error) {
+      const { reason, retryAfterMs = 1_000 } = CerebralError.is(error) ? (error.details ?? {}) : {};
+      if (reason === 'faucet_timeout') break; // the payment may be on its way
+      if (reason !== 'faucet_window') {
+        throw new DevnetError('start_failed', `The faucet of the devnet did not fund ${account}: ${reason ?? String(error)}.`, { cause: error });
+      }
+      if (Date.now() > end) throw late();
+      await pause(retryAfterMs, undefined, { signal });
+    }
+  }
+  while (!(await gateway.getAccount(account, { signal })).exists) {
+    if (Date.now() > end) throw late();
+    await pause(200, undefined, { signal });
+  }
+}
+
+/**
+ * Start a devnet and wait until it takes payments. Call `stop` when the test is
+ * over. When the test process ends without that, the devnet stops too.
+ *
+ * @throws {DevnetError} when it does not start. Nothing of it is left then.
+ */
+export async function startDevnet(options: DevnetOptions = {}): Promise<Devnet> {
+  const running = await launch(options);
+  try {
+    const network = networkFromGenesis(readFileSync(join(running.folder, 'genesis.bin')), running.chainId);
+    const gateway = new GatewayClient({ baseUrl: running.gatewayUrl, network });
+    const newAccount = async (scheme: 0 | 1 = 0, signal?: AbortSignal): Promise<DevnetAccount> => {
+      const account = makeAccount(scheme);
+      await fund(gateway, account.address, signal);
+      return account;
+    };
+    const accounts = [await newAccount(0, options.signal), await newAccount(0, options.signal)] as const;
+    return { ...running, network, gateway, accounts, newAccount: ({ scheme } = {}) => newAccount(scheme) };
+  } catch (error) {
+    const why = options.signal?.aborted ? new DevnetError('aborted', 'The start of the devnet was called off.', { cause: error }) : error;
+    return stopFor(why, running.stop);
+  }
+}
+
+/**
+ * Start a devnet, do `work` with it and stop it, also when `work` throws.
+ *
+ * @returns what `work` gives.
+ * @throws {DevnetError} when it does not start or stop, what `work` throws, or an `AggregateError` of both when `work` throws and the devnet does not stop.
+ */
+export async function withDevnet<T>(options: DevnetOptions, work: (devnet: Devnet) => Promise<T>): Promise<T> {
+  const devnet = await startDevnet(options);
+  let result: T;
+  try {
+    result = await work(devnet);
+  } catch (error) {
+    return stopFor(error, devnet.stop);
+  }
+  await devnet.stop();
+  return result;
+}
