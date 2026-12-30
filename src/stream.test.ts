@@ -166,7 +166,7 @@ describe('what following costs', () => {
       good.replace(/event: tx[^]*?\n\n/, '') + withParent(9), good.replace('"tx_count":2', '"tx_count":9000000'),
     ]) {
       expect(events).not.toBe(good);
-      const { gateway, paths } = chain(7, [() => streamed([later(() => events), later(() => withParent(9))], true)]);
+      const { gateway, paths } = chain(7, [() => streamed([later(() => (run(8), events)), later(() => withParent(9))], true)]);
       expect(heights(await follow(gateway, 1, { after: 7 }))).toEqual([8]);
       expect(paths()).toContain('/v1/blocks/8');
     }
@@ -208,7 +208,7 @@ describe('what following costs', () => {
     await busy;
     expect(at.length).toBeGreaterThan(0); // it is slow and does not stand still
     expect(at.length).toBeLessThan(15);
-  });
+  }, 15_000);
 
   it('refuses a hash with no height, and takes one in capitals', async () => {
     expect((await failure(follow(chain(3, []).gateway, 1, { afterHash: hashOf(2) }))).code).toBe(CerebralErrorCode.InvalidArgument);

@@ -18,9 +18,10 @@ import type { Network } from './block.js';
 import { hexToBytes, normaliseHex } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import type * as Gateway from './gateway.generated.js';
-import { INTERFACE_VERSION, MAX_PAGE_ITEMS, REASONS, SUBMIT_REASONS } from './gateway.generated.js';
+import { INTERFACE_VERSION, MAX_PAGE_ITEMS, REASONS, REQUESTS_PER_SECOND, SUBMIT_REASONS } from './gateway.generated.js';
 import { checkChainId, parseAccount, parseHex32 } from './intent.js';
 import { measure } from './measure.js';
+import { Pace } from './pace.js';
 import { followBlocks, readEvents, type ChainBlock, type FollowOptions, type StreamOptions } from './stream.js';
 import { decodeTransaction, transactionId } from './tx.js';
 import type { Address, ChainId, Hex } from './types.js';
@@ -71,6 +72,8 @@ export interface GatewayClientOptions {
   readRetries?: number;
   /** The first wait before a read is tried again, in milliseconds. 250 when not set. It doubles each time. */
   retryBaseMs?: number;
+  /** How many requests a second the gateway takes from one address, 10 when not set. `followBlocks` keeps to half of it, for all the clients of this gateway in the app together. */
+  requestsPerSecond?: number;
   /** Take plain `http` to another machine, such as a development host on the local network. */
   allowInsecureHttp?: boolean;
   /** The HTTP function. The runtime's own `fetch` when not set. */
@@ -89,6 +92,11 @@ export interface PageOptions extends CallOptions {
   limit?: number;
   /** The `nextCursor` of the page before. */
   cursor?: string;
+}
+
+/** Marks the reads of a follower, which wait for their turn. Internal. */
+export interface InTurn extends CallOptions {
+  inTurn?: true;
 }
 
 /** What the gateway said of a submitted transaction. */
@@ -144,6 +152,7 @@ export class GatewayClient {
   private readonly timeoutMs: number;
   private readonly readRetries: number;
   private readonly retryBaseMs: number;
+  private readonly pace: Pace;
 
   /** @throws {CerebralError} `invalid_argument` for an address or a chain identifier that is none, or `platform_unsupported` without a `fetch`. */
   constructor(options: GatewayClientOptions) {
@@ -158,6 +167,7 @@ export class GatewayClient {
     this.timeoutMs = options.timeoutMs ?? 15_000;
     this.readRetries = options.readRetries ?? 3;
     this.retryBaseMs = options.retryBaseMs ?? 250;
+    this.pace = Pace.of(this.baseUrl, options.requestsPerSecond ?? REQUESTS_PER_SECOND);
   }
 
   /** Where the chain stands. */
@@ -364,8 +374,12 @@ export class GatewayClient {
 
   /**
    * Every block after a height, in order, with no gap and no double: read by
-   * height up to now, and then as the stream says that there is one. Where no
-   * body streams it asks for the height now and then.
+   * height up to now, and then from the stream. Where no body streams it asks
+   * for the height now and then.
+   *
+   * It costs nothing for each block where the stream names a block's parent, and
+   * one read where it does not. It takes at most half of the requests that one
+   * address may make, and gives way to the app's other calls.
    *
    * Store the height and the hash of each block once you have dealt with it, and
    * pass the last as `after` and `afterHash` at the next start. It goes on through faults that may
@@ -375,10 +389,17 @@ export class GatewayClient {
    * @throws {CerebralError} `bad_answer` when a block does not follow the one before it (`parent_mismatch`), or the chain is another (`wrong_chain`).
    */
   followBlocks(options: FollowOptions = {}): AsyncGenerator<ChainBlock, void, undefined> {
-    if (options.after !== undefined) {
-      checkHeight(options.after, 'after');
+    const { after, afterHash } = options;
+    if (after !== undefined) {
+      checkHeight(after, 'after');
     }
-    return followBlocks(this, options);
+    if (afterHash === undefined) {
+      return followBlocks(this, options);
+    }
+    if (after === undefined) {
+      throw CerebralError.invalidArgument('afterHash is the hash of the block at after. Pass both.');
+    }
+    return followBlocks(this, { ...options, afterHash: parseHex32(afterHash, 'afterHash') });
   }
 
   /** Read an answer that names what it is for. */
@@ -438,10 +459,11 @@ export class GatewayClient {
   private async request(
     method: 'GET' | 'POST',
     path: string,
-    { signal }: CallOptions,
+    { signal, inTurn }: InTurn,
     body?: object,
     timeoutMs = this.timeoutMs,
   ): Promise<{ status: number; text: string; retryAfterMs: number | undefined }> {
+    await this.pace.take(inTurn === true, signal);
     return within(path, timeoutMs, signal, async (inner) => {
       const answer = await this.fetch(`${this.baseUrl}${path}`, requestOf(method, inner, body));
       return { status: answer.status, text: await textOf(answer, path), retryAfterMs: retryAfter(answer) };
@@ -450,6 +472,7 @@ export class GatewayClient {
 
   /** Open the stream: its answer once the head has come, whose body the caller reads and closes. */
   private async open(path: string, signal: AbortSignal): Promise<GatewayResponse> {
+    await this.pace.take(false, signal);
     const answer = await within(path, this.timeoutMs, signal, () =>
       this.fetch(`${this.baseUrl}${path}`, { ...requestOf('GET', signal), headers: { accept: 'text/event-stream' } }),
     );

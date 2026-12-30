@@ -9,7 +9,7 @@
 import { badAnswer, decodeAnswer } from './answers.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import type * as Gateway from './gateway.generated.js';
-import { aborted, mayPass, pause, type GatewayClient, type GatewayResponse } from './gateway.js';
+import { aborted, mayPass, pause, type GatewayClient, type GatewayResponse, type InTurn } from './gateway.js';
 import type { ChainId, Hex } from './types.js';
 
 /** Options of `GatewayClient.streamEvents`. */
@@ -34,7 +34,7 @@ export interface FollowOptions extends StreamOptions {
   onTrouble?: (error: CerebralError) => void;
 }
 
-/** A block as `followBlocks` gives it, read by its height. */
+/** A block as `followBlocks` gives it. */
 export interface ChainBlock {
   height: number;
   hash: Hex;
@@ -49,6 +49,8 @@ export interface ChainBlock {
 const EVENTS = '/v1/events';
 /** The longest event that is read, in characters. The contract's longest is under 500. */
 const MAX_EVENT_CHARS = 1_000_000;
+/** The most events of one block that are put together. A block with more is read by its height. */
+const MAX_BLOCK_EVENTS = 10_000;
 /** The first and the longest wait before following goes on after a fault. */
 const FIRST_WAIT_MS = 500;
 const MAX_WAIT_MS = 10_000;
@@ -171,16 +173,28 @@ function eventOf(data: string): Gateway.StreamEvent {
 /** Follow the blocks of the chain that `gateway` serves. */
 export async function* followBlocks(gateway: GatewayClient, options: FollowOptions): AsyncGenerator<ChainBlock, void, undefined> {
   const { signal, pollMs = 2_000, onTrouble } = options;
+  const calls: InTurn = { signal, inTurn: true };
   let last = options.after;
   let lastHash = options.afterHash;
   let chainId: ChainId | undefined;
   let streams = true;
   let wait = FIRST_WAIT_MS;
 
+  /** Take a block as the next one, which must follow the last. */
+  const take = (block: ChainBlock): ChainBlock => {
+    if (lastHash !== undefined && block.parent !== lastHash) {
+      throw badAnswer(`/v1/blocks/${block.height}`, 'the block does not follow the one before it', 'parent_mismatch');
+    }
+    last = block.height;
+    lastHash = block.hash;
+    wait = FIRST_WAIT_MS;
+    return block;
+  };
+
   /** Read the blocks up to the height of the chain, or up to `to`. */
   async function* readUp(to?: number): AsyncGenerator<ChainBlock, void, undefined> {
     if (to === undefined) {
-      const status = await gateway.getChainStatus({ signal });
+      const status = await gateway.getChainStatus(calls);
       if (chainId !== undefined && status.chainId !== chainId) {
         throw badAnswer('/v1/chain/status', 'the gateway serves another chain than before', 'wrong_chain');
       }
@@ -194,21 +208,15 @@ export async function* followBlocks(gateway: GatewayClient, options: FollowOptio
       }
     }
     while ((last as number) < to) {
-      const { height, hash, parent, transitions, txIds } = await gateway.getBlock((last as number) + 1, { signal });
-      if (lastHash !== undefined && parent !== lastHash) {
-        throw badAnswer(`/v1/blocks/${height}`, 'the block does not follow the one before it', 'parent_mismatch');
-      }
-      last = height;
-      lastHash = hash;
-      wait = FIRST_WAIT_MS;
-      yield { height, hash, parent, transitions, txIds };
+      const { height, hash, parent, transitions, txIds } = await gateway.getBlock((last as number) + 1, calls);
+      yield take({ height, hash, parent, transitions, txIds });
     }
   }
 
   /**
-   * Give the blocks of one connection, and those made while it opened. The
-   * stream says only that there is a block: it is read by its height, since an
-   * event does not name its parent and nothing holds a block's events together.
+   * Give the blocks of one connection, and those made while it opened. A block
+   * whose event names its parent is put together from its events. Any other is
+   * read by its height, so that every block is held to the one before it.
    */
   async function* stream(): AsyncGenerator<ChainBlock, void, undefined> {
     const connection = new AbortController();
@@ -218,15 +226,20 @@ export async function* followBlocks(gateway: GatewayClient, options: FollowOptio
     const open = new Promise<void>((done) => (opened = done));
     const events = gateway.streamEvents({ idleMs: options.idleMs, signal: connection.signal, onOpen: opened });
     try {
-      let next = events.next();
+      const blocks = blocksOf(events);
+      let next = blocks.next();
       next.catch(() => undefined); // it is awaited below, unless a read by height fails first
       await Promise.race([open, next]);
       yield* readUp();
       for (let one = await next; !one.done; one = await next) {
-        if (one.value.type === 'block') {
-          yield* readUp(one.value.height);
+        const { height, whole } = one.value;
+        if (height > (last as number)) {
+          yield* readUp(whole === undefined ? height : height - 1);
+          if (whole !== undefined) {
+            yield take(whole);
+          }
         }
-        next = events.next();
+        next = blocks.next();
       }
     } finally {
       signal?.removeEventListener('abort', stop);
@@ -267,4 +280,56 @@ export async function* followBlocks(gateway: GatewayClient, options: FollowOptio
 /** Whether following goes on after a fault: one that may pass, or a block that a node behind the gateway does not hold yet. */
 function goesOn(error: unknown): error is CerebralError {
   return mayPass(error) || (CerebralError.is(error) && (error.details?.reason === 'block_not_found' || error.details?.reason === 'node_behind'));
+}
+
+/** A block that the stream told of: whole when its events make it up, or its height alone. */
+interface Told {
+  height: number;
+  whole?: ChainBlock;
+}
+
+/**
+ * The blocks that a stream tells of. One with no `parent` in its event is told
+ * at once, by its height. So is one whose events do not fit together: another
+ * count, order or height than they should have.
+ */
+async function* blocksOf(events: AsyncIterable<Gateway.StreamEvent>): AsyncGenerator<Told, void, undefined> {
+  let open: { block: ChainBlock; txs: number; transitions: number } | undefined;
+  for await (const event of events) {
+    if (event.type === 'block') {
+      if (open !== undefined) {
+        yield { height: open.block.height }; // the next one began before it was whole
+        open = undefined;
+      }
+      const { height, hash, parent, txCount, transitionCount } = event;
+      if (parent === undefined || txCount + transitionCount > MAX_BLOCK_EVENTS) {
+        yield { height };
+        continue;
+      }
+      open = { block: { height, hash, parent, transitions: [], txIds: [] }, txs: txCount, transitions: transitionCount };
+    } else if (open === undefined) {
+      continue;
+    } else if (!fits(open.block, event, open.transitions)) {
+      yield { height: open.block.height };
+      open = undefined;
+      continue;
+    } else if (event.type === 'tx') {
+      open.block.txIds.push(event.id);
+    } else {
+      open.block.transitions.push(event);
+    }
+    const { block, txs, transitions } = open;
+    if (block.txIds.length === txs && block.transitions.length === transitions) {
+      yield { height: block.height, whole: block };
+      open = undefined;
+    }
+  }
+}
+
+/** Whether an event is the next one of a block: its transitions come first, then its transactions in order. */
+function fits(block: ChainBlock, event: Exclude<Gateway.StreamEvent, Gateway.BlockEvent>, transitions: number): boolean {
+  if (event.type === 'tx') {
+    return event.height === block.height && event.position === block.txIds.length && block.transitions.length === transitions;
+  }
+  return (event.type === 'unknown' ? event.sent['height'] : event.height) === block.height && block.transitions.length < transitions;
 }

@@ -70,7 +70,15 @@ function readNamed(name: string, value: unknown, at: string, where: string): unk
   }
   const read: Record<string, unknown> = {};
   for (const [field, check] of Object.entries(schema)) {
-    read[camel(field)] = readField(check, own(sent, field), join(at, field), where);
+    const given = own(sent, field);
+    if (check.endsWith('~')) {
+      // A field that an older gateway leaves out. It is held to its form when it is there.
+      if (given !== undefined) {
+        read[camel(field)] = readField(check.slice(0, -1), given, join(at, field), where);
+      }
+      continue;
+    }
+    read[camel(field)] = readField(check, given, join(at, field), where);
   }
   return read;
 }

@@ -31,6 +31,15 @@ const VALUES: Record<string, Field> = {
   PositionCursor: ['string | null', 'text?'],
 };
 
+/**
+ * Fields that a newer node gives and an older one lacks, with nothing else to
+ * tell them by. Each is read when it is there, whether or not the document
+ * names it yet, so that one version of the SDK serves both.
+ */
+const WHERE_GIVEN: Record<string, Record<string, [...Field, comment: string]>> = {
+  BlockEvent: { parent: ['Hex', 'hash', 'Hash of the block before it. An older gateway leaves it out.'] },
+};
+
 const camel = (name: string): string => name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
 const pascal = (name: string): string => camel(`_${name}`);
 const refName = (schema: Json): string => String(schema['$ref']).replace('#/components/schemas/', '');
@@ -97,7 +106,8 @@ class Module {
   private addObject(name: string, schema: Json): void {
     const check: Record<string, string> = {};
     this.checks.set(name, check);
-    const lines = Object.entries<Json>(schema.properties).map(([property, inner]) => {
+    const given = WHERE_GIVEN[name] ?? {};
+    const lines = Object.entries<Json>(schema.properties).filter(([property]) => !(property in given)).map(([property, inner]) => {
       if (!schema.required.includes(property)) {
         throw new Error(`${name}.${property}: a field that is not required, which this generator does not read`);
       }
@@ -105,6 +115,10 @@ class Module {
       check[property] = how;
       return `${comment(inner.description, '  ')}  ${camel(property)}: ${ts};\n`;
     });
+    for (const [property, [ts, how, words]] of Object.entries(given)) {
+      lines.push(`${comment(words, '  ')}  ${camel(property)}?: ${ts};\n`);
+      check[property] = `${how}~`;
+    }
     this.types.set(name, `${comment(schema.description)}export interface ${name} {\n${lines.join('')}}\n`);
   }
 
@@ -184,6 +198,9 @@ export const CONTRACT_SOURCE = '${commit}';
 
 /** The interface version this SDK speaks, \`protocol_version\` in the chain status. */
 export const INTERFACE_VERSION = ${Number(document.info.version)};
+
+/** How many requests a second a gateway takes from one address, by its defaults. */
+export const REQUESTS_PER_SECOND = ${document['x-limits'].find(({ id }: Json) => id === 'gateway.rate_per_sec').value};
 
 /** The most items of one page. */
 export const MAX_PAGE_ITEMS = ${parameters.Limit.schema.maximum};

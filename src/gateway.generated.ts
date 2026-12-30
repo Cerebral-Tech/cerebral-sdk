@@ -802,6 +802,8 @@ export interface BlockEvent {
   txCount: number;
   /** How many events of the network's own follow, before the tx events. */
   transitionCount: number;
+  /** Hash of the block before it. An older gateway leaves it out. */
+  parent?: Hex;
 }
 
 /** A transaction of that block. */
@@ -835,6 +837,9 @@ export const CONTRACT_SOURCE = '18439cc215a960a80fe109c703586f60b367b15a';
 
 /** The interface version this SDK speaks, `protocol_version` in the chain status. */
 export const INTERFACE_VERSION = 5;
+
+/** How many requests a second a gateway takes from one address, by its defaults. */
+export const REQUESTS_PER_SECOND = 10;
 
 /** The most items of one page. */
 export const MAX_PAGE_ITEMS = 200;
@@ -1407,7 +1412,8 @@ export const CHECKS = {
     "height": "count",
     "hash": "hash",
     "tx_count": "count",
-    "transition_count": "count"
+    "transition_count": "count",
+    "parent": "hash~"
   },
   "TxEvent": {
     "type": "=tx",
