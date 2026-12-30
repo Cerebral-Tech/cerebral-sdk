@@ -715,6 +715,10 @@ A devnet of a test that still runs is in that list too, so go by the folder. The
 harness itself never looks for a process by its name. It stops the one process group
 that it made.
 
+## An MCP server for AI clients
+
+[`mcp/`](./mcp/) holds a server of the Model Context Protocol, through which an AI client reads the chain and passes on transactions that a wallet has signed. It holds no key. It is a package of its own, so the SDK gains no dependency.
+
 ## Architecture
 
 The SDK talks to a device-local enclave over two channels, both on loopback with pinned TLS:
