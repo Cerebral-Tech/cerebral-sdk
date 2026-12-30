@@ -14,7 +14,7 @@
 
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -145,11 +145,21 @@ const following = (async () => {
 while (!(await gateway.getAccount(shop.address)).exists) await new Promise((done) => setTimeout(done, 300));
 
 const committed: CommittedPayment[] = [];
-const send = async (key: TestKey, name: string, build: TransactionBuilder): Promise<CommittedPayment> => {
-  let outcome = await appOf(key).send(name, build);
-  // On a busy machine a block can be long in coming. An app then goes on with the payment, and so does this, for 5 minutes.
-  for (const end = Date.now() + 300_000; stateOf(outcome).startsWith('unknown') && Date.now() < end; ) {
+/** Whether an app has only to wait: a node holds the payment, or the call ran out of time. */
+const onlyWaits = (outcome: SendOutcome): boolean => {
+  const no = (): boolean => false;
+  return outcome.match({ unknown: ({ waits, reason }) => waits || reason === 'time_up', committed: no, refused: no, cannotCommit: no, replaced: no });
+};
+/**
+ * Pay, and go on with a payment that only waits, as an app is told to: on a
+ * busy machine a block can be long in coming. Any other reason fails, since
+ * the call had to get over that by itself.
+ */
+const send = async (key: TestKey, name: string, build: TransactionBuilder, waitMs?: number): Promise<CommittedPayment> => {
+  let outcome = await appOf(key, waitMs).send(name, build);
+  for (const end = Date.now() + 300_000; onlyWaits(outcome) && Date.now() < end; ) {
     say(`${name}: ${stateOf(outcome)}, so it goes on`);
+    await new Promise((done) => setTimeout(done, 500));
     outcome = await appOf(key).resume(name);
   }
   const payment = paidBy(name, outcome);
@@ -161,7 +171,9 @@ const send = async (key: TestKey, name: string, build: TransactionBuilder): Prom
 const shopHad = BigInt((await gateway.getAccount(shop.address)).balance);
 const order = (slot: { from: string; nonce: number }) => buildInstantPayment(chainId, { ...slot, to: shop.address, amount: '200000' });
 faults.push('lost');
-const paid = await send(phone, 'order 1, its answer lost', order);
+// One call has to find it, however long that takes: nothing here goes on with it.
+const paid = paidBy('order 1, its answer lost', await appOf(phone, 300_000).send('order 1, its answer lost', order));
+committed.push(paid);
 equal((await gateway.getAccount(shop.address)).balance, String(shopHad + 200_000n));
 
 // The app ends before the bytes leave the device, starts again and finishes.
@@ -192,8 +204,12 @@ deepEqual([replaced.nonce, replaced.txIds.length, replaced.txIds.indexOf(replace
 committed.push(replaced);
 
 // 3. A mandate, and a collection under it by the shop.
-const mandate = await send(phone, 'mandate', (slot) =>
-  buildMandateCreate(chainId, { ...slot, payee: shop.address, capPerPeriod: '40000', periodBlocks: 1000, termBlocks: 5000 }),
+// Its call has far less time than a block takes, so that the app has to go on with it.
+const mandate = await send(
+  phone,
+  'mandate',
+  (slot) => buildMandateCreate(chainId, { ...slot, payee: shop.address, capPerPeriod: '40000', periodBlocks: 1000, termBlocks: 5000 }),
+  50,
 );
 equal(mandate.nonce, 3);
 await send(shop, 'collection', (slot) => buildMandateCollect(chainId, { ...slot, mandateId: mandate.txId, amount: '15000' }));
@@ -216,6 +232,24 @@ const after = await gateway.getAccount(phone.address);
 const fees = BigInt(before.balance) - BigInt(after.balance);
 ok(fees > 0n && fees < 70_000n, `the phone lost ${fees}`);
 say(`the protected payment is ${reversed.state} as ${reversed.outcome}: 70000 came back, and ${fees} went in fees`);
+
+// 5. The store is lost. The app recovers it, and only then pays anything again.
+rmSync(folder, { recursive: true });
+mkdirSync(folder);
+const at = (await gateway.getAccount(phone.address)).nonce;
+let used = 0;
+const { settledBelow, known } = await appOf(phone).recover({
+  waitMs: 300_000,
+  settle: (slot) => {
+    used += 1;
+    return buildInstantPayment(chainId, { ...slot, to: shop.address, amount: '1' });
+  },
+});
+deepEqual([settledBelow, known, used], [at + 16, [], 16]);
+ok((await gateway.getAccount(phone.address)).nonce >= settledBelow);
+say(`the store was lost: ${used} payments used up the nonces ${at} to ${settledBelow - 1}, at which a lost one could have waited`);
+const again = await send(phone, 'order 3, after the loss', order);
+ok(again.nonce >= settledBelow);
 
 // The blocks followed hold each transaction once, with no gap and no double.
 const last = Math.max(...committed.map(({ height }) => height));
