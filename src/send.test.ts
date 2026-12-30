@@ -1440,7 +1440,9 @@ describe('what an app may get wrong', () => {
   it('forgets only what is over', async () => {
     const { network, sender, start } = setup();
     await sender.send('order 1', pay(5));
+    const asked = network.requests.length;
     expect((await failure(sender.forget('order 1'))).details?.reason).toBe('not_over');
+    expect(network.requests).toHaveLength(asked); // the record alone says so
     network.commit();
     await start().resume('order 1');
     await start().forget('order 1');

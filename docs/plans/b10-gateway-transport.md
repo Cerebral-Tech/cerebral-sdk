@@ -227,7 +227,21 @@ Two lies cost money. One is a payment reported that was not made, so a merchant 
 
 Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `CerebralErrorDetails` and `MeasuredSource` gain members. `CerebralClient.getAccount` also reads a balance that is a decimal string, which it refused before.
 
-@@FAULTS@@
+## Faults planted
+
+After the third review the code was tried with 73 faults, one at a time, and the tests catch each.
+
+| Group | Faults |
+|---|---|
+| What the reviews found, which the random runs alone must find | Senders wait by store object with no second look. The node is not asked whether the nonce is used. `insufficient_balance` counts as final. Two names share a transaction. A replacement is told as committed. `replace` throws once a payment is out |
+| R1 and R2 | No lock of the browser, or none for a name. A refused lock is passed over. Work that failed under a lock is done again. An old record is taken, or the other tabs are not told, or a failure to tell them is passed over. A copy is sent before it is noted, or stored as sent at once. What was written is not read back. The copy that is wanted is not the one sent |
+| R4 and R5 | No look back, or at the last attempt alone, or stopped by one never sent, or left out by `replace` or `forget`. The proof is read once. The chain is not read in doubt, or not for the proof. Bytes are sent again after `wrong_chain`. A failed lookup, or any 404, counts as not found. The content is not checked. A payment never sent displaces another |
+| R6 to R8 | A refused copy goes on being sent, or refuses the payment, or an unsent replacement keeps it alive. A used nonce is taken again. The floor is not kept. A broken record reads as empty. Damaged bytes are sent. An outcome breaks the record of another. `forget` takes an open payment. A replacement drops the first copy |
+| R9 to R11 | A fault after sending throws. A builder that fails stops an open payment, or is passed over in every state. A name is taken for another payment, or another reference for the same. No random reference. The ids of other names are not looked for, or not where the record is written, or not for a replacement. `replace` takes one of which nothing is out. The signature of the signer is not checked |
+| A call that is ended | A signer or a store is waited for. The payment is noted as sent all the same. It is told as an error though it may be out, or with no look. Its work is still done |
+| Stream and pace | Parents are not compared. No second read once the stream is open. A block is given twice, or with no transitions. Events of another height or order are taken. A count has no bound. A block that is whole is read as well. A follower takes all it can, does not give way, stands still, or counts for one client alone. A hash is taken with no height |
+
+Four passed at first and got a test: work done for a call that gave up, the chain not read for the proof, an open payment that `forget` asks the network about, and an older attempt that was changed. The last could no longer happen, so its code went.
 
 ## Risks
 

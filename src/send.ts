@@ -923,8 +923,7 @@ export class SafeSender {
   private async change(kept: Kept, how: (payment: Kept, ledger: Ledger) => void): Promise<Kept> {
     let changed: Kept | undefined;
     await this.update((ledger) => {
-      // The last one: an attempt that was refused leaves its nonce to the next of the same name.
-      changed = ledger.payments.filter(({ name, nonce }) => name === kept.name && nonce === kept.nonce).at(-1);
+      changed = ledger.payments.find(({ name, nonce }) => name === kept.name && nonce === kept.nonce);
       if (changed === undefined) {
         throw this.unreadable(new Error('the payment is gone'));
       }
