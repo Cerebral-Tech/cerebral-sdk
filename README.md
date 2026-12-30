@@ -483,7 +483,7 @@ outcome.match({
   unknown: ({ reason }) => show(`pending ${reason ?? ''}`), // it may still be paid: call resume, and pay in no other way
   refused: ({ reason }) => show(`this payment is not possible: ${reason}`), // correct it: forget the name, then send
   cannotCommit: () => show('not paid: pay again?'), // yes: send with the same name
-  replaced: ({ paid }) => show(`a ${paid.type} was made in its place`), // only after you called replace
+  replaced: ({ paid }) => show(`not paid as ordered: a ${paid.type} was made in its place`), // see what is still owed
 });
 ```
 
@@ -496,7 +496,7 @@ case (`OutcomeCases`). Leaving one out does not compile.
 | `unknown` (`UnknownPayment`) | It may be paid now or later | Show it as pending, with its `reason`, and call `resume` |
 | `refused` (`RefusedPayment`) | No node of the network can ever take it as it is, for example an amount of zero or a payment to oneself. Nothing was paid | Leave it, or correct it: `forget` the name, then `send` the corrected payment with it |
 | `cannotCommit` (`SentPayment`) | Another transaction used its nonce, and no copy is on the chain. Nothing was paid | Call `send` with the same name, which signs it at a new nonce. To pay something else instead, `forget` the name first. If that fails as `not_over`, the payment may have gone through after all: `resume` it |
-| `replaced` (`ReplacedPayment`) | A block holds what you signed with `replace`, and `paid` says what that was. The payment itself can no longer be made | Look at `paid`. If it went to the same receiver, they have that money: do not pay it again. If it went to an account of your own, nothing was paid for the order, and a new name pays it |
+| `replaced` (`ReplacedPayment`) | A block holds what you signed with `replace`, and `paid` says what that was. The payment itself can no longer be made | The order is not paid as it was asked. Compare the receiver, the amount and the reference of `paid` with the order. The receiver has that amount and no more. If something is still owed, pay at most the difference, under a new name |
 
 What depends on the state of a node, such as `insufficient_balance` or a limit of
 a mandate, is `unknown` with that `reason`. One node judged by what it knew then,
@@ -533,12 +533,18 @@ for (const name of await sender.unfinished()) {
   second one, however often it is called. Take an order number, and store it
   before you pay.
 - `send` fails with an error only while nothing new has been sent. After that it
-  always gives an outcome. Four errors do not tell what became of a payment that was
-  sent before, and say so. After each of them `resume` the name:
-  - `name_in_use`: the name stands for another payment.
-  - `store_unreadable`: the record in the store is damaged or lost. Do not delete it.
-  - `lock_refused`: see the browser tabs below.
-  - the code `aborted`: your `signal` ended the call before it had looked.
+  always gives an outcome. Five errors do not tell what became of a payment that was
+  sent before, and say so. Never take one for a failed payment:
+  - `name_in_use`: the name stands for another payment. `resume` tells what became of
+    that one.
+  - the code `aborted`: your `signal` ended the call before it had looked. `resume`.
+  - `lock_refused`: the browser gave no lock, or its database no answer. `resume` fails
+    in the same way until it does. Try again later, and see the browser tabs below.
+  - `store_unreadable` and `store_lost`: the record is damaged, or it is gone or old.
+    Every call fails until you [recover the store](#when-the-store-is-lost).
+- The reason `time_up` in an unknown outcome means that the call ran out of `waitMs`
+  before it had learned more, and `aborted` that your `signal` ended it. `resume` in
+  both cases.
 - What was not stored for certain (`not_stored`) is not sent later by itself.
 - Pass a `signal`, and end the call when the person walks away. A signer that never
   answers holds up every other payment of the account until then. A store that never
@@ -565,8 +571,8 @@ for (const name of await sender.unfinished()) {
 - `replace` signs another transaction at the same nonce. Only one of the two can
   commit, and it may be the first: `txId` says which. While a node holds the first
   it refuses the second as `duplicate_slot`, and it drops the first after some minutes.
-- A store that is lost takes the payments in doubt with it. Read the account's
-  history before you pay any of them again.
+- When a user signs out, spare the entries of the store whose names begin with
+  `cerebral-sends:`. They hold what may still commit.
 - The payment can stay `unknown` for some minutes, although nothing is wrong.
 - `SafeSenderOptions` and `SendOptions` set how long a call waits. A `signer` is
   anything with the `sign` of a `CerebralClient` (`TransactionSigner`).
@@ -585,11 +591,54 @@ That no payment is made twice rests on three things which the SDK cannot check:
 - **One running app uses the store at a time.** Browser tabs may share a
   `localStorage`: they wait for each other by `navigator.locks`, and tell each other
   what was written last through the browser's `indexedDB`, since a tab can read an old
-  `localStorage` even when its turn has come. This was tested with two tabs of
-  Chromium 145 and with no other browser. Where a browser refuses either, as on a page
-  in a sandbox, the call fails with `lock_refused`. With `withoutLocks` you see to it
-  yourself that one tab pays. A browser that has no `navigator.locks` at all gives no
-  error, and there, as for two programs over one store, each can overwrite the other.
+  `localStorage` even when its turn has come. Two tabs of Chromium 145 were tested, and
+  no other browser. There the locks kept 900 orders from being paid twice. The old
+  read is rare: it cost a count in the store 2 of 50,000 steps, and none with the
+  number in the database. Where a browser refuses either, as on a page in a sandbox,
+  or has locks and no database, the call fails with `lock_refused`. With
+  `withoutLocks` you see to it yourself that one tab pays. A browser that has no
+  `navigator.locks` at all gives no error, and there, as for two programs over one
+  store, each can overwrite the other.
+
+#### When the store is lost
+
+A store that was cleared, that lost its last writes or that is damaged no longer says
+what was sent. A lost payment may wait in a node and still commit. So the sender
+refuses every call with `store_lost` or `store_unreadable`, and goes on only when you
+tell it to:
+
+```typescript
+import { buildInstantPayment } from '@cerebral/sdk';
+
+const { settledBelow, known } = await sender.recover({
+  // A small payment to another account of your own, never one that somebody is owed.
+  settle: (slot) => buildInstantPayment(chainId, { ...slot, to: ownOtherAddress, amount: '1' }),
+});
+console.log('every lost payment is decided, below nonce', settledBelow, 'and these are still known', known);
+```
+
+1. Pay none of the lost orders again yet, in this way or any other. The history shows
+   what has committed, and not what still may. No amount of waiting settles that.
+2. Call `recover`. A lost copy can commit only while its nonce is unused, so this uses
+   up every nonce at which one may have left. At each, either the lost payment commits
+   or that of `settle`. In a browser its database knows how many there are, often
+   none. Elsewhere it takes 16, one for each nonce that a node may hold ahead. Each
+   needs a signature, a fee and a block. If it fails as `not_settled`, call it again.
+3. `resume` each name in `known`, which the record still told of.
+4. For every other order since the last one you know of, read `getAccountHistory` of
+   the account, with `pages`, from the same gateway. An order that is there is paid.
+   One that is not can never be paid by a lost copy any more. Tell them apart by
+   receiver, amount and the `reference` you gave. Where two orders are alike and had
+   none, count them.
+5. Now pay what is missing, under its old name if you like.
+
+`recover` fails as `nothing_lost` for a record that reads and is the last one, and
+never touches it. A damaged record is kept aside under a name with `:lost:`. The same
+`store_lost` comes when a second tab uses a store of its own, such as
+`sessionStorage`: give it the store that the first one has, and recover nothing.
+Outside a browser nothing tells the sender that a store was cleared. If you know that
+it was, call `recover` before you pay. `RecoverOptions` and `RecoveredStore` are its
+types.
 
 Bytes that another program signed and keeps go through
 `gateway.submitTransaction(raw)`, whose `SubmitAnswer` speaks of that one copy

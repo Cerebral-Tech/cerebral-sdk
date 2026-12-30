@@ -479,18 +479,25 @@ describe('what the third review found', () => {
     /** The table of outcomes, followed to the letter. */
     const follow = async (sender: SafeSender, name: string, amount: number): Promise<string> => {
       let asked = pay(amount);
+      let part = 0;
       let outcome = await sender.send(name, asked);
       for (let round = 0; round < 6; round += 1) {
         const next = outcome.match<(() => Promise<SendOutcome>) | string>({
           committed: () => 'deliver',
-          unknown: ({ reason }) => (round === 3 && reason === 'insufficient_balance' ? () => sender.replace(name, pay(1, own)) : () => sender.resume(name)),
+          unknown: ({ reason }) => (round === 3 && reason === 'insufficient_balance' ? () => sender.replace(name, pay(1, name === 'in part' ? shop : own)) : () => sender.resume(name)),
           refused: () => async () => {
             await sender.forget(name);
             asked = pay(amount - 1);
             return sender.send(name, asked);
           },
           cannotCommit: () => () => sender.send(name, asked),
-          replaced: ({ paid: { to } }: any) => (to === shop ? 'already paid' : 'not paid'),
+          replaced: ({ paid }: any) => {
+            // The receiver has what `paid` says and no more. What is still owed is paid under a new name.
+            const owed = amount - (paid.to === shop ? Number(paid.amount) : 0);
+            if (paid.to !== shop) return 'not paid';
+            part += 1;
+            return () => sender.send(`${name}, the rest ${part}`, pay(owed));
+          },
         });
         if (typeof next === 'string') return next;
         outcome = await next();
@@ -500,6 +507,7 @@ describe('what the third review found', () => {
     const cases: Array<[string, (network: FakeNetwork) => void, number, string, string[]]> = [
       ['refused', refuseOnce, 10, 'deliver', ['9']],
       ['no balance', () => undefined, 2_000_000, 'not paid', []],
+      ['in part', (n) => { n.balances.set(payer.address, 500n); n.commit = ((commit) => () => { commit(); if (n.chain.size > 0) n.balances.set(payer.address, 5_000n); })(n.commit.bind(n)); }, 1_000, 'deliver', ['1', '999']],
       ['lost', (n) => (n.submitWay = () => (n.submits().length === 1 ? 'lost_after' : 'pass')), 10, 'deliver', ['10']],
       ['nonce taken', (n) => (n.instead = ({ url }) => (url.includes('/accounts/') && n.submits().length === 0 ? (setTimeout(() => n.nonces.set(payer.address, 1), 0), undefined) : undefined)), 10, 'deliver', ['10']],
     ];

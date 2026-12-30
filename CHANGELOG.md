@@ -35,7 +35,8 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
   and `aborted`, and `details.retryAfterMs` and `details.txId`, come with it.
 - `SafeSender`, which pays through a gateway and never twice, with its
   `SendOutcome` of five cases and the count `send`. It gives a payment without a
-  reference a random one. Tabs of a browser may share its store.
+  reference a random one. Tabs of a browser may share its store. `recover` begins a new
+  record after a store was lost.
 
 ### Changed
 
