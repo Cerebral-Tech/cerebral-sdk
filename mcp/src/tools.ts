@@ -290,7 +290,7 @@ function checkInput({ inputSchema }: ToolDefinition, args: unknown): void {
       'A value has the form of a private key or a recovery phrase. It was not sent on and is not repeated here. If it is one, tell the person that this conversation now holds it, and that the money should go to a new account. No tool here needs a key. If it is the id of a transaction, and a wallet, an explorer or this server gave it as one, call get_transaction with tx: in front of it.',
     );
   }
-  throw new Refusal('bad_input', `The input does not hold: ${wrong}. Nothing was sent.`);
+  throw new Refusal('bad_input', `The input does not hold: ${wrong}.`);
 }
 
 /** Any error in words of this server. Of what the gateway said, it holds a reason of the contract and nothing else. */
