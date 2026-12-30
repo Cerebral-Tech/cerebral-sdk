@@ -214,6 +214,101 @@ describe('the five cases of row B09', () => {
   });
 });
 
+describe('what the review of the first version found', () => {
+  it('two senders, each with a store object of its own over one store, pay a name once', async () => {
+    for (const delay of [0, 1, 2, 3, 5, 20]) {
+      const { network, store, start } = setup({ waitMs: 500 });
+      commitAtOnce(network);
+      const adapter = () => ({ getItem: async (n: string) => store.getItem(n), setItem: async (n: string, v: string) => store.setItem(n, v) });
+      const slower = new GatewayClient({
+        baseUrl: 'https://gateway.example', readRetries: 0,
+        fetch: async (url, init) => {
+          await new Promise((done) => setTimeout(done, delay));
+          return network.fetch(url, init);
+        },
+      });
+      const both = await Promise.all([start({ store: adapter() }).send('order 1', pay(5)), start({ store: adapter(), gateway: slower }).send('order 1', pay(5))]);
+      expect(both.map((one) => read(one).is)).toEqual(['committed', 'committed']);
+      expect(paid(network)).toEqual(['5']);
+    }
+  });
+
+  it('a node that is behind gives no proof, whatever another node said of the nonce', async () => {
+    const { network, signer, sender, start } = setup();
+    commitAtOnce(network);
+    network.submitWay = () => (network.submits().length === 1 ? 'lost_after' : 'pass');
+    network.readAt = 1;
+    network.lag[1] = 1;
+    expect(read(await sender.send('order 1', pay(5)))).toMatchObject({ is: 'unknown', reason: 'node_behind' });
+    expect(read(await start().send('order 1', pay(5))).is).toBe('unknown');
+    expect([paid(network), signer.signed.length]).toEqual([['5'], 1]);
+    network.lag[1] = 0;
+    expect(read(await start().resume('order 1')).is).toBe('committed');
+  });
+
+  it('a proof is taken again from the node of the day before anything is signed', async () => {
+    const { network, signer, sender, start } = setup();
+    network.after = ({ url }) => {
+      if (url.includes('/accounts/')) network.nonces.set(payer.address, 1);
+    };
+    expect(read(await sender.send('order 1', pay(5))).is).toBe('cannotCommit');
+    network.lag[0] = 1;
+    expect(read(await start().send('order 1', pay(5)))).toMatchObject({ is: 'unknown', reason: 'node_behind' });
+    expect(signer.signed).toHaveLength(1);
+  });
+
+  it('a refusal by the state of one node leaves a payment unknown, with its reason', async () => {
+    const { network, sender, start } = setup();
+    // Something on the way repeats the request, and the second node judges by what it knows.
+    network.instead = ({ url, body }) => {
+      if (!url.endsWith('/submit_tx')) return undefined;
+      network.submit(body.tx, 0);
+      return refusal(400, 'insufficient_balance');
+    };
+    expect(read(await sender.send('order 1', pay(5)))).toMatchObject({ is: 'unknown', reason: 'insufficient_balance' });
+    expect(await start().unfinished()).toEqual(['order 1']);
+    network.commit(0);
+    expect(read(await start().resume('order 1')).is).toBe('committed');
+    expect(paid(network)).toEqual(['5']);
+  });
+
+  it('what was not stored for certain is never sent by itself', async () => {
+    const { network, store, signer, start } = setup();
+    commitAtOnce(network);
+    let fail = true;
+    const flaky = {
+      getItem: (name: string) => {
+        if (fail && store.kept.size > 0) {
+          fail = false;
+          throw new Error('io');
+        }
+        return store.getItem(name);
+      },
+      setItem: store.setItem,
+    };
+    const sender = start({ store: flaky });
+    expect((await failure(sender.send('order 1', pay(5)))).details?.reason).toBe('not_stored');
+    expect(await start().unfinished()).toEqual([]);
+    expect((await failure(start().resume('order 1'))).details?.reason).toBe('not_sent');
+    expect(network.submits()).toEqual([]);
+    expect(read(await start().send('order 1', pay(5))).is).toBe('committed');
+    expect([paid(network), signer.signed.length]).toEqual([['5'], 1]); // the bytes that were stored
+  });
+
+  it('a payment like one that was forgotten is another payment, though the node is behind', async () => {
+    const { network, sender, start } = setup();
+    commitAtOnce(network);
+    expect(read(await sender.send('rent of January', pay(5))).is).toBe('committed');
+    await sender.forget('rent of January');
+    network.readAt = 1;
+    network.lag[1] = 1;
+    expect(read(await start().send('rent of February', pay(5)))).toMatchObject({ is: 'unknown', nonce: 1 });
+    network.lag[1] = 0;
+    expect(read(await start().resume('rent of February')).is).toBe('committed');
+    expect(paid(network)).toEqual(['5', '5']);
+  });
+});
+
 describe('a restart or a fault at each step', () => {
   it('before anything is signed: nothing is stored or sent', async () => {
     for (const path of ['/v1/chain/status', '/v1/accounts/']) {

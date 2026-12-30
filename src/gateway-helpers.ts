@@ -110,8 +110,12 @@ export class FakeNetwork {
   height = 1;
   chainId = CHAIN;
   version = 5;
-  /** The node that answers. */
+  /** The node that takes a submit. */
   at: 0 | 1 = 0;
+  /** The node that answers a read, the one that takes a submit when not set. */
+  readAt: 0 | 1 | undefined;
+  /** How many blocks each node is behind. */
+  readonly lag: [number, number] = [0, 0];
   /** What becomes of a submit. */
   submitWay: (raw: string) => Way = () => 'pass';
   /** An answer in place of the network's own. */
@@ -135,6 +139,12 @@ export class FakeNetwork {
     return this.requests.filter(({ url }) => url.endsWith('/v1/submit_tx')).map(({ body }) => body.tx);
   }
 
+  /** Give the same bytes to both nodes, as something that repeats a request does. The answer is that of the second. */
+  submitTwice(raw: string): GatewayResponse {
+    this.submit(raw, this.at === 0 ? 1 : 0);
+    return this.submit(raw);
+  }
+
   submit(raw: string, node: 0 | 1 = this.at): GatewayResponse {
     const signed = decodeSignedTx(hexToBytes(raw));
     const pool = this.pools[node];
@@ -142,7 +152,7 @@ export class FakeNetwork {
     const { signer, chainId } = signed.tx;
     const nonce = Number(signed.tx.nonce);
     if (chainId !== this.chainId) return refusal(400, 'wrong_chain');
-    if (nonce < this.nonce(signer)) return refusal(400, 'nonce_too_low');
+    if (nonce < this.nonceAt(node, signer)) return refusal(400, 'nonce_too_low');
     if (pool.has(id)) return answer(200, { status: 'already_pending', mempool_size: pool.size });
     if ([...pool.values()].some(({ tx }) => tx.signer === signer && Number(tx.nonce) === nonce)) return refusal(400, 'duplicate_slot');
     if (amountOf(signed) > this.balance(signer)) return refusal(400, 'insufficient_balance');
@@ -173,7 +183,15 @@ export class FakeNetwork {
     return this.nonces.get(account) ?? 0;
   }
 
+  /** The nonce as a node knows it, which is of the past when it is behind. */
+  private nonceAt(node: 0 | 1, account: string): number {
+    if (this.lag[node] === 0) return this.nonce(account);
+    const known = [...this.chain.values()].filter(({ signed, height }) => signed.tx.signer === account && height <= this.height - this.lag[node]);
+    return Math.max(0, ...known.map(({ signed }) => Number(signed.tx.nonce) + 1));
+  }
+
   private respond({ url, body }: Asked): GatewayResponse {
+    const node = this.readAt ?? this.at;
     const path = new URL(url).pathname;
     if (path === '/v1/submit_tx') {
       const way = this.submitWay(body.tx);
@@ -184,16 +202,16 @@ export class FakeNetwork {
     }
     if (path === '/v1/chain/status') {
       return answer(200, {
-        protocol_version: this.version, chain_id: this.chainId, height: this.height, head_hash: 'aa'.repeat(32), root_hash: 'bb'.repeat(32),
+        protocol_version: this.version, chain_id: this.chainId, height: this.height - this.lag[node], head_hash: 'aa'.repeat(32), root_hash: 'bb'.repeat(32),
         mempool_size: 0, fee_refusals: 0,
       });
     }
     const id = path.split('/').at(-1) as string;
     if (path.startsWith('/v1/accounts/')) {
-      return answer(200, { account: id, balance: String(this.balance(id)), nonce: this.nonce(id), exists: true, held_incoming: '0', held_outgoing: '0' });
+      return answer(200, { account: id, balance: String(this.balance(id)), nonce: this.nonceAt(node, id), exists: true, held_incoming: '0', held_outgoing: '0' });
     }
     const found = this.chain.get(id);
-    if (!found) return refusal(404, 'tx_not_found');
+    if (!found || found.height > this.height - this.lag[node]) return refusal(404, 'tx_not_found');
     const { tx } = found.signed;
     const said = tx.body as { to: string; amount: bigint; reference: string };
     return answer(200, {

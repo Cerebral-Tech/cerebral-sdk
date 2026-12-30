@@ -167,6 +167,37 @@ describe('what it holds an answer to', () => {
   });
 });
 
+describe('the size of an answer', () => {
+  const huge = 5_000_000;
+
+  it('is bounded, by its header, as it arrives, and where the body does not stream', async () => {
+    let chunks = 0;
+    let cancelled = false;
+    const body = {
+      getReader: () => ({
+        read: async () => ({ done: false, value: new Uint8Array(((chunks += 1), 100_000)) }),
+        cancel: async () => void (cancelled = true),
+      }),
+    };
+    for (const one of [
+      answer(200, '{}', { 'content-length': String(huge) }),
+      { ...answer(200, ''), body, text: noAnswer },
+      answer(200, ' '.repeat(huge)),
+    ]) {
+      expect((await failure(client(() => one).gateway.getChainStatus())).details?.reason).toBe('answer_too_large');
+    }
+    expect([cancelled, chunks < 60]).toEqual([true, true]);
+  });
+
+  it('is read as it arrives where the body streams', async () => {
+    const bytes = new TextEncoder().encode(JSON.stringify(said('status')));
+    const parts = Array.from(bytes, (byte) => Uint8Array.of(byte));
+    const read = async () => ({ done: parts.length === 0, value: parts.shift() });
+    const { gateway } = client(() => ({ ...answer(200, ''), text: noAnswer, body: { getReader: () => ({ read, cancel: async () => undefined }) } }));
+    expect((await gateway.getChainStatus()).height).toBe(said('status').height);
+  });
+});
+
 describe('a refusal', () => {
   it('carries the reason, the detail and the status', async () => {
     const error = await failure(client(() => refusal(404, 'tx_not_found')).gateway.getTransaction(ID));

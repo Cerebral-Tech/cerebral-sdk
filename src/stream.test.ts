@@ -203,6 +203,40 @@ describe('following the blocks', () => {
     expect(troubles.map(({ details }) => details?.reason)).toEqual(['node_unreachable', 'node_unreachable', 'node_unreachable']);
   });
 
+  it('stops at a streamed block that does not follow the one before it', async () => {
+    const { gateway } = chain(1, [(at) => ((at.head = 2), streamed([run(2)], true))], (path) =>
+      path === '/v1/blocks/2' ? answer(200, { ...block(2), parent: hashOf(1, 'a') }) : undefined,
+    );
+    expect((await failure(follow(gateway, 2, { after: 0 }))).details?.reason).toBe('parent_mismatch');
+    const later = chain(1, [() => streamed([run(2)], true)], (path) => (path === '/v1/blocks/2' ? answer(200, { ...block(2), parent: hashOf(1, 'a') }) : undefined));
+    expect((await failure(follow(later.gateway, 2, { after: 0 }))).details?.reason).toBe('parent_mismatch');
+  });
+
+  it('holds the first block to the hash the app stored', async () => {
+    expect(heights(await follow(chain(3, []).gateway, 1, { after: 2, afterHash: hashOf(2) }))).toEqual([3]);
+    expect((await failure(follow(chain(3, []).gateway, 1, { after: 2, afterHash: hashOf(2, 'a') }))).details?.reason).toBe('parent_mismatch');
+  });
+
+  it('tells the app when the chain is below the height it saw', async () => {
+    const troubles: CerebralError[] = [];
+    const stop = new AbortController();
+    const { gateway } = chain(3, [() => streamed([run(4)], true)]);
+    const got = await follow(gateway, 1, { after: 5000, signal: stop.signal, onTrouble: (error) => (troubles.push(error), stop.abort()) });
+    expect([got, troubles[0]?.details?.reason]).toEqual([[], 'node_behind']);
+  });
+
+  it('closes the connection when the app leaves the loop', async () => {
+    for (const chunks of [[run(4)], [run(4), run(5)]]) {
+      const connection = streamed(chunks, true);
+      const { gateway } = chain(5, [() => connection]);
+      await follow(gateway, 1, { after: 4 });
+      const busy = streamed(chunks, true);
+      await follow(chain(3, [(at) => ((at.head = 5), busy)]).gateway, 1, { after: 3 });
+      await new Promise((done) => setTimeout(done, 5));
+      expect(busy.cancelled()).toBe(true);
+    }
+  });
+
   it('stops at blocks that do not follow one another, and at another chain', async () => {
     const forked = chain(3, [], (path) => (path === '/v1/blocks/3' ? answer(200, { ...block(3), parent: hashOf(2, 'a') }) : undefined));
     expect((await failure(follow(forked.gateway, 3, { after: 0 }))).details?.reason).toBe('parent_mismatch');
