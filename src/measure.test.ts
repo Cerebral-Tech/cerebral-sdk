@@ -11,7 +11,7 @@ describe('the counts an app reads', () => {
     const bytes = new TextEncoder().encode(typed);
     const { fetch } = fakeFetch(() => httpResponse(400, { reason: typed, detail: typed }));
     const cerebral = new sdk.CerebralClient({ fetch, chainId: CHAIN });
-    const network = { chainId: CHAIN, validators: ['11', '22', '33', '44'].map((x) => ({ id: x.repeat(32), trust: 1n })), enabledKinds: [1] };
+    const network = { chainId: CHAIN, validators: ['11', '22', '33', '44'].map((x) => ({ id: x.repeat(32), trust: 1n })), enabledKinds: [1], enabledSchemes: [0] };
     const committed = {
       block: { parent: CHAIN, height: 1n, proposerIndex: 0, payload: '' },
       certificate: { chainId: CHAIN, height: 1n, view: 0n, digest: CHAIN, signers: [] },

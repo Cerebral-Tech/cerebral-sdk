@@ -49,7 +49,8 @@ LIMITS=(
   "MAX_GENESIS_VALIDATORS MAX_GENESIS_VALIDATORS Most validators of a genesis file."
   "MAX_GENESIS_ACCOUNTS MAX_GENESIS_ACCOUNTS Most accounts of a genesis file's initial ledger."
   "MAX_REGISTRY_AUTHORITIES MAX_REGISTRY_AUTHORITIES Most registry authorities of a genesis file."
-  "ACCOUNT_BYTES ACCOUNT_BYTES Bytes of an encoded account: its scheme byte and its 32-byte key."
+  "ACCOUNT_BYTES ACCOUNT_BYTES Bytes of an encoded scheme 0 account: its scheme byte and its 32-byte key."
+  "ACCOUNT_BYTES_SCHEME_1 ACCOUNT_BYTES_SCHEME_1 Bytes of an encoded scheme 1 account: its scheme byte and its 33-byte compressed key."
   "MAX_GENESIS_SCHEMES genesis:enabled_schemes Most key schemes a genesis file enables, a literal of the node's genesis decoder."
   "MAX_GENESIS_ENABLED_KINDS genesis:enabled_kinds Most transaction kinds a genesis file enables, a literal of the node's genesis decoder."
 )
@@ -80,9 +81,10 @@ else
 fi
 
 # The value of the node's `pub const <name>` at the commit, defined once in its
-# crates: an integer, or another such constant plus or minus an integer.
+# crates: an integer, another such constant, or the sum or difference of two of
+# either.
 node_const() {
-  local name="$1" lines expr base op n
+  local name="$1" lines expr left op right
   lines="$(git -C "$node_repo" grep -h -E "^pub const $name: [a-z0-9]+ = " "$commit" -- crates || true)"
   if [[ -z "$lines" || "$(printf '%s\n' "$lines" | wc -l | tr -d ' ')" != 1 ]]; then
     echo "cerebral-node $commit: no single definition of $name" >&2
@@ -92,18 +94,28 @@ node_const() {
   expr="${expr%;}"
   if [[ "$expr" =~ ^[0-9_]+$ ]]; then
     echo "${expr//_/}"
-  elif [[ "$expr" =~ ^([A-Z][A-Z0-9_]*)\ ([-+])\ ([0-9_]+)$ ]]; then
+  elif [[ "$expr" =~ ^([A-Z0-9_]+)\ ([-+])\ ([A-Z0-9_]+)$ ]]; then
     op="${BASH_REMATCH[2]}"
-    n="${BASH_REMATCH[3]//_/}"
-    base="$(node_const "${BASH_REMATCH[1]}")" || return 1
+    right="${BASH_REMATCH[3]}"
+    left="$(node_operand "${BASH_REMATCH[1]}")" || return 1
+    right="$(node_operand "$right")" || return 1
     if [[ "$op" == "-" ]]; then
-      echo $((base - n))
+      echo $((left - right))
     else
-      echo $((base + n))
+      echo $((left + right))
     fi
   else
     echo "cerebral-node $commit: $name = $expr is not a form this script reads" >&2
     return 1
+  fi
+}
+
+# One side of a sum or a difference: an integer, or a constant's name.
+node_operand() {
+  if [[ "$1" =~ ^[0-9][0-9_]*$ ]]; then
+    echo "${1//_/}"
+  else
+    node_const "$1"
   fi
 }
 

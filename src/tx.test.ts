@@ -30,8 +30,8 @@ import {
 } from './tx.js';
 
 const CHAIN = '07'.repeat(32);
-const SIGNER = '0a'.repeat(32);
-const TO = '0b'.repeat(32);
+const SIGNER = `00${'0a'.repeat(32)}`;
+const TO = `00${'0b'.repeat(32)}`;
 const SIG = 'cd'.repeat(64);
 
 function payment(overrides: Partial<Transaction> = {}): Transaction {
@@ -80,7 +80,8 @@ describe('kind table', () => {
       expect(signedTxLength(kind), kind).toBe(bytes);
     }
     expect(MIN_TX_BYTES).toBe(173);
-    expect(MAX_TX_BYTES).toBe(254);
+    // The longest of all: a Refund with both its accounts at scheme 1.
+    expect(MAX_TX_BYTES).toBe(256);
   });
 
   it('keeps the assigned tags', () => {
@@ -121,10 +122,10 @@ describe('InstantPayment layout', () => {
     expect(bytesToHex(bytes.slice(2, 34))).toBe(CHAIN);
     expect(bytes[TX_KIND_OFFSET]).toBe(0x01);
     expect(bytes[35]).toBe(0);
-    expect(bytesToHex(bytes.slice(36, 68))).toBe(SIGNER);
+    expect(bytesToHex(bytes.slice(35, 68))).toBe(SIGNER);
     expect(bytesToHex(bytes.slice(68, 76))).toBe('05' + '00'.repeat(7));
     expect(bytes[76]).toBe(0);
-    expect(bytesToHex(bytes.slice(77, 109))).toBe(TO);
+    expect(bytesToHex(bytes.slice(76, 109))).toBe(TO);
     expect(bytesToHex(bytes.slice(109, 125))).toBe('64' + '00'.repeat(15));
     expect(bytesToHex(bytes.slice(125, 157))).toBe(ZERO_REFERENCE);
     expect(bytes[157]).toBe(0);
@@ -278,7 +279,7 @@ describe('the bytes to sign, read back (decodeTransaction)', () => {
     expect(() => decodeTransaction(bytes)).toThrowError(new TypeError('odd'));
   });
 
-  it('g1_g2_g4_refuses another version, an unassigned kind and a scheme 1 account, by the reasons of the node', () => {
+  it('g1_g2_g4_refuses another version, an unassigned kind and a scheme byte its key does not fit, by the reasons of the node', () => {
     const changed = (at: number, value: number): string | undefined => {
       const bytes = encodeTransaction(payment());
       bytes[at] = value;
@@ -286,7 +287,10 @@ describe('the bytes to sign, read back (decodeTransaction)', () => {
     };
     expect([changed(0, 1), changed(1, 1)]).toEqual(['bad_tx_encoding', 'bad_tx_encoding']);
     expect(changed(TX_KIND_OFFSET, 0x7f)).toBe('unknown_kind');
-    expect([changed(TX_KIND_OFFSET + 1, 1), changed(TX_KIND_OFFSET + 42, 1)]).toEqual(['bad_tx_encoding', 'bad_tx_encoding']);
+    // A 32-byte key behind the scheme byte of a 33-byte one, then behind an unassigned scheme byte.
+    for (const scheme of [1, 2]) {
+      expect([changed(TX_KIND_OFFSET + 1, scheme), changed(TX_KIND_OFFSET + 42, scheme)]).toEqual(['bad_tx_encoding', 'bad_tx_encoding']);
+    }
   });
 });
 
@@ -310,6 +314,7 @@ describe('encoder validation', () => {
   it('refuses a chain identifier, signer or signature of the wrong length', () => {
     expect(() => encodeTransaction(payment({ chainId: '07'.repeat(31) }))).toThrowError(/chainId/);
     expect(() => encodeTransaction(payment({ signer: '0a'.repeat(33) }))).toThrowError(/signer/);
+    expect(() => encodeTransaction(payment({ signer: '0a'.repeat(32) }))).toThrowError(/signer is a bare 32-byte key/);
     expect(() => encodeSignedTx({ tx: payment(), signature: 'cd'.repeat(63) })).toThrowError(/signature/);
   });
 
@@ -498,7 +503,7 @@ describe('signature verification', () => {
 
   it('refuses a signer that is not a curve point instead of throwing', () => {
     const signed = decodeSignedTx(hexToBytes(VECTOR));
-    expect(verifySignedTx({ ...signed, tx: { ...signed.tx, signer: 'ff'.repeat(32) } })).toBe(false);
+    expect(verifySignedTx({ ...signed, tx: { ...signed.tx, signer: `00${'ff'.repeat(32)}` } })).toBe(false);
   });
 });
 
@@ -520,7 +525,7 @@ describe('SignedTransaction serialisation', () => {
     for (const [field, value] of [
       ['amount', '1'],
       ['nonce', '0'],
-      ['to', '00'.repeat(32)],
+      ['to', '00'.repeat(33)],
       ['txId', 'aa'.repeat(32)],
     ]) {
       expect(() => deserialiseSignedTransaction(JSON.stringify({ ...record, [field as string]: value }))).toThrowError(
@@ -543,9 +548,9 @@ describe('SignedTransaction serialisation', () => {
 
 describe('checkReceivingAddress', () => {
   /** The reason code a call refuses with, or undefined when it passes. */
-  function reasonOf(address: string, scheme?: number): string | undefined {
+  function reasonOf(address: string): string | undefined {
     try {
-      checkReceivingAddress(address, 'to', scheme);
+      checkReceivingAddress(address, 'to');
     } catch (error) {
       if (CerebralError.is(error)) {
         expect(error.code).toBe(CerebralErrorCode.InvalidArgument);
@@ -556,29 +561,29 @@ describe('checkReceivingAddress', () => {
     return undefined;
   }
 
-  const IDENTITY = '01' + '00'.repeat(31);
+  const IDENTITY = '00' + '01' + '00'.repeat(31);
   // y = p + 1, the identity written at or above the field prime.
-  const IDENTITY_Y_P_PLUS_1 = 'ee' + 'ff'.repeat(30) + '7f';
+  const IDENTITY_Y_P_PLUS_1 = '00' + 'ee' + 'ff'.repeat(30) + '7f';
   // y = 1 with the sign bit set on x = 0.
-  const NEGATIVE_ZERO = '01' + '00'.repeat(30) + '80';
+  const NEGATIVE_ZERO = '00' + '01' + '00'.repeat(30) + '80';
 
   it('passes an enrolled key and returns it as lowercase hex', () => {
-    const key = bytesToHex(ed25519.getPublicKey(new Uint8Array(32).fill(0x22)));
+    const key = `00${bytesToHex(ed25519.getPublicKey(new Uint8Array(32).fill(0x22)))}`;
     expect(checkReceivingAddress(key.toUpperCase(), 'to')).toBe(key);
     expect(reasonOf(key)).toBeUndefined();
   });
 
   it('refuses the identity and the all-zero placeholders as small order', () => {
     expect(reasonOf(IDENTITY)).toBe('small_order');
-    expect(reasonOf('00'.repeat(32))).toBe('small_order');
-    expect(() => checkReceivingAddress('00'.repeat(32), 'payee')).toThrowError(
-      /payee 0{64} cannot receive funds: it is a point of small order/,
+    expect(reasonOf('00'.repeat(33))).toBe('small_order');
+    expect(() => checkReceivingAddress('00'.repeat(33), 'payee')).toThrowError(
+      /payee 0{66} cannot receive funds: it is a point of small order/,
     );
   });
 
   it('refuses every point of small order', () => {
     for (const point of ED25519_TORSION_SUBGROUP) {
-      expect(reasonOf(point), point).toBe('small_order');
+      expect(reasonOf(`00${point}`), point).toBe('small_order');
     }
   });
 
@@ -599,14 +604,13 @@ describe('checkReceivingAddress', () => {
       },
     );
     expect(offCurve).toBeDefined();
-    expect(reasonOf(offCurve as string)).toBe('not_a_point');
-    expect(() => checkReceivingAddress(offCurve as string, 'to')).toThrowError(/not an Ed25519 point/);
+    expect(reasonOf(`00${offCurve}`)).toBe('not_a_point');
+    expect(() => checkReceivingAddress(`00${offCurve}`, 'to')).toThrowError(/not an Ed25519 point/);
   });
 
-  it('refuses a scheme it cannot check, and a value that is not 32 bytes', () => {
+  it('refuses an unassigned scheme, and a value that is not an encoded account', () => {
     const key = bytesToHex(ed25519.getPublicKey(new Uint8Array(32).fill(0x22)));
-    expect(reasonOf(key, 1)).toBe('to is a scheme 1 (P-256) account, which this SDK does not take; send to a scheme 0 (Ed25519) address.');
-    expect(reasonOf(key, 7)).toMatch(/scheme 7/);
+    expect(reasonOf(`07${key}`)).toMatch(/scheme 7/);
     expect(reasonOf('00'.repeat(31))).toMatch(/32/);
   });
 });

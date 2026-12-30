@@ -121,7 +121,7 @@ describe('the package entry point', () => {
   it("i16_builds a transaction to the node's bytes by the names it exports", () => {
     const v = vector('transactions.json', 'tx_mandate_cancel');
     const { chain_id, signer, nonce, body } = v['fields'] as Record<string, string> & { body: Record<string, string> };
-    const tx = sdk.buildMandateCancel(chain_id as string, { from: signer as string, nonce: BigInt(nonce as string), mandateId: body['mandate_id'] as string });
+    const tx = sdk.buildMandateCancel(chain_id as string, { from: `00${signer}`, nonce: BigInt(nonce as string), mandateId: body['mandate_id'] as string });
     const signed = { tx, signature: v['signature_hex'] as string };
     expect(sdk.bytesToHex(sdk.encodeSignedTx(signed))).toBe(v['bytes_hex']);
     expect([sdk.transactionId(tx), sdk.verifySignedTx(signed)]).toEqual([v['tx_id'], true]);

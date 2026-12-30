@@ -5,7 +5,7 @@
  * reachable from `index.ts`, and this file is imported solely by `*.test.ts`.
  */
 
-import { createPrivateKey, createPublicKey, sign as nodeSign, verify as nodeVerify } from 'node:crypto';
+import { createECDH, createPrivateKey, createPublicKey, sign as nodeSign, verify as nodeVerify } from 'node:crypto';
 import type { FetchLike, HttpRequestInit, HttpResponse, WebSocketLike } from './types.js';
 
 /** Build an {@link HttpResponse} from a status and a JSON-serialisable body. */
@@ -143,4 +143,32 @@ export function ed25519PublicKey(seed: Uint8Array): Uint8Array {
 export function ed25519Verify(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
   const key = createPublicKey({ key: Buffer.concat([SPKI_ED25519_PREFIX, publicKey]), format: 'der', type: 'spki' });
   return nodeVerify(null, message, key, signature);
+}
+
+/** The order of the P-256 group. */
+export const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+
+/**
+ * Test-only scheme 1 account over `node:crypto`: its address (`01` and the
+ * compressed key, hex) and a signer as SignPayload asks one, ECDSA-SHA256 over
+ * the digest with `r` then `s`, `s` in the low half. `scalar` is the secret key.
+ */
+export function p256Account(scalar: Uint8Array): { address: string; sign: (digest: Uint8Array) => Uint8Array } {
+  const ecdh = createECDH('prime256v1');
+  ecdh.setPrivateKey(scalar);
+  const point = ecdh.getPublicKey();
+  const b64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64url');
+  const key = createPrivateKey({
+    key: { kty: 'EC', crv: 'P-256', d: b64(scalar), x: b64(point.subarray(1, 33)), y: b64(point.subarray(33)) },
+    format: 'jwk',
+  });
+  return {
+    address: `01${ecdh.getPublicKey('hex', 'compressed')}`,
+    sign: (digest) => {
+      const signature = nodeSign('sha256', digest, { key, dsaEncoding: 'ieee-p1363' });
+      const s = BigInt(`0x${signature.toString('hex', 32)}`);
+      const low = s > P256_N / 2n ? P256_N - s : s;
+      return new Uint8Array(Buffer.concat([signature.subarray(0, 32), Buffer.from(low.toString(16).padStart(64, '0'), 'hex')]));
+    },
+  };
 }

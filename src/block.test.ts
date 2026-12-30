@@ -78,7 +78,7 @@ const SIX = [0x11, 0x12, 0x13, 0x14, 0x15, 0x16].map(key).sort(byId);
  * hold a network's provenance changes this seam with it.
  */
 function network(keys: Key[], trusts: bigint[] = keys.map(() => 1n), enabledKinds: number[] = [0x01, 0x02]): Network {
-  const made: Network = { chainId: CHAIN, validators: keys.map((k, i) => ({ id: k.id, trust: trusts[i] as bigint })), enabledKinds };
+  const made: Network = { chainId: CHAIN, validators: keys.map((k, i) => ({ id: k.id, trust: trusts[i] as bigint })), enabledKinds, enabledSchemes: [0] };
   GENESIS_NETWORKS.add(made);
   return made;
 }
@@ -872,7 +872,7 @@ describe('block payload v2', () => {
     );
   });
 
-  it('b3_g4_refuses a transaction of a scheme 1 account, as the node does whatever its genesis file enables', () => {
+  it('b3_g4_refuses a transaction of a scheme 1 account where the rules leave scheme 1 out', () => {
     // The scheme byte of the signer, then of the receiver: 35 and 76 bytes into the transaction.
     for (const [at, field] of [[35, 'signer'], [76, 'transaction body to']] as const) {
       const bytes = encodeBlockPayload(payload);

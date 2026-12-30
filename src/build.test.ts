@@ -37,11 +37,11 @@ import {
 } from './tx.js';
 
 const CHAIN = 'd2'.repeat(32);
-const FROM = bytesToHex(ed25519PublicKey(new Uint8Array(32).fill(1)));
-const TO = bytesToHex(ed25519PublicKey(new Uint8Array(32).fill(2)));
+const FROM = `00${bytesToHex(ed25519PublicKey(new Uint8Array(32).fill(1)))}`;
+const TO = `00${bytesToHex(ed25519PublicKey(new Uint8Array(32).fill(2)))}`;
 const ID = '5a'.repeat(32);
 /** The all-zero key is a point of small order, so no key signs for it. */
-const UNSPENDABLE = '00'.repeat(32);
+const UNSPENDABLE = '00'.repeat(33);
 /** A reference by rule PD3, but one that no call of this process made: its salt was handed in. */
 const REPRODUCED = saltedReference('11'.repeat(16), 'INV-2026-0001');
 /** 'John Smith' and zero bytes. */
@@ -112,11 +112,15 @@ const vectorsOf = (kinds: Record<string, Kind>): Array<[string, Vector]> =>
 
 /** Hold a builder to a vector's bytes, given the vector's fields as an app hands them over. */
 function expectVectorBytes(v: Vector): void {
+  // This vector file holds bare Ed25519 keys where an app gives the encoded account.
   const { reference, ...body } = Object.fromEntries(
-    Object.entries(v.fields.body).map(([name, value]) => [camel(name), name.endsWith('_blocks') ? BigInt(value) : value]),
+    Object.entries(v.fields.body).map(([name, value]) => [
+      camel(name),
+      name.endsWith('_blocks') ? BigInt(value) : ['to', 'payee', 'subject'].includes(name) ? `00${value}` : value,
+    ]),
   );
   const kind = kindOf(v);
-  const given = { ...body, from: v.fields.signer, nonce: BigInt(v.fields.nonce) };
+  const given = { ...body, from: `00${v.fields.signer}`, nonce: BigInt(v.fields.nonce) };
   if (NO_REFERENCE.includes(kind)) {
     // The reference is the last field of its kind, and the node has since come to refuse one here that is not all zero.
     expect(bytesToHex(encodeTransaction(build(kind, given, v.fields.chain_id)))).toBe(v.tx_hex.slice(0, -64) + ZERO_REFERENCE);
@@ -138,7 +142,7 @@ function expectSharedFields(kind: string): void {
   expect(build(kind).body.type).toBe(kind);
   expect(answer(() => build(kind, {}, 'd2'.repeat(31)))).toMatch(/^chainId must be a 32-byte/);
   expect(answer(() => build(kind, {}, '00'.repeat(32)))).toMatch(/^chainId is all zero/);
-  expect(answer(() => build(kind, { from: FROM.slice(2) }))).toMatch(/^from must be a 32-byte/);
+  expect(answer(() => build(kind, { from: FROM.slice(2) }))).toMatch(/^from is a bare 32-byte key.*put 00 in front/);
   expectCount(kind, 'nonce');
 }
 
@@ -165,12 +169,21 @@ function expectAmount(kind: string, field: string): void {
   }
 }
 
-/** An address or a transaction id: 32 bytes of hex, and any other refused by its name. */
+/** A transaction id: 32 bytes of hex, and any other refused by its name. */
 function expectHex32(kind: string, field: string): void {
-  expect(build(kind, { [field]: `0x${TO.toUpperCase()}` }).body).toMatchObject({ [field]: TO });
+  expect(build(kind, { [field]: `0x${ID.toUpperCase()}` }).body).toMatchObject({ [field]: ID });
   for (const value of ['5a'.repeat(31), '5a'.repeat(33), 'zz'.repeat(32), 7, undefined]) {
     expect(answer(() => build(kind, { [field]: value }))).toMatch(new RegExp(`^${field} must `));
   }
+}
+
+/** An account: its scheme byte and its key in hex, and any other refused by its name. */
+function expectAccount(kind: string, field: string): void {
+  expect(build(kind, { [field]: `0x${TO.toUpperCase()}` }).body).toMatchObject({ [field]: TO });
+  for (const value of [`00${'5a'.repeat(30)}`, `00${'5a'.repeat(33)}`, `01${'5a'.repeat(32)}`, `02${'5a'.repeat(32)}`, 'zz'.repeat(33), 7, undefined]) {
+    expect(answer(() => build(kind, { [field]: value }))).toMatch(new RegExp(`^${field} (must|has) `));
+  }
+  expect(answer(() => build(kind, { [field]: TO.slice(2) }))).toMatch(new RegExp(`^${field} is a bare 32-byte key.*put 00 in front`));
 }
 
 /** A reference that must be all zero: none is needed, and any other is refused, before the `faults` of the kind's other rules. */
@@ -271,9 +284,12 @@ describe('builders of payments, refunds, reversals and disputes', () => {
 
   it.each([
     ['InstantPayment', 'to'],
-    ['Refund', 'paymentId'],
     ['Refund', 'to'],
     ['ProtectedPayment', 'to'],
+  ])('a %s takes %s as an encoded account', expectAccount);
+
+  it.each([
+    ['Refund', 'paymentId'],
     ['ReversalRequest', 'paymentId'],
     ['ReversalAccept', 'paymentId'],
     ['ReversalRefuse', 'paymentId'],
@@ -362,8 +378,9 @@ describe('builders of debit orders', () => {
     ['MandateCreate', 'termBlocks'],
   ])('a %s takes %s as a count', expectCount);
 
+  it('a MandateCreate takes payee as an encoded account', () => expectAccount('MandateCreate', 'payee'));
+
   it.each([
-    ['MandateCreate', 'payee'],
     ['MandateCollect', 'mandateId'],
     ['MandateCancel', 'mandateId'],
   ])('a %s takes %s as 32 bytes of hex', expectHex32);
