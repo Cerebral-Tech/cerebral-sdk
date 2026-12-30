@@ -25,7 +25,7 @@ import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
 /** What a {@link DevnetError} is about. */
 export type DevnetErrorCode =
@@ -278,6 +278,7 @@ export async function stopFor(error: unknown, stop: () => Promise<void>): Promis
  * what it started before it throws.
  *
  * @throws {DevnetError}
+ * @throws {AggregateError} when the start fails and what it started does not stop: the `DevnetError` of each, the start's first.
  */
 export async function launch(options: DevnetOptions = {}): Promise<RunningDevnet> {
   const { port: asked, identity = false, keepFolder = false, signal } = options;
@@ -357,7 +358,7 @@ export async function launch(options: DevnetOptions = {}): Promise<RunningDevnet
         throw new DevnetError(
           'stop_failed',
           `The guard of the devnet ${code === null ? 'was killed' : `ended with ${code}`} before it told what it started. Most likely nothing runs. ` +
-            `"ps -A -ww -o pid= -o args= | grep '${folder}'" shows what does. Then delete the folder.`,
+            `"ps -A -ww -o pid= -o args= | grep '[c]${basename(folder).slice(1)}'" shows what does. End that, then delete ${folder}.`,
         );
       }
       if (code !== 0) {

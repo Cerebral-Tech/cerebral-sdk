@@ -40,7 +40,7 @@ const TYPES = {
     'ChainBlock', 'CommitCertificate', 'CommittedBlock', 'CommittedPayment', 'DisputeResolveIntent', 'FollowOptions', 'Gateway',
     'GatewayClientOptions', 'GatewayFetch', 'GatewayRequest', 'GatewayResponse', 'IdentityAttestIntent', 'KnownReason',
     'KnownSubmitReason', 'MandateCancelIntent', 'MandateCollectIntent', 'MandateCreateIntent', 'MeasuredSource',
-    'NameRegisterIntent', 'Network', 'NoReferenceIntent', 'OutcomeCases', 'PageOptions', 'ProtectedPaymentIntent', 'RefundIntent',
+    'NameRegisterIntent', 'Network', 'NoReferenceIntent', 'OutcomeCases', 'PageOptions', 'ProtectedPaymentIntent', 'RecoverOptions', 'RecoveredStore', 'RefundIntent',
     'RefusedPayment', 'ReplacedPayment', 'ReversalAcceptIntent', 'ReversalRefuseIntent', 'ReversalRequestIntent', 'SafeSenderOptions', 'SendOptions',
     'SendOutcome', 'SendStore', 'SentPayment', 'SignerIntent', 'StreamOptions', 'SubmitAnswer', 'TransactionBuilder',
     'TransactionSigner', 'UnknownPayment', 'Validator', 'VerifiedBlock', 'VerifiedBlockResponse',
@@ -54,13 +54,15 @@ declare global {
   const cerebral: CerebralClient;
   const attestation: AttestationProvider;
   const [chainId, configuredChainId]: string[];
-  const [myAddress, recipientAddress, from, to, payer, payee]: string[];
+  const [ownOtherAddress, myAddress, recipientAddress, from, to, payer, payee]: string[];
   const [nonce, lastHeight]: [number, number];
   const lastHash: string;
   const gateway: GatewayClient;
   const sender: SafeSender;
   const storage: SendStore;
   const leaving: AbortController;
+  const askToSpend: (payments: number) => Promise<void>;
+  const lookForEveryOrder: (names: string[]) => Promise<void>;
   function show(what: string): void;
   function dealWith(ids: string[], height: number): Promise<void>;
   const genesisBin: Uint8Array;
@@ -150,7 +152,7 @@ describe('the package entry point', () => {
       }),
     );
     expect(faults).toEqual([]);
-    expect(EXAMPLES.size).toBe(15);
+    expect(EXAMPLES.size).toBe(16);
   });
 
   it("i16_builds a transaction to the node's bytes by the names it exports", () => {

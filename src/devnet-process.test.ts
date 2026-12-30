@@ -281,6 +281,17 @@ describe('a start that fails leaves nothing and says why', () => {
     expect(error.message).toMatch(/ended with 3 before/);
     expect(error.message).toContain(join(realpathSync(temp), 'cerebral-harness.'));
     expect(error.message).not.toMatch(/-- -0|group 0|kill/);
+    // The command that it gives finds what names the folder, and not itself.
+    const [, command = ''] = /"(ps [^"]*)"/.exec(error.message) ?? [];
+    const found = (): string => execFileSync('/bin/sh', ['-c', `${command} || true`], { encoding: 'utf8' });
+    expect(found()).toBe('');
+    const folder = join(realpathSync(temp), folders()[0] as string);
+    const stray = spawn('/bin/sh', ['-c', 'sleep 600; :', folder], { stdio: 'ignore', detached: true });
+    try {
+      await until('it is found', () => found().includes(`${stray.pid} `));
+    } finally {
+      process.kill(-(stray.pid as number), 'SIGKILL');
+    }
   });
 
   it('no folder for temporary files', async () => {

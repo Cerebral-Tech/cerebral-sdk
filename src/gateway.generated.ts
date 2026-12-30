@@ -841,6 +841,9 @@ export const INTERFACE_VERSION = 5;
 /** How many requests a second a gateway takes from one address, by its defaults. */
 export const REQUESTS_PER_SECOND = 10;
 
+/** How far above an account's next nonce a node still takes a transaction, by its defaults. It holds none that is further. */
+export const MAX_NONCES_AHEAD = 15;
+
 /** The most items of one page. */
 export const MAX_PAGE_ITEMS = 200;
 
