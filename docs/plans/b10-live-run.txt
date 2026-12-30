@@ -1,25 +1,25 @@
 npm run test:devnet, the part of scripts/gateway-check.ts, on 2026-12-30.
-SDK 3ac2948. cerebral-node 462029c, whose devnet.sh ran four validators, a follower, the gateway and the faucet.
+SDK 6ff1bdd. cerebral-node 462029c, whose devnet.sh ran four validators, a follower, the gateway and the faucet.
 
-18:34:33.857 the gateway serves chain c8f767441d46..., with the 4 validators and 10 kinds of its genesis file
-18:34:33.870 the faucet pays the phone 1000000, transaction 527b3e75ec8a...
-18:34:34.880 the faucet pays the shop 1000000, transaction 435ba35dce8a...
-18:34:37.820 order 1, its answer lost: committed at height 38
-18:34:37.846 order 2 when the app ends: unknown (gateway_unreachable)
-18:34:39.780 order 2 after the app starts again: committed at height 40
-18:34:39.782 order 1 asked for again: committed at height 38
-18:34:40.213 too dear: unknown (insufficient_balance)
-18:34:42.168 its replacement: replaced at height 42
-18:34:42.234 mandate: unknown (it waits for a block), so it goes on
-18:34:43.759 mandate: committed at height 44
-18:34:45.725 collection: committed at height 46
-18:34:45.727 the mandate is active, with 15000 of 40000 collected
-18:34:47.671 protected payment: committed at height 48
-18:34:49.612 request for it back: committed at height 50
-18:34:51.541 its reversal: committed at height 51
-18:34:51.544 the protected payment is ended as accepted: 70000 came back, and 3000 went in fees
-18:35:59.630 the store was lost: 16 payments used up the nonces 6 to 21, at which a lost one could have waited
-18:36:01.587 order 3, after the loss: committed at height 83
-18:36:02.652 the follower took 49 blocks from the stream alone and read 0 by its height, with 3 requests
-18:36:03.672 49 blocks followed from height 36 to 84, each once, with all 9 transactions in them and in the history
-18:36:03.673 paid, collected under a mandate and reversed a protected payment
+18:54:38.575 the gateway serves chain 1324b8f4e66e..., with the 4 validators and 10 kinds of its genesis file
+18:54:38.586 the faucet pays the phone 1000000, transaction 7ac0921fae06...
+18:54:39.596 the faucet pays the shop 1000000, transaction 6f6b4ab75c13...
+18:54:42.231 order 1, its answer lost: committed at height 43
+18:54:42.251 order 2 when the app ends: unknown (gateway_unreachable)
+18:54:44.183 order 2 after the app starts again: committed at height 45
+18:54:44.184 order 1 asked for again: committed at height 43
+18:54:44.619 too dear: unknown (insufficient_balance)
+18:54:46.574 its replacement: replaced at height 47
+18:54:46.641 mandate: unknown (it waits for a block), so it goes on
+18:54:48.372 mandate: committed at height 49
+18:54:50.344 collection: committed at height 51
+18:54:50.346 the mandate is active, with 15000 of 40000 collected
+18:54:52.286 protected payment: committed at height 52
+18:54:54.230 request for it back: committed at height 53
+18:54:56.172 its reversal: committed at height 55
+18:54:56.175 the protected payment is ended as accepted: 70000 came back, and 3000 went in fees
+18:55:28.341 the store was lost: 16 payments used up the nonces 6 to 21, at which a lost one could have waited
+18:55:35.659 order 3, after the loss: committed at height 87
+18:55:36.716 the follower took 47 blocks from the stream alone and read 0 by its height, with 3 requests
+18:55:37.734 47 blocks followed from height 41 to 87, each once, with all 9 transactions in them and in the history
+18:55:37.735 paid, collected under a mandate and reversed a protected payment
