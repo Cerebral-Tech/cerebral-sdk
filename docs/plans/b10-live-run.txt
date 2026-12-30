@@ -1,20 +1,21 @@
 npm run test:devnet, the part of scripts/gateway-check.ts, on 2026-12-30.
-SDK 7901fbf. cerebral-node 18439cc, whose devnet.sh ran four validators, a follower, the gateway and the faucet.
+SDK bdfb411. cerebral-node 18439cc, whose devnet.sh ran four validators, a follower, the gateway and the faucet.
 
-13:47:29.029 the gateway serves chain 2c22d58694cc..., with the 4 validators and 10 kinds of its genesis file
-13:47:29.038 the faucet pays the phone 1000000, transaction 2660e2786232...
-13:47:30.051 the faucet pays the shop 1000000, transaction 3372e44ce26a...
-13:47:32.972 order 1, its answer lost: committed at height 43
-13:47:32.986 order 2 when the app ends: unknown (gateway_unreachable)
-13:47:34.924 order 2 after the app starts again: committed at height 45
-13:47:34.925 order 1 asked for again: committed at height 43
-13:47:34.942 too dear: refused (insufficient_balance)
-13:47:36.886 mandate: committed at height 47
-13:47:38.855 collection: committed at height 49
-13:47:38.857 the mandate is active, with 15000 of 40000 collected
-13:47:40.800 protected payment: committed at height 50
-13:47:42.739 request for it back: committed at height 52
-13:47:46.025 its reversal: committed at height 54
-13:47:46.028 the protected payment is ended as accepted: 70000 came back, and 3000 went in fees
-13:47:46.034 15 blocks followed from height 41 to 55, each once, with all 7 transactions in them and in the history
-13:47:46.035 paid, collected under a mandate and reversed a protected payment
+14:43:05.081 the gateway serves chain b7d31c456d93..., with the 4 validators and 10 kinds of its genesis file
+14:43:05.092 the faucet pays the phone 1000000, transaction c0a97886a90c...
+14:43:06.105 the faucet pays the shop 1000000, transaction 7cc459f916ba...
+14:43:08.783 order 1, its answer lost: committed at height 42
+14:43:08.806 order 2 when the app ends: unknown (gateway_unreachable)
+14:43:10.758 order 2 after the app starts again: committed at height 43
+14:43:10.759 order 1 asked for again: committed at height 42
+14:43:11.262 too dear: unknown (insufficient_balance)
+14:43:13.224 its replacement: committed at height 45
+14:43:15.192 mandate: committed at height 47
+14:43:17.187 collection: committed at height 49
+14:43:17.189 the mandate is active, with 15000 of 40000 collected
+14:43:19.148 protected payment: committed at height 50
+14:43:21.128 request for it back: committed at height 52
+14:43:23.103 its reversal: committed at height 53
+14:43:23.107 the protected payment is ended as accepted: 70000 came back, and 3000 went in fees
+14:43:23.113 14 blocks followed from height 40 to 53, each once, with all 8 transactions in them and in the history
+14:43:23.114 paid, collected under a mandate and reversed a protected payment

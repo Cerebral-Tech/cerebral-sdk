@@ -51,7 +51,7 @@ Last run on 2026-12-30, for queue row B10 (the gateway client, `docs/plans/b10-g
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 826 tests in 19 files, golden vectors and recorded gateway answers included |
+| Tests | `npm test` | pass, 856 tests in 19 files, golden vectors and recorded gateway answers included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |
