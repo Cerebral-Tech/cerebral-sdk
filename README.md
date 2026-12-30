@@ -299,7 +299,7 @@ about the payment, and a payment signed anew at the next nonce would be a
 second one. Sign first, keep what was signed, and look before you act:
 
 ```typescript
-const signed = await cerebral.signTransfer({ from, to, amount, nonce });
+const signed = await cerebral.signTransfer({ from, to, amount: '1000000', nonce });
 await keep(signed.txId, signed.raw); // your own storage, before it is sent
 try {
   const receipt = await cerebral.submitTx(signed);

@@ -55,6 +55,7 @@ declare global {
   const nonce: number;
   const genesisBin: Uint8Array;
   function askPeer(request: Uint8Array): Promise<Uint8Array>;
+  function keep(txId: string, raw: string): Promise<void>;
   function requestPlayIntegrityToken(challenge: string): Promise<string>;
 }`;
 
@@ -115,7 +116,7 @@ describe('the package entry point', () => {
       }),
     );
     expect(faults).toEqual([]);
-    expect(EXAMPLES.size).toBe(9);
+    expect(EXAMPLES.size).toBe(10);
   });
 
   it("i16_builds a transaction to the node's bytes by the names it exports", () => {
