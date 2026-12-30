@@ -234,6 +234,22 @@ describe('a restart or a fault at each step', () => {
     expect([store.kept.size, network.submits().length]).toEqual([0, 0]);
   });
 
+  it('gives a person all the time they need to approve, and keeps nothing when the app ends the call meanwhile', async () => {
+    const { network, store, signer, start } = setup({ waitMs: 20 });
+    commitAtOnce(network);
+    const slow = {
+      sign: async (payload: Parameters<typeof signer.sign>[0]) => {
+        await new Promise((done) => setTimeout(done, 60));
+        return signer.sign(payload);
+      },
+    };
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 30);
+    expect((await failure(start({ signer: slow }).send('order 1', pay(5), { signal: stop.signal }))).code).toBe(CerebralErrorCode.Aborted);
+    expect([store.kept.size, network.submits().length]).toEqual([0, 0]);
+    expect(read(await start({ signer: slow }).send('order 1', pay(5))).is).toBe('committed');
+  });
+
   it('sends nothing when the store does not keep it', async () => {
     const full = () => {
       throw new Error('quota');
@@ -290,7 +306,7 @@ describe('a restart or a fault at each step', () => {
   it('never takes nonce_too_low for proof while a lookup gives no answer', async () => {
     const { network, signer, sender } = setup();
     commitAtOnce(network);
-    network.submitWay = () => 'lost_after';
+    network.submitWay = () => (network.submits().length === 1 ? 'lost_after' : 'pass');
     network.instead = ({ url }) => (url.includes('/v1/tx/') ? refusal(502, 'node_unreachable') : undefined);
     expect(read(await sender.send('order 1', pay(5)))).toMatchObject({ is: 'unknown', reason: 'node_unreachable' });
     expect(signer.signed).toHaveLength(1);
@@ -309,7 +325,7 @@ describe('a restart or a fault at each step', () => {
     const { network, signer, sender, start } = setup();
     commitAtOnce(network);
     network.instead = ({ url }) => (url.includes('/v1/tx/') ? refusal(404, 'tx_not_found') : undefined);
-    network.submitWay = () => 'lost_after';
+    network.submitWay = () => (network.submits().length === 1 ? 'lost_after' : 'pass');
     expect(read(await sender.send('order 1', pay(5))).is).toBe('cannotCommit'); // by a gateway that is far behind
     network.instead = ({ url }) => (url.includes('/v1/tx/') ? refusal(502, 'node_unreachable') : undefined);
     expect(read(await start().send('order 1', pay(5)))).toMatchObject({ is: 'unknown', reason: 'node_unreachable' });
@@ -501,7 +517,7 @@ describe('what an app may get wrong', () => {
     const other = JSON.parse(good);
     const raw: string = other.payments[0].copies[0].raw;
     const broken = [
-      '', '{', 'null', '[]', good.slice(0, -1), good.replace('"v":1', '"v":2'), good.replace(raw, raw.slice(0, -2)), good.replace(raw, raw.replace(/..$/, '00')),
+      '', '{', 'null', '[]', good.slice(0, -1), good.replace('"v":1', '"v":2'), good.replace(raw, raw.slice(0, -2)),
       good.replace(other.payments[0].copies[0].id, 'ab'.repeat(32)), good.replace('"nonce":0', '"nonce":1'), good.replace('"open"', '"later"'),
       good.replace('"payments":[', '"payments":[5,'), good.replace(payer.address, shop),
     ];
@@ -512,7 +528,10 @@ describe('what an app may get wrong', () => {
         expect((await failure(call())).details?.reason).toBe('store_unreadable');
       }
     }
-    expect(signer.signed).toHaveLength(1);
+    store.kept.set(name, good.replace(raw, raw.replace(/..$/, '00'))); // its signature
+    const submits = network.submits().length;
+    expect((await failure(start().resume('order 1'))).details?.reason).toBe('store_unreadable');
+    expect([signer.signed.length, network.submits().length]).toEqual([1, submits]);
     store.kept.set(name, good);
     network.commit();
     expect(read(await start().resume('order 1')).is).toBe('committed');

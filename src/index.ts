@@ -121,6 +121,38 @@ export type {
 export { measurements, resetMeasurements } from './measure.js';
 export type { MeasuredSource } from './measure.js';
 
+// A public gateway: what it answers, the events of its chain, and paying through it without paying twice.
+export { GatewayClient, isKnownReason } from './gateway.js';
+export type {
+  CallOptions,
+  ChainBlock,
+  FollowOptions,
+  GatewayClientOptions,
+  GatewayFetch,
+  GatewayRequest,
+  GatewayResponse,
+  KnownReason,
+  KnownSubmitReason,
+  PageOptions,
+  StreamOptions,
+  SubmitAnswer,
+} from './gateway.js';
+export type * as Gateway from './gateway.generated.js';
+export { SafeSender } from './send.js';
+export type {
+  CommittedPayment,
+  OutcomeCases,
+  RefusedPayment,
+  SafeSenderOptions,
+  SendOptions,
+  SendOutcome,
+  SendStore,
+  SentPayment,
+  TransactionBuilder,
+  TransactionSigner,
+  UnknownPayment,
+} from './send.js';
+
 export type {
   CerebralClientOptions,
   Address,
