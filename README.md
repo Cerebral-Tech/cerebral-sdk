@@ -514,6 +514,8 @@ for (const name of await sender.unfinished()) {
   account and the nonce it is given.
 - `replace` signs another transaction at the same nonce. Only one of the two can
   commit, and it may be the first: `txId` says which.
+- Each payment of an account waits for the one at the nonce before it. When one is
+  `unknown` for long, resume it or `replace` it, or those after it stay pending.
 - One account needs one store (`SendStore`), used by one running app at a time.
   Two browser tabs over one `localStorage` can each lose what the other wrote.
 - A store that is lost takes the payments in doubt with it. Read the account's
