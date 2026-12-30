@@ -25,7 +25,7 @@ import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
 /** What a {@link DevnetError} is about. */
 export type DevnetErrorCode =
@@ -41,6 +41,8 @@ export type DevnetErrorCode =
   | 'start_failed'
   /** Processes of it may still run. The message says how to end them. */
   | 'stop_failed'
+  /** All its processes have ended, and its folder could not be deleted. */
+  | 'folder_left'
   /** The `signal` of the options ended the start. */
   | 'aborted'
   /** An option has a value that it cannot have. */
@@ -115,19 +117,15 @@ export interface RunningDevnet {
  * SIGKILL is right for a devnet that is deleted, and the only signal that no
  * program can put off. `set -m` gives the script a group of its own.
  * It runs under bash 3.2, which macOS has.
+ *
+ * The traps stand before the group starts, since the test process may be gone by
+ * then: a signal, or the first word to nobody, must not end the guard alone. Each
+ * trap runs a command and is not '', which the script and the node's programs
+ * would inherit. So they find every signal as it was. It ends with 1 when
+ * processes are left and with `FOLDER_LEFT` when the folder is.
  */
+const FOLDER_LEFT = 4;
 const GUARD = `
-set -m
-{
-  bash "$1" up </dev/null 2>&1
-  echo "harness: ended $?"
-  exec tail -f /dev/null </dev/null >/dev/null 2>&1
-} &
-group=$!
-set +m
-echo "harness: group $group"
-exec >/dev/null 2>&1
-
 runs() {
   kill -0 -- "-$group" || return 1
   local of stat table=""
@@ -140,18 +138,35 @@ runs() {
 finish() {
   trap '' INT TERM HUP
   trap - EXIT
-  local i
-  for ((i = 0; i < 100; i++)); do
-    kill -KILL -- "-$group"
-    runs || break
-    sleep 0.1
-  done
-  ! runs || exit 1
-  [[ "$3" == keep ]] || rm -rf -- "$2" || exit 1
+  group="\${group:-\${!:-}}" # a signal can come before the next line has named it
+  if [[ -n "$group" ]]; then
+    local i
+    for ((i = 0; i < 100; i++)); do
+      kill -KILL -- "-$group"
+      runs || break
+      sleep 0.1
+    done
+    ! runs || exit 1
+  fi
+  [[ "$3" == keep ]] || rm -rf -- "$2" || exit ${FOLDER_LEFT}
   exit 0
 }
+group=""
 trap 'finish "$@"' EXIT
 trap 'exit 0' INT TERM HUP
+trap : PIPE
+
+set -m
+{
+  trap : PIPE
+  bash "$1" up </dev/null 2>&1
+  echo "harness: ended $?"
+  exec tail -f /dev/null </dev/null >/dev/null 2>&1
+} &
+group=$!
+set +m
+echo "harness: group $group"
+exec >/dev/null 2>&1
 while read -r _; do :; done
 `;
 
@@ -263,6 +278,7 @@ export async function stopFor(error: unknown, stop: () => Promise<void>): Promis
  * what it started before it throws.
  *
  * @throws {DevnetError}
+ * @throws {AggregateError} when the start fails and what it started does not stop: the `DevnetError` of each, the start's first.
  */
 export async function launch(options: DevnetOptions = {}): Promise<RunningDevnet> {
   const { port: asked, identity = false, keepFolder = false, signal } = options;
@@ -270,12 +286,13 @@ export async function launch(options: DevnetOptions = {}): Promise<RunningDevnet
   const given = (path: string | undefined): string | undefined => (path ? resolve(path) : undefined);
   const checkout = given(options.checkout ?? env['CEREBRAL_NODE_CHECKOUT']);
   const bin = given(options.bin ?? env['DEVNET_BIN']);
-  const waitSeconds = options.waitSeconds ?? (env['DEVNET_WAIT'] || undefined);
+  const waitSeconds = options.waitSeconds ?? (env['DEVNET_WAIT'] ? Number(env['DEVNET_WAIT']) : undefined);
   if (asked !== undefined && !(Number.isInteger(asked) && asked >= 1024 && asked <= 65_456)) {
     throw new DevnetError('bad_option', `port is the first of 80 ports, 1024 to 65456, not ${asked}.`);
   }
-  if (options.waitSeconds !== undefined && !(Number.isInteger(options.waitSeconds) && options.waitSeconds > 0)) {
-    throw new DevnetError('bad_option', `waitSeconds is a whole number of seconds above 0, not ${options.waitSeconds}.`);
+  if (waitSeconds !== undefined && !(Number.isInteger(waitSeconds) && waitSeconds > 0 && waitSeconds < 100_000)) {
+    const [name, value] = options.waitSeconds === undefined ? ['DEVNET_WAIT', env['DEVNET_WAIT']] : ['waitSeconds', waitSeconds];
+    throw new DevnetError('bad_option', `${name} is a whole number of seconds, 1 to 99999, not ${value}.`);
   }
   if (process.platform === 'win32') {
     throw new DevnetError('unsupported_platform', 'A devnet runs on Linux and macOS.');
@@ -285,7 +302,16 @@ export async function launch(options: DevnetOptions = {}): Promise<RunningDevnet
   if (signal?.aborted) throw calledOff();
 
   const { port, held } = await claimPorts(asked);
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'cerebral-harness.')));
+  let folder: string;
+  try {
+    // It may have been called off since. From here to the listener below nothing else runs.
+    if (signal?.aborted) throw calledOff();
+    folder = realpathSync(mkdtempSync(join(tmpdir(), 'cerebral-harness.')));
+  } catch (error) {
+    held.close();
+    if (error instanceof DevnetError) throw error;
+    throw new DevnetError('start_failed', `The devnet has no folder: none can be made in ${tmpdir()}, which TMPDIR names. ${(error as Error).message}`, { cause: error });
+  }
   const guard = spawn('bash', ['-c', GUARD, 'cerebral-devnet-guard', script, folder, keepFolder ? 'keep' : ''], {
     detached: true,
     stdio: ['pipe', 'pipe', 'ignore'],
@@ -325,11 +351,21 @@ export async function launch(options: DevnetOptions = {}): Promise<RunningDevnet
       guard.stdin.end();
       const { code } = await ended;
       held.close();
+      if (code === FOLDER_LEFT) {
+        throw new DevnetError('folder_left', `The devnet has stopped, and no process of it is left. Its folder ${folder} could not be deleted. Delete it by hand.`);
+      }
+      if (code !== 0 && group === 0) {
+        throw new DevnetError(
+          'stop_failed',
+          `The guard of the devnet ${code === null ? 'was killed' : `ended with ${code}`} before it told what it started. Most likely nothing runs. ` +
+            `"ps -A -ww -o pid= -o args= | grep '[c]${basename(folder).slice(1)}'" shows what does. End that, then delete ${folder}.`,
+        );
+      }
       if (code !== 0) {
         throw new DevnetError(
           'stop_failed',
           `Processes of the devnet in ${folder} may still run. They are the process group ${group}: ` +
-            `"ps -A -o pgid=,pid=,args= | grep '^ *${group} '" shows them, and "kill -KILL -- -${group}" ends them. Then delete the folder.`,
+            `"ps -A -ww -o pgid= -o pid= -o args= | grep '^ *${group} '" shows them, and "kill -KILL -- -${group}" ends them. Then delete the folder.`,
         );
       }
     })());

@@ -14,33 +14,43 @@ const vectors = JSON.parse(readFileSync(new URL('../vectors/node/genesis.json', 
 }>;
 const { genesis_bin_hex, chain_id } = vectors.find(({ name }) => name === 'genesis_launch_nonce')?.builds[0] as { genesis_bin_hex: string; chain_id: string };
 
+/** The parameters that a gateway recorded, under the identifier of this chain, whose validators are others. */
+const recorded = JSON.parse(readFileSync(new URL('../recordings/gateway.json', import.meta.url), 'utf8')).exchanges as Array<{ name: string; text: string }>;
+const params = { ...JSON.parse(recorded.find(({ name }) => name === 'params')?.text ?? ''), chain_id };
+
 /** A gateway of the devnet's faucet alone. `refusals` are its next answers, first to last. */
 const refusals: Array<[number, string]> = [];
 const asked: string[] = [];
+/** The next refusals of a read of an account. */
+const limited: string[] = [];
 let paysOut = true;
+let retryAfter = '0';
 let server: Server;
 let checkout = '';
 const paid = new Set<string>();
 
 beforeEach(async () => {
-  refusals.length = asked.length = 0;
+  refusals.length = asked.length = limited.length = 0;
   paid.clear();
   paysOut = true;
+  retryAfter = '0';
   server = createServer(async (request, response) => {
     let body = '';
     for await (const part of request) body += part;
     const answer = (status: number, value: object, headers = {}): void => {
       response.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(value));
     };
+    if (request.url === '/v1/chain/params') return answer(200, params);
     if (request.url === '/v1/faucet') {
       const { account } = JSON.parse(body);
       asked.push(account);
       const [status, reason] = refusals.shift() ?? [];
       if (paysOut && (status === undefined || reason === 'faucet_timeout')) paid.add(account);
-      if (status !== undefined) return answer(status, { reason, detail: 'no' }, { 'retry-after': '0' });
+      if (status !== undefined) return answer(status, { reason, detail: 'no' }, { 'retry-after': retryAfter });
       return answer(202, { account, amount: '1000000', fee: '1000', status: 'accepted', tx: 'ab'.repeat(32) });
     }
     const account = request.url?.split('/').at(-1) as string;
+    if (limited.length > 0) return answer(429, { reason: limited.pop(), detail: 'no' }, { 'retry-after': '0' });
     const exists = paid.has(account);
     answer(200, { account, balance: exists ? '1000000' : '0', nonce: 0, exists, held_incoming: '0', held_outgoing: '0' });
   });
@@ -107,6 +117,46 @@ describe('@cerebral/sdk/devnet', () => {
     expect(asked).toHaveLength(7);
   });
 
+  it('goes on when the gateway has had too many requests', async () => {
+    refusals.push([429, 'rate_limited']);
+    limited.push(...Array.from({ length: 10 }, () => 'rate_limited')); // more than the client itself tries again
+    const devnet = await start();
+    expect(devnet.accounts).toHaveLength(2);
+    expect(asked).toHaveLength(3);
+    expect(limited).toEqual([]);
+  });
+
+  it('waits for money no longer than its time, whatever the gateway asks for, and tells the last refusal', async () => {
+    const devnet = await start();
+    const { timeout } = AbortSignal;
+    const limits: number[] = [];
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      limits.push(ms);
+      return timeout.call(AbortSignal, Math.min(ms, 1_000)); // for the minute that it has
+    });
+    try {
+      for (const [reason, wait] of [['faucet_window', '100'], ['rate_limited', '0']] as const) {
+        retryAfter = wait;
+        refusals.push(...Array.from({ length: 10_000 }, (): [number, string] => [429, reason]));
+        const before = Date.now();
+        const error = await devnet.newAccount().then(() => undefined, (failed: unknown) => failed);
+        expect(Date.now() - before).toBeLessThan(4_000);
+        expect(error).toMatchObject({ name: 'DevnetError', code: 'start_failed', message: expect.stringContaining('in 60 seconds'), cause: { details: { reason } } });
+        refusals.length = 0;
+      }
+      paysOut = false;
+      await expect(devnet.newAccount()).rejects.toMatchObject({ code: 'start_failed', message: expect.stringContaining('in 60 seconds') });
+      expect(limits).toContain(60_000);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }, 20_000);
+
+  it('holds the client to the network of the genesis file', async () => {
+    const { gateway } = await start();
+    await expect(gateway.getChainParams()).rejects.toMatchObject({ code: 'bad_answer', details: { reason: 'genesis_mismatch' } });
+  });
+
   it('stops the devnet when an account is not funded', async () => {
     refusals.push([503, 'faucet_empty']);
     const pidFile = `${checkout}/pid`;
@@ -123,7 +173,7 @@ describe('@cerebral/sdk/devnet', () => {
     paysOut = false;
     const leaving = new AbortController();
     setTimeout(() => leaving.abort(), 1_000);
-    await expect(start({ signal: leaving.signal })).rejects.toMatchObject({ code: 'aborted' });
+    await expect(start({ signal: leaving.signal })).rejects.toMatchObject({ name: 'DevnetError', code: 'aborted' });
   });
 
   it('stops after the work of withDevnet, whether it ends well or throws', async () => {

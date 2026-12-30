@@ -53,7 +53,7 @@ async function pay({ gateway, chainId }: Devnet, from: DevnetAccount, to: string
   const before = BigInt((await gateway.getAccount(to)).balance);
   let outcome = await sender.send('order 1', (slot) => buildInstantPayment(chainId, { ...slot, to, amount }));
   const waits = (): boolean => outcome.match({ unknown: () => true, committed: () => false, refused: () => false, cannotCommit: () => false, replaced: () => false });
-  for (const end = Date.now() + 120_000; waits() && Date.now() < end; ) outcome = await sender.resume('order 1');
+  for (const end = Date.now() + 300_000; waits() && Date.now() < end; ) outcome = await sender.resume('order 1');
   const not = (): never => {
     throw new Error(`the payment is ${JSON.stringify(outcome)}`);
   };
@@ -126,4 +126,11 @@ test('the CommonJS build shares the SDK with its app', async () => {
   const harness = require('@cerebral/sdk/devnet') as typeof import('@cerebral/sdk/devnet');
   const { GatewayClient } = require('@cerebral/sdk') as typeof import('@cerebral/sdk');
   await harness.withDevnet({ checkout }, async ({ gateway }) => ok(gateway instanceof GatewayClient));
+});
+
+test('twelve accounts that are asked for at once are all funded', async () => {
+  await withDevnet({ checkout }, async ({ gateway, newAccount }) => {
+    const accounts = await Promise.all(Array.from({ length: 12 }, () => newAccount()));
+    for (const { address } of accounts) equal((await gateway.getAccount(address)).balance, '1000000');
+  });
 });

@@ -55,27 +55,43 @@ function makeAccount(scheme: 0 | 1): DevnetAccount {
   };
 }
 
-/** Have the faucet pay `account`, and wait until a block holds the payment. */
-async function fund(gateway: GatewayClient, account: Address, signal: AbortSignal | undefined): Promise<void> {
-  const end = Date.now() + FUNDS_MS;
-  const late = (): DevnetError => new DevnetError('start_failed', `The faucet of the devnet did not fund ${account} in ${FUNDS_MS / 1000} seconds.`);
+/** The refusals that pass by themselves: the faucet pays one caller once a second, and the gateway takes so many requests a second from one address. */
+const WAITS = new Set<unknown>(['faucet_window', 'rate_limited']);
+
+/** Have the faucet pay `account`, and wait until a block holds the payment. The time that it has bounds every request and every pause. */
+async function fund(gateway: GatewayClient, account: Address, called: AbortSignal | undefined): Promise<void> {
+  const late = AbortSignal.timeout(FUNDS_MS);
+  const signal = called ? AbortSignal.any([called, late]) : late;
+  let asked = false;
+  let refusal: unknown;
   for (;;) {
     try {
-      await gateway.fundAccount(account, { signal });
-      break;
-    } catch (error) {
-      const { reason, retryAfterMs = 1_000 } = CerebralError.is(error) ? (error.details ?? {}) : {};
-      if (reason === 'faucet_timeout') break; // the payment may be on its way
-      if (reason !== 'faucet_window') {
-        throw new DevnetError('start_failed', `The faucet of the devnet did not fund ${account}: ${reason ?? String(error)}.`, { cause: error });
+      let wait = 200;
+      try {
+        if (!asked) {
+          await gateway.fundAccount(account, { signal });
+          asked = true;
+        }
+        if ((await gateway.getAccount(account, { signal })).exists) return;
+      } catch (error) {
+        const { reason, retryAfterMs = 1_000 } = CerebralError.is(error) ? (error.details ?? {}) : {};
+        if (reason === 'faucet_timeout') {
+          asked = true; // the payment may be on its way
+        } else if (WAITS.has(reason)) {
+          wait = retryAfterMs;
+        } else {
+          throw error;
+        }
+        refusal = error;
       }
-      if (Date.now() > end) throw late();
-      await pause(retryAfterMs, undefined, { signal });
+      await pause(wait, undefined, { signal });
+    } catch (error) {
+      if (late.aborted) {
+        throw new DevnetError('start_failed', `The faucet of the devnet did not fund ${account} in ${FUNDS_MS / 1000} seconds.`, { cause: refusal ?? error });
+      }
+      const reason = CerebralError.is(error) ? error.details?.reason : undefined;
+      throw new DevnetError('start_failed', `The faucet of the devnet did not fund ${account}: ${reason ?? String(error)}.`, { cause: error });
     }
-  }
-  while (!(await gateway.getAccount(account, { signal })).exists) {
-    if (Date.now() > end) throw late();
-    await pause(200, undefined, { signal });
   }
 }
 
@@ -84,6 +100,7 @@ async function fund(gateway: GatewayClient, account: Address, signal: AbortSigna
  * over. When the test process ends without that, the devnet stops too.
  *
  * @throws {DevnetError} when it does not start. Nothing of it is left then.
+ * @throws {AggregateError} when it does not start and what was started does not stop: the `DevnetError` of each, the start's first.
  */
 export async function startDevnet(options: DevnetOptions = {}): Promise<Devnet> {
   const running = await launch(options);

@@ -1,6 +1,6 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,6 +37,12 @@ const until = async (what: string, holds: () => boolean): Promise<void> => {
   for (const end = Date.now() + 10_000; !holds(); await new Promise((done) => setTimeout(done, 50))) {
     if (Date.now() > end) throw new Error(`${what}: not in 10 seconds`);
   }
+};
+/** Put a program in front of those on the PATH. */
+const program = (name: string, text: string): void => {
+  const folder = mkdtempSync(join(temp, 'path.'));
+  writeFileSync(join(folder, name), text, { mode: 0o755 });
+  vi.stubEnv('PATH', `${folder}:${process.env['PATH']}`);
 };
 const listenOn = async (port: number): Promise<void> => {
   const server = createServer().listen(port, '127.0.0.1');
@@ -128,6 +134,74 @@ describe('a devnet that comes up', () => {
     expect(existsSync(join(devnet.folder, 'logs', 'gateway.log'))).toBe(true);
   });
 
+  it('reads what the script printed before many other words', async () => {
+    const devnet = await start(`${comesUp()}for i in {1..200}; do echo "a line of the build, $i" >&2; done\n`);
+    expect(devnet.processes).toHaveLength(2);
+  });
+
+  it('names its folder by its one full path', async () => {
+    const link = join(temp, 'link');
+    mkdirSync(join(temp, 'real'));
+    symlinkSync(join(temp, 'real'), link);
+    vi.stubEnv('TMPDIR', link);
+    const devnet = await start(comesUp());
+    expect(devnet.folder).toBe(join(realpathSync(temp), 'real', devnet.folder.split('/').at(-1) as string));
+  });
+
+  it('leaves the signals of the script and its programs as they are', async () => {
+    const made = checkout('');
+    // Each signal ends the shell that sends it to itself, unless somebody before it had it ignored.
+    writeFileSync(
+      join(made, 'scripts', 'devnet.sh'),
+      `for s in PIPE INT TERM HUP; do bash -c "kill -$s \\$\\$; echo $s is ignored"; done 2>/dev/null\necho "asked all"\nexit 1\n`,
+    );
+    const { message } = await failure(launch({ checkout: made }));
+    expect(message).toContain('asked all');
+    expect(message).not.toContain('is ignored');
+  });
+
+  it.skipIf(process.platform !== 'linux')('does not count a process that has ended and that nobody collects', async () => {
+    // The parent leaves the group, lives on and never asks for its child.
+    const out = join(temp, 'parent');
+    vi.stubEnv('OUT', out);
+    const devnet = await start(`${comesUp()}(sleep 600 & exec setsid sleep 600) >/dev/null 2>&1 &\necho "$!" >"$OUT"\nsleep 0.2\n`);
+    const parent = Number(readFileSync(out, 'utf8'));
+    try {
+      await devnet.stop();
+      expect(runs(parent)).toBe(true); // it left the group, so it is not stopped, which the README says
+      expect(folders()).toEqual([]);
+    } finally {
+      process.kill(parent, 'SIGKILL');
+    }
+  });
+
+  it.skipIf(process.platform !== 'linux')('says so when it cannot tell that all have ended', async () => {
+    const out = join(temp, 'parent');
+    vi.stubEnv('OUT', out);
+    const path = process.env['PATH'] as string;
+    program('ps', '#!/bin/sh\nexit 1\n');
+    const devnet = await start(`${comesUp()}(sleep 600 & exec setsid sleep 600) >/dev/null 2>&1 &\necho "$!" >"$OUT"\nsleep 0.2\n`);
+    vi.stubEnv('PATH', path);
+    try {
+      const error = await failure(devnet.stop());
+      expect(error.code).toBe('stop_failed');
+      expect(error.message).toContain(`kill -KILL -- -${devnet.group}`);
+      expect(error.message).toContain('ps -A -ww -o pgid= -o pid= -o args=');
+      expect(existsSync(devnet.folder)).toBe(true);
+    } finally {
+      process.kill(Number(readFileSync(out, 'utf8')), 'SIGKILL');
+    }
+  }, 30_000);
+
+  it.skipIf(process.getuid?.() === 0)('tells a folder that is left from processes that are', async () => {
+    const devnet = await start(`${comesUp()}mkdir "$DEVNET_DIR/locked"\ntouch "$DEVNET_DIR/locked/file"\nchmod 500 "$DEVNET_DIR/locked"\n`);
+    const error = await failure(devnet.stop());
+    chmodSync(join(devnet.folder, 'locked'), 0o700);
+    expect([error.code, error.message]).toEqual(['folder_left', expect.stringContaining(devnet.folder)]);
+    expect(error.message).not.toMatch(/may still run|kill/);
+    expect(pidsOf(devnet).some(runs)).toBe(false);
+  });
+
   it('stops when its guard is told to end', async () => {
     const devnet = await start(comesUp());
     process.kill(devnet.guard, 'SIGTERM');
@@ -188,6 +262,50 @@ describe('a start that fails leaves nothing and says why', () => {
     expect((await failure(start(comesUp(), { signal: AbortSignal.abort() }))).code).toBe('aborted');
   });
 
+  it('a start that is called off at once, or while it looks for ports', async () => {
+    const out = join(temp, 'started');
+    vi.stubEnv('OUT', out);
+    for (const later of [(work: () => void) => work(), queueMicrotask, setImmediate]) {
+      const leaving = new AbortController();
+      const starting = failure(start(`${comesUp()}touch "$OUT"\n`, { signal: leaving.signal }));
+      later(() => leaving.abort());
+      expect((await starting).code).toBe('aborted');
+    }
+    expect(folders()).toEqual([]);
+  });
+
+  it('a guard that ends before it started anything', async () => {
+    const made = checkout(comesUp());
+    program('bash', '#!/bin/sh\nexit 3\n');
+    const error = await failure(launch({ checkout: made }));
+    expect(error.message).toMatch(/ended with 3 before/);
+    expect(error.message).toContain(join(realpathSync(temp), 'cerebral-harness.'));
+    expect(error.message).not.toMatch(/-- -0|group 0|kill/);
+    // The command that it gives finds what names the folder, and not itself.
+    const [, command = ''] = /"(ps [^"]*)"/.exec(error.message) ?? [];
+    const found = (): string => execFileSync('/bin/sh', ['-c', `${command} || true`], { encoding: 'utf8' });
+    expect(found()).toBe('');
+    const folder = join(realpathSync(temp), folders()[0] as string);
+    const stray = spawn('/bin/sh', ['-c', 'sleep 600; :', folder], { stdio: 'ignore', detached: true });
+    try {
+      await until('it is found', () => found().includes(`${stray.pid} `));
+    } finally {
+      process.kill(-(stray.pid as number), 'SIGKILL');
+    }
+  });
+
+  it('no folder for temporary files', async () => {
+    const free = await start(comesUp());
+    const port = Number(new URL(free.gatewayUrl).port) - 10;
+    await free.stop();
+    const made = checkout(comesUp());
+    vi.stubEnv('TMPDIR', join(temp, 'none'));
+    for (let i = 0; i < 2; i += 1) {
+      const error = await failure(launch({ checkout: made, port }));
+      expect([error.name, error.code, error.message]).toEqual(['DevnetError', 'start_failed', expect.stringContaining(join(temp, 'none'))]);
+    }
+  });
+
   it('no bash', async () => {
     const made = checkout(comesUp());
     vi.stubEnv('PATH', temp);
@@ -205,9 +323,11 @@ describe('a start that fails leaves nothing and says why', () => {
   });
 
   it('a setting that is none', async () => {
-    for (const options of [{ port: 80 }, { port: 65_457 }, { port: 27_080.5 }, { waitSeconds: 0 }, { waitSeconds: 1.5 }]) {
+    for (const options of [{ port: 80 }, { port: 65_457 }, { port: 27_080.5 }, { waitSeconds: 0 }, { waitSeconds: 1.5 }, { waitSeconds: 100_000 }]) {
       expect((await failure(start(comesUp(), options))).code).toBe('bad_option');
     }
+    vi.stubEnv('DEVNET_WAIT', 'long');
+    expect(await failure(start(comesUp()))).toMatchObject({ code: 'bad_option', message: expect.stringContaining('DEVNET_WAIT') });
   });
 
   it('a port in use, before the script runs', async () => {
@@ -216,16 +336,22 @@ describe('a start that fails leaves nothing and says why', () => {
     // Of a devnet of this harness, although the stand-in listens on nothing.
     expect(await failure(start(comesUp(), { port }))).toMatchObject({ code: 'port_in_use' });
     await free.stop();
-    await listenOn(port + 11);
-    const taken = await failure(start(comesUp(), { port }));
-    expect([taken.code, taken.message]).toEqual(['port_in_use', expect.stringContaining(String(port + 11))]);
+    // The ports that devnet.sh gives a new devnet. The one that is taken is named, so the block was given back each time.
+    for (const offset of [0, 1, 2, 3, 4, 10, 11, 20, 21, 22, 23, 24]) {
+      await listenOn(port + offset);
+      const taken = await failure(start(comesUp(), { port }));
+      expect([taken.code, taken.message]).toEqual(['port_in_use', expect.stringContaining(`Port ${port + offset} is taken`)]);
+      const server = servers.pop() as Server;
+      server.close();
+      await once(server, 'close');
+    }
     expect(folders()).toEqual([]);
   });
 });
 
 describe('a test process that ends without stopping it', () => {
   /** Run `code` with `launch` in a process of its own, and give the pids of its devnet once that is up. */
-  async function run(code: string): Promise<{ child: ChildProcess; pids: number[] }> {
+  async function run(code: string, detached = false): Promise<{ child: ChildProcess; pids: number[] }> {
     const file = join(temp, 'test.mjs');
     writeFileSync(
       file,
@@ -234,7 +360,7 @@ const devnet = await launch({ checkout: ${JSON.stringify(checkout(comesUp()))} }
 console.log(JSON.stringify([devnet.guard, ...devnet.processes.map(({ pid }) => pid)]));
 ${code}`,
     );
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', file], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', file], { stdio: ['ignore', 'pipe', 'ignore'], detached });
     strangers.push(child);
     const [line] = (await once(child.stdout as NodeJS.ReadableStream, 'data')) as [Buffer];
     return { child, pids: JSON.parse(line.toString()) };
@@ -253,6 +379,36 @@ ${code}`,
     await gone(test);
     expect(test.child.signalCode).toBe(signal); // the harness changes nothing about how a signal ends the process
   });
+
+  it('by a signal to its whole group, as Ctrl-C sends it', async () => {
+    const test = await run('setInterval(() => {}, 1000);', true);
+    process.kill(-(test.child.pid as number), 'SIGKILL');
+    await gone(test);
+  });
+
+  it('before its guard has begun', async () => {
+    // A guard that is slow to start finds nobody to write to.
+    const [begun, pids] = [join(temp, 'begun'), join(temp, 'pids')];
+    const made = checkout(`${comesUp()}echo "$!" >"$OUT"\n`);
+    vi.stubEnv('OUT', pids);
+    const bash = execFileSync('bash', ['-c', 'echo "$BASH"'], { encoding: 'utf8' }).trim();
+    program('bash', `#!/bin/sh\nif mkdir '${begun}' 2>/dev/null; then sleep 0.4; fi\nexec '${bash}' "$@"\n`);
+    const file = join(temp, 'late.mjs');
+    writeFileSync(file, `import { launch } from ${JSON.stringify(new URL('./devnet-process.ts', import.meta.url).href)};\nawait launch({ checkout: ${JSON.stringify(made)} });`);
+    const child = spawn(process.execPath, [file], { stdio: 'ignore' });
+    strangers.push(child);
+    await until('the guard begins', () => existsSync(begun));
+    child.kill('SIGKILL');
+    try {
+      await until('nothing is left', () => folders().length === 0);
+    } finally {
+      if (existsSync(pids)) {
+        const left = groupOf(Number(readFileSync(pids, 'utf8')));
+        for (const pid of left) process.kill(pid, 'SIGKILL');
+        expect(left).toEqual([]);
+      }
+    }
+  }, 20_000);
 
   it('by the end of a worker thread alone', async () => {
     // Test runners run test files in threads, and end them so.

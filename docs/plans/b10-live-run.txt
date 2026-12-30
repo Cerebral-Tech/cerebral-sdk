@@ -1,22 +1,25 @@
 npm run test:devnet, the part of scripts/gateway-check.ts, on 2026-12-30.
-SDK 2b302de. cerebral-node 462029c, whose devnet.sh ran four validators, a follower, the gateway and the faucet.
+SDK afcc53e. cerebral-node 462029c, whose devnet.sh ran four validators, a follower, the gateway and the faucet.
 
-17:47:10.646 the gateway serves chain 48f086a52bbe..., with the 4 validators and 10 kinds of its genesis file
-17:47:10.655 the faucet pays the phone 1000000, transaction 13bcdd843e31...
-17:47:11.665 the faucet pays the shop 1000000, transaction 985ab16ef0fa...
-17:47:16.400 order 1, its answer lost: committed at height 44
-17:47:16.420 order 2 when the app ends: unknown (gateway_unreachable)
-17:47:19.709 order 2 after the app starts again: committed at height 46
-17:47:19.711 order 1 asked for again: committed at height 44
-17:47:20.151 too dear: unknown (insufficient_balance)
-17:47:23.468 its replacement: replaced at height 50
-17:47:24.504 mandate: committed at height 53
-17:47:26.473 collection: committed at height 54
-17:47:26.475 the mandate is active, with 15000 of 40000 collected
-17:47:28.419 protected payment: committed at height 56
-17:47:31.717 request for it back: committed at height 58
-17:47:32.746 its reversal: committed at height 61
-17:47:32.749 the protected payment is ended as accepted: 70000 came back, and 3000 went in fees
-17:47:32.763 the follower took 22 blocks from the stream alone and read 0 by its height, with 3 requests
-17:47:32.766 22 blocks followed from height 40 to 61, each once, with all 8 transactions in them and in the history
-17:47:32.768 paid, collected under a mandate and reversed a protected payment
+21:03:40.863 the gateway serves chain abe3c7a9c020..., with the 4 validators and 10 kinds of its genesis file
+21:03:40.877 the faucet pays the phone 1000000, transaction 44660d5ae2e4...
+21:03:41.891 the faucet pays the shop 1000000, transaction 9779e6353a06...
+21:03:50.482 order 1, its answer lost: committed at height 44
+21:03:50.661 order 2 when the app ends: unknown (gateway_unreachable)
+21:03:52.595 order 2 after the app starts again: committed at height 47
+21:03:52.597 order 1 asked for again: committed at height 44
+21:03:53.036 too dear: unknown (insufficient_balance)
+21:03:55.007 its replacement: replaced at height 49
+21:03:55.078 mandate: unknown (it waits for a block), so it goes on
+21:03:56.611 mandate: committed at height 51
+21:03:58.588 collection: committed at height 52
+21:03:58.590 the mandate is active, with 15000 of 40000 collected
+21:04:00.559 protected payment: committed at height 54
+21:04:02.520 request for it back: committed at height 56
+21:04:04.469 its reversal: committed at height 57
+21:04:04.473 the protected payment is ended as accepted: 70000 came back, and 3000 went in fees
+21:04:36.663 the store was lost: 16 payments used up the nonces 6 to 21, at which a lost one could have waited
+21:04:38.609 order 3, after the loss: committed at height 90
+21:04:39.655 the follower took 51 blocks from the stream alone and read 0 by its height, with 3 requests
+21:04:40.673 51 blocks followed from height 40 to 90, each once, with all 9 transactions in them and in the history
+21:04:40.673 paid, collected under a mandate and reversed a protected payment
