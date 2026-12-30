@@ -18,7 +18,7 @@ Third-party fintech apps written in React Native, installed on Android and iOS. 
 
 Dual HTTP + WebSocket on loopback with TLS. See `docs/adr/adr-002-sdk-dual-protocol-client.md`. The enclave-side counterpart is `cerebral-node/docs/adr/adr-009-fintech-ipc-dual-protocol.md`.
 
-`GatewayClient` speaks to a public gateway over HTTPS, needs no enclave and holds no key (`docs/plans/b10-gateway-transport.md`). `SafeSender` pays through it. The four rules at the top of `src/send.ts` keep a payment from being made twice: keep them in every change there.
+`GatewayClient` speaks to a public gateway over HTTPS, needs no enclave and holds no key (`docs/plans/b10-gateway-transport.md`). `SafeSender` pays through it. The nine rules at the top of `src/send.ts` keep a payment from being made twice. Keep them in every change there, put a new submit reason into `src/verdicts.ts`, and give the random runs more room before you trust a change: `SEND_RUNS=2000 npx vitest run src/send.test.ts`.
 
 ## Trust boundary
 

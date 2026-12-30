@@ -480,8 +480,8 @@ const outcome = await sender.send('order-42', (slot) =>
 );
 outcome.match({
   committed: ({ txId, height }) => show(`paid by ${txId} in block ${height}`),
-  unknown: () => show('pending'), // it may still be paid: call resume, and pay in no other way
-  refused: ({ reason }) => show(`not taken: ${reason}`),
+  unknown: ({ reason }) => show(`pending ${reason ?? ''}`), // it may still be paid: call resume, and pay in no other way
+  refused: ({ reason }) => show(`this payment is not possible: ${reason}`),
   cannotCommit: () => show('not paid, and it can be asked for again'),
 });
 ```
@@ -492,11 +492,23 @@ case (`OutcomeCases`). Leaving one out does not compile.
 | Case | What it means | What to do |
 | --- | --- | --- |
 | `committed` (`CommittedPayment`) | A block holds it. Final | Nothing |
-| `unknown` (`UnknownPayment`) | It may be paid now or later | Show it as pending and call `resume` |
-| `refused` (`RefusedPayment`) | The node refused every copy each time it was sent | Mend the cause and call `send` with the same name, or leave it |
-| `cannotCommit` (`SentPayment`) | Another transaction used the nonce, and no copy is on the chain | Call `send` with the same name, which signs at a new nonce, or leave it |
+| `unknown` (`UnknownPayment`) | It may be paid now or later | Show it as pending, with its `reason`, and call `resume` |
+| `refused` (`RefusedPayment`) | No node of the network can ever take it as it is, for example an amount of zero or a payment to oneself | Call `replace` with a payment that is possible |
+| `cannotCommit` (`SentPayment`) | Another transaction used its nonce, and no copy is on the chain | Call `send` with the same name, which signs it at a new nonce |
 
-When the app starts, go on with what was in doubt:
+What depends on the state of a node, such as `insufficient_balance` or a limit of
+a mandate, is `unknown` with that `reason`. One node judged by what it knew then,
+and another may hold a copy that still goes through. Show the reason, and when it
+is mended call `resume`.
+
+A payment that stays `unknown` has one way out: `replace` it, at the same nonce, by
+one that goes through, such as a small one to an account of your own. Then wait
+until one of the two is in a block. Until then the first may still be paid, so do
+not tell the customer that it failed, and do not take the money in another way.
+
+When the app starts, go on with what was sent and is in doubt. An order for which
+you have no outcome at all may have been stored and not sent: call `send` for it
+again.
 
 ```typescript
 for (const name of await sender.unfinished()) {
@@ -509,19 +521,26 @@ for (const name of await sender.unfinished()) {
   second one, however often it is called. Take an order number, and store it
   before you pay.
 - `send` fails with an error only while nothing new has been sent. After that it
-  always gives an outcome.
+  always gives an outcome. What it did not store for certain (`not_stored`) is not
+  sent later by itself either.
 - The builder (`TransactionBuilder`) may make any kind of transaction, for the
   account and the nonce it is given.
 - `replace` signs another transaction at the same nonce. Only one of the two can
-  commit, and it may be the first: `txId` says which.
+  commit, and it may be the first: `txId` says which. While a node holds the first
+  it refuses the second as `duplicate_slot`, and it drops the first after some minutes.
 - Each payment of an account waits for the one at the nonce before it. When one is
   `unknown` for long, resume it or `replace` it, or those after it stay pending.
+  One that was `refused` leaves its nonce to the next payment you make.
+- The gateway must be one node, or always lead you to the same one. An address
+  that leads each request to another node at random is not supported. The proof
+  that a payment cannot commit takes two answers of one node: that the nonce is
+  used, and that it knows none of the payments. From two nodes, one of them
+  behind, the two answers prove nothing, and the payment could be made twice.
 - One account needs one store (`SendStore`), used by one running app at a time.
   Two browser tabs over one `localStorage` can each lose what the other wrote.
 - A store that is lost takes the payments in doubt with it. Read the account's
   history before you pay any of them again.
-- The payment can stay `unknown` for some minutes. A node keeps a copy for about
-  5 minutes, and passes it on to the other nodes only once in that time.
+- The payment can stay `unknown` for some minutes, although nothing is wrong.
 - `SafeSenderOptions` and `SendOptions` set how long a call waits. A `signer` is
   anything with the `sign` of a `CerebralClient` (`TransactionSigner`).
 
@@ -532,17 +551,19 @@ alone. Its reasons are of the type `KnownSubmitReason`.
 ### Follow the chain
 
 ```typescript
-for await (const block of gateway.followBlocks({ after: lastHeight, signal: leaving.signal })) {
-  await dealWith(block.transactions.map(({ id }) => id), block.height); // and store block.height
+for await (const block of gateway.followBlocks({ after: lastHeight, afterHash: lastHash, signal: leaving.signal })) {
+  await dealWith(block.txIds, block.height); // and store block.height and block.hash
 }
 ```
 
 `followBlocks` gives each block after a height once and in order (`ChainBlock`).
-It reads what the app missed, then streams, and reads again across a connection
-that ended. Store the height with the work that the block led to, and pass the
-last one as `after` at the next start. `FollowOptions` takes `onTrouble`, which
-hears of each fault it goes on through. `streamEvents` gives the events of one
-connection alone, with `StreamOptions`.
+It reads what the app missed, and then each new block as the stream says that
+there is one. A block that does not follow the one before it ends the loop with
+an error. Store the height and the hash with the work that the block led to, and
+pass the last ones as `after` and `afterHash` at the next start. `FollowOptions`
+takes `onTrouble`, which hears of each fault it goes on through, also when the
+chain is below the height you saw (`node_behind`). `streamEvents` gives the events
+of one connection as they come, with `StreamOptions`.
 
 React Native's own `fetch` gives no body that streams. There `followBlocks`
 reads by height every 2 seconds, or streams when you pass a `fetch` that does.

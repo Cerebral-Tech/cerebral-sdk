@@ -55,7 +55,8 @@ declare global {
   const attestation: AttestationProvider;
   const [chainId, configuredChainId]: string[];
   const [myAddress, recipientAddress, from, to, payer, payee]: string[];
-  const [nonce, lastHeight]: number[];
+  const [nonce, lastHeight]: [number, number];
+  const lastHash: string;
   const gateway: GatewayClient;
   const sender: SafeSender;
   const storage: SendStore;
