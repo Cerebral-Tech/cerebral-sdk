@@ -58,7 +58,7 @@ The fourth is chosen. `scripts/generate-gateway.ts` writes `src/gateway.generate
 | Sign at the next nonce, store the bytes and the id before sending | It takes the nonce, has the transaction built and signed, verifies the signature, writes the record to the app's store and reads it back. Only then it sends |
 | Send | One request, which nothing below it repeats |
 | Look up on any doubt | Every id signed at that nonce, by any name |
-| Send only the same bytes again | The stored bytes. `resend` signs nothing |
+| Send only the same bytes again | The stored bytes, whose signature is checked first. `resume` signs nothing |
 | `nonce_too_low` | It reads every id after that answer, waits, and reads them all again |
 | A replacement | `replace(name, build)` signs at the same nonce and keeps every copy |
 | A new nonce | Only a new call to `send`, only after the proof above, and only once every older id was looked up again |
@@ -80,7 +80,7 @@ The third is chosen. A call that leaves out `unknown` does not compile, and thro
 | `refused` | The node refused every copy each time it was sent, so none was taken | Mends the cause and calls `send` again, or drops it |
 | `cannotCommit` | Another transaction used the nonce, and none of these ids is on the chain | Calls `send` again, which signs at a new nonce |
 
-Once bytes have been sent, no call throws: a fault then is `unknown`.
+Once bytes have been sent, no call throws: a fault then is `unknown`. The time of a call starts when the payment is stored, so a person who takes a minute to approve it loses nothing, and an app that ends the call meanwhile has sent nothing.
 
 `refused` rests on the document's own words, where a refusal is a doubt only for bytes "that you sent before". The sender is stricter in one way and wider in another. Only a 400 with a submit reason that this SDK knows counts, so a 429, a 503 or a new reason leaves a doubt. And bytes sent twice still count as refused when each sending was itself refused. The nonce is then free, and the next payment takes that same nonce. So if something between the app and the node had repeated a request unseen, still only one of the two could commit.
 
@@ -115,7 +115,7 @@ One account needs one store. Two devices with one key are safe against each othe
 `streamEvents` gives the events of one connection and ends with it. The node sends nothing again, so an app that must miss nothing uses `followBlocks({ after })`.
 
 1. It reads the blocks from `after` up to the height of the chain.
-2. It opens the stream, then reads the height again and the blocks between.
+2. It opens the stream, then reads the height again and the blocks between. Without that second read, a block made meanwhile would wait for the next one.
 3. It gives each block of the stream once it is whole. It passes over one it gave before, and reads the ones between when a height is skipped.
 4. When the stream ends, or brings nothing for 45 s, it starts again at step 1.
 
@@ -136,7 +136,7 @@ A block read by height does not name the kinds of its transactions, so `kind` is
 |---|---|---|
 | The content of a transaction | yes | Its fields are encoded and hashed, and must give the id asked for |
 | That the answer is for what was asked | yes | The account, the id or the height in it |
-| The chain | yes, with `chainId` or `network` set | The status, the parameters, and the first block's line of parents |
+| The chain | yes, with `chainId` or `network` set | The chain identifier in the status, the parameters and the network status |
 | The validators and the enabled kinds | yes, with `network` set | Against the genesis file |
 | That blocks follow one another | yes | Each `parent` is the hash before it |
 | That a transaction is in a block | no | No route gives a commit certificate or a proof |
@@ -156,6 +156,14 @@ Two lies cost money. One is a payment reported that was not made, so a merchant 
 | An endless body, page list or event | A bound on one event, a cursor that must advance | `src/stream.test.ts`, `src/gateway.test.ts` |
 | A secret reaches the gateway | There is none to send: no token, no cookie, and `credentials` is `omit` | `src/gateway.test.ts` |
 
+## What the node could do
+
+| Finding | Effect | Proposal |
+|---|---|---|
+| Of the reads, only the network status and the gateway's own two routes carry `Cache-Control`. A `tx_not_found` carries none | A cache in front of the gateway may keep it, and one kept from before the payment committed reads as the proof that it cannot. The sender waits 12 s and reads again, which outlasts a cache of 10 s and no longer one | `no-store` on every other route, or at least on `/v1/tx/{hex}` and `/v1/accounts/{hex}` |
+| No route gives a commit certificate | No app can check that a payment committed, though this SDK can check a certificate | A route that gives the committed block's bytes |
+| The document lists no connection limit beside a status, but a gateway closes the 33rd connection of one address unanswered | A client sees a broken connection, which it reads again | None needed. The limits state it |
+
 ## Compatibility
 
 Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `CerebralErrorDetails` and `MeasuredSource` gain members. `CerebralClient.getAccount` also reads a balance that is a decimal string, which it refused before.
@@ -165,6 +173,7 @@ Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `Cer
 | Risk | Why it stands |
 |---|---|
 | An app loses its store with a payment in doubt | Nothing on the chain names the app's payment. The README says to read the account's history first |
+| Two running apps over one store, such as two browser tabs, can each lose what the other wrote | The store of a phone or a browser has no lock that the SDK could take everywhere. Within one app the senders over one store share their queues. The README says one app at a time |
 | A payment waits 5 minutes | A follower passes a transaction on once. If that is lost, sending again helps only after the follower has dropped its copy. The answer is `unknown` until then |
 | The body of an answer has no size limit | `text()` gives none, and React Native has no other way |
 | The document's commit is of an integration branch | The copy is taken again once cerebral-node merges it. The check compares the content |

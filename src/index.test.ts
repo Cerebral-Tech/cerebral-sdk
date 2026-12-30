@@ -59,7 +59,7 @@ declare global {
   const gateway: GatewayClient;
   const sender: SafeSender;
   const storage: SendStore;
-  const stop: AbortController;
+  const leaving: AbortController;
   function show(what: string): void;
   function dealWith(ids: string[], height: number): Promise<void>;
   const genesisBin: Uint8Array;

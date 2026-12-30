@@ -530,7 +530,7 @@ alone. Its reasons are of the type `KnownSubmitReason`.
 ### Follow the chain
 
 ```typescript
-for await (const block of gateway.followBlocks({ after: lastHeight, signal: stop.signal })) {
+for await (const block of gateway.followBlocks({ after: lastHeight, signal: leaving.signal })) {
   await dealWith(block.transactions.map(({ id }) => id), block.height); // and store block.height
 }
 ```
