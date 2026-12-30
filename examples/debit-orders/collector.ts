@@ -169,6 +169,7 @@ export class Collector {
       return await this.#sender.resume(name);
     } catch (error) {
       const reason = (error as { details?: { reason?: string } }).details?.reason;
+      if (reason === 'not_sent') await this.#sender.forget(name); // or it would keep its place in the order, which nothing ever fills
       if (reason === 'unknown_name' || reason === 'not_sent') return undefined;
       throw error;
     }
@@ -267,8 +268,8 @@ export class Collector {
   }
 
   /**
-   * Collect as periods begin, until period `until` was tried or the mandate has
-   * ended: for every order, or for that of one customer. It never ends while a
+   * Collect as periods begin, until period `until` was tried or the chain says that
+   * the mandate has ended: for every order, or for that of one customer. It never ends while a
    * collection is in doubt.
    */
   async watch(until: number, customer?: string): Promise<void> {
@@ -294,8 +295,10 @@ export class Collector {
           again.set(order.mandateId, Math.min(next, height + Math.ceil(order.periodBlocks / 10)));
         }
       }
+      // The chain says when a term is over. `list` then says the same.
+      for (const order of this.orders()) if (order.state === 'active' && height >= order.expiresAt) await this.#look(order);
       const watched = this.orders().filter((order) => customer === undefined || order.customer === customer);
-      if (settled && watched.every((order) => !running(order) || lastPeriod(order, height + 1) >= until)) return;
+      if (settled && watched.every((order) => order.state !== 'active' || lastPeriod(order, height + 1) >= until)) return;
     }
   }
 

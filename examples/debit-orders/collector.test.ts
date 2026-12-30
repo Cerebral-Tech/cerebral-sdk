@@ -534,3 +534,199 @@ test('a collection that the node still holds after its mandate has ended is repl
   const outcome = await senderFor(shop).resume(`collect ${ada.mandateId} period 1 try 1`);
   expect(outcome.toJSON()).toMatchObject({ outcome: 'unknown', reason: 'duplicate_slot', txIds: [expect.any(String), expect.any(String)] });
 });
+
+test('watch ends once the chain says that the mandate has ended, and not a block before', async () => {
+  const ada = await customer('ada', { term: 2 * PERIOD });
+  await start().add('ada', ada.mandateId, '20000');
+  blocksCome(100);
+  await start().watch(4, 'ada');
+  expect(orderOf('ada')).toMatchObject({ state: 'expired', endedAt: orderOf('ada').expiresAt });
+  // `list` reads the chain as it is right after.
+  expect((await start().list())[0]).toMatch(/mandate expired at block/);
+});
+
+/** Kill the program after it has stored the signed collection and before it has noted that it leaves. */
+async function killedBeforeTheNote(): Promise<void> {
+  let writes = 0;
+  const dies = (): void => {
+    if (writes >= 2) throw new Error('killed');
+  };
+  const records: Records = {
+    getItem: (name) => (dies(), store.getItem(name)),
+    all: (prefix) => store.all(prefix),
+    setItem: (name, value) => {
+      if (name.startsWith('cerebral-sends')) writes += 1;
+      dies();
+      store.setItem(name, value);
+    },
+  };
+  await start(records).collectDue().catch(() => undefined);
+}
+
+test('a collection that was signed and never sent leaves no gap, also when the next run is in a later period', async () => {
+  const [ada, bob] = [await customer('ada'), await customer('bob')];
+  await start().add('ada', ada.mandateId, '20000');
+  await start().add('bob', bob.mandateId, '20000');
+  await killedBeforeTheNote();
+  expect(chain.nonce(shop.address)).toBe(0);
+  chain.block(PERIOD);
+  patience = 500;
+  expect(await start().collectDue()).toBe(true);
+  expect([paidPeriods('ada'), paidPeriods('bob')]).toEqual([[2, 1], [2, 1]]);
+});
+
+test('a sender whose record is damaged stops everything, and is not taken for one that sent nothing', async () => {
+  const ada = await customer('ada');
+  await start().add('ada', ada.mandateId, '20000');
+  store.setItem(`cerebral-sends:${CHAIN_ID}:${shop.address}`, '{"v":1');
+  await expect(start().collectDue()).rejects.toMatchObject({ details: { reason: 'store_unreadable' } });
+  blocksCome(5);
+  await expect(start().watch(1)).rejects.toMatchObject({ details: { reason: 'store_unreadable' } });
+  expect(chain.nonce(shop.address)).toBe(0);
+});
+
+test('each collection of the chain is compared with the records, and not the newest alone', async () => {
+  const ada = await customer('ada');
+  await start().add('ada', ada.mandateId, '20000');
+  await start().collectDue();
+  chain.block(PERIOD);
+  await start().collectDue();
+  const order = orderOf('ada');
+  store.setItem(`order:${ada.mandateId}`, JSON.stringify({ ...order, paid: order.paid.slice(1) }));
+  store.items.delete(`cerebral-sends:${CHAIN_ID}:${shop.address}`);
+  chain.block(PERIOD);
+  await start().collectDue();
+  expect(said.at(-1)).toContain('a collection that these records do not know');
+  expect(collections(ada.mandateId)).toHaveLength(2);
+});
+
+test('a mandate that has ended is not taken on', async () => {
+  const [ada, bob] = [await customer('ada', { term: 5 }), await customer('bob')];
+  chain.block(5);
+  await expect(start().add('ada', ada.mandateId, '20000')).rejects.toThrow('This mandate is expired');
+  cancelledAt(bob.mandateId, chain.height);
+  await expect(start().add('bob', bob.mandateId, '20000')).rejects.toThrow('This mandate is cancelled');
+});
+
+test('a collection that comes to nothing each time is tried three times in a run', async () => {
+  const ada = await customer('ada', { term: 90_000 });
+  (chain.mandates.get(ada.mandateId) as { period: number }).period = 10_000;
+  await start().add('ada', ada.mandateId, '20000');
+  // Another program with the shop's key takes each place in the order just before.
+  const sent = new Set<string>();
+  const { fetch } = chain;
+  gateway = new GatewayClient({
+    baseUrl: 'http://127.0.0.1:1', chainId: CHAIN_ID, readRetries: 0,
+    fetch: (url, init) => {
+      if (url.endsWith('/v1/submit_tx') && !sent.has(String(init.body))) {
+        sent.add(String(init.body));
+        if (sent.size > 20) throw new Error('it never ends');
+        chain.nonces.set(shop.address, chain.nonce(shop.address) + 1);
+      }
+      return fetch(url, init);
+    },
+  });
+  expect(await start().collectDue()).toBe(true);
+  expect(sent.size).toBe(3);
+  expect(paidPeriods('ada')).toEqual([]);
+});
+
+test('what is in doubt under a name that no order explains stops everything', async () => {
+  const [ada, bob] = [await customer('ada'), await customer('bob')];
+  await start().add('ada', ada.mandateId, '20000');
+  await start().add('bob', bob.mandateId, '20000');
+  await killedAtSubmit();
+  store.items.delete(`order:${ada.mandateId}`);
+  await expect(start().collectDue()).rejects.toThrow('The records do not know what');
+  expect(collections(bob.mandateId)).toHaveLength(0);
+});
+
+/**
+ * Random runs: a program that is killed at any request or write, a gateway that
+ * lags, answers that are lost, customers who run out of money or cancel. At the
+ * end the records and the chain must say the same, and nothing may stand still.
+ * COLLECT_RUNS sets how many, 30 when not set.
+ */
+test('in random runs each instalment is collected once and noted, and the shop never stands still', async () => {
+  const bad: string[] = [];
+  let collected = 0;
+  for (let seed = 1; seed <= Number(process.env['COLLECT_RUNS'] ?? 30); seed += 1) {
+    let state = seed * 7_919;
+    const random = (below: number): number => {
+      state = (Math.imul(state, 1_103_515_245) + 12_345) & 0x7fffffff;
+      return Math.floor((state / 0x7fffffff) * below) % below;
+    };
+    [store, chain] = [new MemoryRecords(), new FakeChain()];
+    chain.holds = [0, 3, 15][random(3)] as number;
+    let [lag, dies, step, isRough] = [0, Infinity, 0, false];
+    const live = (): void => {
+      if ((step += 1) >= dies) throw new Error('killed');
+    };
+    const { fetch } = chain;
+    const rough: typeof fetch = async (url, init) => {
+      live();
+      if (isRough && random(6) === 0) chain.block(1 + random(2));
+      if (isRough && random(25) === 0) throw new Error('no connection');
+      const answer = await fetch(url, init);
+      live();
+      if (isRough && random(25) === 0) throw new Error('the answer was lost');
+      return lag === 0 || url.endsWith('/v1/submit_tx') ? answer : behind(new URL(url).pathname, answer.status, JSON.parse(await answer.text()), chain.height - lag);
+    };
+    gateway = new GatewayClient({ baseUrl: 'http://127.0.0.1:1', chainId: CHAIN_ID, fetch: rough, readRetries: 0 });
+    [shop, spare] = [makeAccount(store, 'shop'), makeAccount(store, 'spare')];
+    chain.balances.set(shop.address, 10_000_000n);
+    patience = 5_000;
+    const people = [await customer('ada', { cap: '20000', term: 400 }), await customer('bob', { term: 400 })];
+    await start().add('ada', (people[0] as { mandateId: string }).mandateId, '20000');
+    await start().add('bob', (people[1] as { mandateId: string }).mandateId, '20000');
+    [chain.auto, isRough, patience] = [false, true, 25];
+    const records: Records = {
+      getItem: (name) => store.getItem(name),
+      all: (prefix) => store.all(prefix),
+      setItem: (name, value) => {
+        live();
+        store.setItem(name, value);
+        live();
+      },
+    };
+    for (let round = 0; round < 14; round += 1) {
+      [lag, step, dies] = [random(4), 0, random(3) === 0 ? 1 + random(40) : Infinity];
+      const { account, mandateId } = people[random(2)] as (typeof people)[number];
+      if (random(3) === 0) chain.balances.set(account.address, random(2) === 0 ? 1_000_000n : 5n);
+      if (random(9) === 0) (chain.mandates.get(mandateId) as { cancelledAt?: number }).cancelledAt ??= chain.height + random(2);
+      await (random(4) === 0 ? start(records).list() : start(records).collectDue()).catch(() => undefined);
+      chain.block(random(8));
+    }
+    [lag, dies, isRough] = [0, Infinity, false];
+    for (const { account } of people) chain.balances.set(account.address, 1_000_000n);
+    let settled = false;
+    for (let run = 0; run < 25 && !settled; run += 1) {
+      settled = await start().collectDue();
+      chain.block(2);
+    }
+    [chain.auto, patience] = [true, 5_000];
+    if (!(await start().collectDue())) bad.push(`${seed}: it stands still`);
+    await start().list();
+    for (const order of start().orders()) {
+      const onChain = (chain.mandates.get(order.mandateId)?.collections ?? []).map(({ tx_id }) => tx_id).sort();
+      collected += onChain.length;
+      if (JSON.stringify(onChain) !== JSON.stringify(order.paid.map(({ txId }) => txId).sort())) bad.push(`${seed}: ${order.customer} has ${onChain.length} on the chain and ${order.paid.length} in the records`);
+      if (new Set(order.paid.map(({ period }) => period)).size < order.paid.length) bad.push(`${seed}: ${order.customer} has paid a period twice`);
+    }
+  }
+  expect(bad).toEqual([]);
+  expect(collected).toBeGreaterThan(0);
+}, 900_000);
+
+/** An answer as a gateway gives it whose node is at `height`. */
+function behind(path: string, status: number, body: any, height: number) {
+  const as = (code: number, said: unknown) => ({ status: code, headers: { get: () => null }, text: async () => JSON.stringify(said) });
+  if (path === '/v1/chain/status') body.height = height;
+  if (path.startsWith('/v1/tx/') && body.height > height) return as(404, { reason: 'tx_not_found', detail: 'no block holds it' });
+  if (path.startsWith('/v1/mandates/') && status === 200) {
+    body.collections = body.collections.filter((one: { height: number }) => one.height <= height);
+    if (body.end_height !== null && body.end_height > height) [body.state, body.end_height] = ['active', null];
+  }
+  if (/^\/v1\/accounts\/\w+$/.test(path)) body.nonce -= [...chain.committed.values()].filter((one) => one.signed.tx.signer === body.account && one.height > height).length;
+  return as(status, body);
+}
