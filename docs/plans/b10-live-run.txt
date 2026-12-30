@@ -1,5 +1,5 @@
 npm run test:devnet, the part of scripts/gateway-check.ts, on 2026-12-30.
-SDK 95be4b6. cerebral-node 462029c, whose devnet.sh ran four validators, a follower, the gateway and the faucet.
+SDK d818439. cerebral-node 462029c, whose devnet.sh ran four validators, a follower, the gateway and the faucet.
 
 20:25:30.986 the gateway serves chain 93988a727527..., with the 4 validators and 10 kinds of its genesis file
 20:25:30.996 the faucet pays the phone 1000000, transaction b5daa49705bc...
