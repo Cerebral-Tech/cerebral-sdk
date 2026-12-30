@@ -20,7 +20,8 @@ describe('the code of the server', () => {
 
   it('imports no other way to the network or to a key', () => {
     const modules = files.flatMap((name) => [...read(name).matchAll(/(?:from|import\()\s*'([^'.][^']*)'/g)].map(([, module]) => module));
-    expect([...new Set(modules)].sort()).toEqual(['@cerebral/sdk', '@modelcontextprotocol/server', '@modelcontextprotocol/server/stdio', 'node:console', 'node:fs']);
+    expect([...new Set(modules)].sort()).toEqual(['@cerebral/sdk', '@modelcontextprotocol/server', '@modelcontextprotocol/server/stdio', 'node:console', 'node:fs', 'node:http', 'node:https']);
+    expect(files.filter((name) => /'node:https?'/.test(read(name)))).toEqual(['direct.ts']);
     for (const name of files) {
       expect(read(name)).not.toMatch(/globalThis\.fetch|[^.\w]fetch\(|WebSocket|require\(/);
     }

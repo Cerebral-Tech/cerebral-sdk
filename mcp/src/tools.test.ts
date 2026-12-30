@@ -5,8 +5,12 @@
  */
 
 import { DomainTag, bytesToHex, encodeSignedTx, encodeTransaction, transactionId, type Transaction } from '@cerebral/sdk';
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
 import { CHAIN, FakeNetwork, answer, gatewayFetch, readJson, refusal, wallet } from '../../src/gateway-helpers.js';
+import { p256Key } from '../../src/devnet-keys.js';
+import { VERDICTS } from '../../src/verdicts.js';
+import { FINAL_REASONS } from './definitions.js';
 import { fault } from './schema.js';
 import { ChainTools, INTERFACE_VERSION, KINDS, NOTICE, type ChainToolsOptions } from './tools.js';
 
@@ -96,6 +100,25 @@ describe('the list of tools', () => {
     expect(make({ submit: true }).list.at(-1)!.description).not.toMatch(/switched off/i);
   });
 
+  it('warns of a private key where an account is asked for, and of text that is hidden in a reference', () => {
+    for (const name of ['get_account', 'get_account_history']) {
+      expect(list.find((tool) => tool.name === name)!.inputSchema.properties['account']!.description).toMatch(/never put a private key here/i);
+    }
+    const { transaction } = list.find(({ name }) => name === 'get_transaction')!.outputSchema.properties as any;
+    expect(transaction.properties.reference.description).toMatch(/hidden text/);
+  });
+
+  it('takes an account of a phone only with a key that is a point', () => {
+    const { account } = list[1]!.inputSchema.properties as any;
+    const taken = (value: string): boolean => new RegExp(account.pattern).test(value);
+    expect(['02', '03'].map((sign) => taken(`01${sign}${'ab'.repeat(32)}`))).toEqual([true, true]);
+    expect(taken(`01ab${'ab'.repeat(32)}`)).toBe(false);
+  });
+
+  it('knows which reasons follow from the bytes as the SDK does', () => {
+    expect([...FINAL_REASONS].sort()).toEqual(Object.entries(VERDICTS).filter(([, verdict]) => verdict === 'final').map(([reason]) => reason).sort());
+  });
+
   it('knows the kinds and the interface of the contract', () => {
     expect(KINDS).toEqual(contract.components.schemas.Kind.enum);
     expect(String(INTERFACE_VERSION)).toBe(contract.info.version);
@@ -139,6 +162,19 @@ describe('reading, by the recorded answers', () => {
     expect(answered).toMatchObject({ state: 'not_in_a_block', id: `tx:${payment.id}` });
     expect(answered.transaction).toBeUndefined();
     expect(answered.meaning).toMatch(/does not mean that it failed/);
+    expect(answered.meaning).toContain(`the chain ${chainId}`);
+    expect(answered.meaning).toMatch(/nothing signed in its place/);
+  });
+
+  it('holds a transaction to its id', async () => {
+    const real = said('tx_instant_payment');
+    const { tools } = gatewayThat(() => answer(200, { ...real, fields: { ...real.fields, amount: '999' } }));
+    expect((await call(tools, 'get_transaction', { id: `tx:${real.id}` })).error).toBe('bad_answer');
+  });
+
+  it('gives whether a refund is tied to a payment', async () => {
+    const { id, linked } = said('tx_refund');
+    expect((await call(replay(['tx_refund']).tools, 'get_transaction', { id: `tx:${id}` })).transaction.linked).toBe(linked);
   });
 
   it('gives a history by pages', async () => {
@@ -277,8 +313,24 @@ describe('submitting', () => {
     const answered = await submit(on(network, { submit: false }), (await signed()).raw);
     expect(answered.error).toBe('submit_off');
     expect(answered.message).toMatch(/CEREBRAL_MCP_SUBMIT=on/);
-    expect(answered.message).toMatch(/nothing was sent/i);
+    expect(answered.message).toMatch(/this call sent nothing/i);
     expect(network.requests).toEqual([]);
+  });
+
+  it('takes the bytes with 0x in front', async () => {
+    const network = new FakeNetwork();
+    const { raw } = await signed();
+    expect(await submit(on(network), `0x${raw}`)).toMatchObject({ state: 'waits' });
+    expect(network.submits()).toEqual([raw]);
+  });
+
+  it('passes on what a phone has signed', async () => {
+    const network = new FakeNetwork();
+    const phone = p256Key();
+    const tx: Transaction = { chainId: CHAIN, signer: phone.address, nonce: 0n, body: { type: 'InstantPayment', to: receiver, amount: 5n, reference: '00'.repeat(32) } };
+    const raw = bytesToHex(encodeSignedTx({ tx, signature: phone.signDigest(Buffer.from(transactionId(tx), 'hex')).toString('hex') }));
+    network.instead = ({ url }) => (url.endsWith('/v1/submit_tx') ? answer(202, { status: 'accepted', mempool_size: 1 }) : undefined);
+    expect(await submit(on(network), raw)).toMatchObject({ state: 'waits', signer: phone.address });
   });
 
   it('passes the same bytes on once, and says that it waits and is not paid yet', async () => {
@@ -298,7 +350,9 @@ describe('submitting', () => {
     expect(await submit(tools, raw)).toMatchObject({ state: 'waits' });
     network.commit();
     // The node says nonce_too_low now, which reads as a failure to one who does not look.
-    expect(await submit(tools, raw)).toMatchObject({ state: 'in_block', id, height: network.height });
+    const last = await submit(tools, raw);
+    expect(last).toMatchObject({ state: 'in_block', id, height: network.height });
+    expect(last.next).toMatch(/^It is done\. Do not send it again, and have nothing signed in its place\.$/);
     expect(new Set(network.submits())).toEqual(new Set([raw]));
     expect(network.balance(address)).toBe(999_995n);
   });
@@ -334,6 +388,31 @@ describe('submitting', () => {
       expect(answered.notKnown).toMatch(/does not mean that it failed/);
     },
   );
+
+  it('does not say to send again to a node of another chain', async () => {
+    const network = new FakeNetwork();
+    network.instead = ({ url }) => (url.endsWith('/v1/submit_tx') ? refusal(400, 'wrong_chain') : undefined);
+    const { next } = await submit(on(network), (await signed()).raw);
+    expect(next).toMatch(/do not send it again/i);
+    expect(next).not.toMatch(/call this tool again/);
+    expect(next).toMatch(/never have another transaction signed/i);
+  });
+
+  it.each(FINAL_REASONS)('says of %s that to send again does not help, and still unknown', async (reason) => {
+    const network = new FakeNetwork();
+    network.instead = ({ url }) => (url.endsWith('/v1/submit_tx') ? refusal(400, reason) : undefined);
+    const { state, next } = await submit(on(network), (await signed()).raw);
+    expect(state).toBe('unknown');
+    expect(next).toMatch(/will not help/);
+    expect(next).toMatch(/tell the person now/i);
+    expect(next).toMatch(/never have another transaction signed/i);
+  });
+
+  it('says to send the same bytes again only where that may help', async () => {
+    const network = new FakeNetwork();
+    network.instead = ({ url }) => (url.endsWith('/v1/submit_tx') ? refusal(400, 'mempool_full') : undefined);
+    expect((await submit(on(network), (await signed()).raw)).next).toMatch(/call this tool again with the same bytes/);
+  });
 
   it.each([429, 500, 502, 504])('says unknown after HTTP %i', async (status) => {
     const network = new FakeNetwork();
@@ -385,7 +464,11 @@ describe('submitting', () => {
     const name = await signed({ body: { type: 'NameRegister', name: 'ab'.repeat(32) } });
     const nonce = await signed({ nonce: 2n ** 60n });
     for (const bad of [flipped, name.raw, nonce.raw]) {
-      expect((await submit(on(network), bad)).error).toBe('bad_transaction');
+      const { error, message } = await submit(on(network), bad);
+      expect(error).toBe('bad_transaction');
+      expect(message).toMatch(/copy the same bytes again/i);
+      expect(message).toMatch(/nothing new signed/i);
+      expect(message).not.toMatch(/ask for them|sign a new/i);
     }
     expect(network.requests).toEqual([]);
   });
@@ -400,6 +483,75 @@ describe('submitting', () => {
     expect(answered.message).toMatch(/this call sent nothing/i);
     expect(answered.message).toMatch(/earlier call/i);
     expect(network.submits()).toEqual([]);
+  });
+
+  it('says in every error that an earlier call may have sent the payment', async () => {
+    const { raw } = await signed();
+    const flipped = raw.slice(0, 100) + (raw[100] === 'a' ? 'b' : 'a') + raw.slice(101);
+    const healthy = new FakeNetwork();
+    const other = new FakeNetwork();
+    other.version = 6;
+    const named = 'd2'.repeat(32);
+    const hang = (): Promise<never> => new Promise(() => undefined);
+    const whole = (status: number, body: unknown) => async () => answer(status, body);
+    const ended = new AbortController();
+    const queued = make({ fetch: hang, atOnce: 1, callMs: 300 });
+    void queued.call('get_chain_status', {});
+    setTimeout(() => ended.abort(), 20);
+    const broken = { get signedTransaction(): string { throw new Error('a fault'); } };
+    const cases: Array<[string, Promise<{ isError?: boolean; content: [{ text: string }] }>]> = [
+      ...([['submit_off', on(healthy, { submit: false }), raw], ['bad_input', on(healthy), raw.slice(1)], ['bad_input', on(healthy), ''], ['bad_transaction', on(healthy), flipped],
+        ['maybe_private_key', on(healthy), 'ab'.repeat(32)], ['wrong_chain', on(healthy, { chainId: named }), raw], ['wrong_chain', on(healthy), (await signed({ chainId: named })).raw],
+        ['other_interface', on(other), raw], ['gateway_unreachable', make({ fetch: () => Promise.reject(new Error('down')) }), raw],
+        ['gateway_refused', make({ fetch: whole(403, { reason: 'forbidden', detail: '' }) }), raw], ['bad_answer', make({ fetch: whole(200, {}) }), raw],
+        ['timeout', make({ fetch: hang, callMs: 60 }), raw], ['timeout', queued, raw]] as const).map(
+        ([code, tools, bytes]) => [code, tools.call('submit_signed_transaction', { signedTransaction: bytes })] as [string, ReturnType<ChainTools['call']>],
+      ),
+      ['ended', queued.call('submit_signed_transaction', { signedTransaction: raw }, ended.signal)],
+      ['bad_input', on(healthy).call('submit_signed_transaction', { signedTransaction: raw, more: 1 })],
+      ['bad_input', on(healthy).call('submit_signed_transaction', undefined)],
+      ['internal', on(healthy).call('submit_signed_transaction', broken)],
+    ];
+    for (const [code, answered] of cases) {
+      const { isError, content } = await answered;
+      expect(isError).toBe(true);
+      const { error, message } = JSON.parse(content[0].text);
+      expect(error).toBe(code);
+      expect(message).toMatch(/This call sent nothing\. An earlier call may have sent the payment, and it may still go through or be paid already\./);
+      expect(message).toMatch(/look it up by its id/i);
+      expect(message).toMatch(/nothing new signed/i);
+    }
+    expect(healthy.submits()).toEqual([]);
+    // Each way to refuse that the code has is among them.
+    const codes = [...readFileSync(new URL('./tools.ts', import.meta.url), 'utf8').matchAll(/new Refusal\(\s*'([a-z_]+)'/g)].map(([, code]) => code);
+    expect(new Set(cases.map(([code]) => code))).toEqual(new Set(codes.filter((code) => code !== 'no_such_tool')));
+  });
+
+  it('says that of no other tool', async () => {
+    expect((await call(on(new FakeNetwork()), 'get_account', { account: 'x' })).message).not.toMatch(/earlier call/);
+  });
+
+  it('is over within the time of a call, however long it waited for its turn', async () => {
+    const { raw } = await signed();
+    let posts = 0;
+    const slow = make({
+      atOnce: 1, callMs: 900,
+      fetch: async (url) => {
+        if (url.endsWith('/v1/submit_tx')) posts += 1;
+        if (!url.endsWith('/v1/chain/status')) return new Promise(() => undefined);
+        await new Promise((done) => setTimeout(done, 100));
+        return answer(200, { protocol_version: 5, chain_id: CHAIN, height: 1, head_hash: 'aa'.repeat(32), root_hash: 'bb'.repeat(32), mempool_size: 0, fee_refusals: 0 });
+      },
+    });
+    for (const [before, sent] of [[1, 1], [6, 0]] as const) {
+      const reads = Array.from({ length: before }, () => slow.call('get_chain_status', {}));
+      const start = performance.now();
+      posts = 0;
+      const { state, error } = await submit(slow, raw);
+      expect(performance.now() - start).toBeLessThan(950);
+      expect([state ?? error, posts]).toEqual([sent === 1 ? 'unknown' : 'timeout', sent]);
+      await Promise.all(reads);
+    }
   });
 
   it('sends nothing for a call that was ended before it', async () => {
@@ -436,6 +588,22 @@ describe('a gateway that is slow, busy or down', () => {
   it('does not hold a call for longer than its time', async () => {
     const never = make({ fetch: () => new Promise(() => undefined), callMs: 30 });
     expect(await call(never, 'get_chain_status')).toMatchObject({ error: 'timeout' });
+  });
+
+  it('is given up before the client gives the call up, and asked no more than ten times a second, when nothing else is set', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const times: number[] = [];
+    const tools = new ChainTools({
+      gatewayUrl: BASE, submit: false,
+      fetch: async () => {
+        times.push(performance.now());
+        return recorded('status');
+      },
+    });
+    await Promise.all([1, 2, 3].map(() => call(tools, 'get_chain_status')));
+    expect(Math.max(...timeout.mock.calls.map(([ms]) => ms))).toBe(45_000);
+    timeout.mockRestore();
+    expect(times[2]! - times[0]!).toBeGreaterThan(380);
   });
 
   it('is asked by four calls at once and no more, and a call that ends gives its place up', async () => {

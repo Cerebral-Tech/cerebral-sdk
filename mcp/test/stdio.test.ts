@@ -3,12 +3,15 @@
  * machine that gives the recorded answers. Run by `npm test` of this package.
  */
 
-import { deepEqual, equal, match, ok, doesNotMatch } from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { deepEqual, doesNotMatch, equal, match, ok, rejects } from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer, type RequestListener } from 'node:http';
+import { createServer as createTls } from 'node:https';
+import { createServer as createTcp, type AddressInfo, type Server } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { REVISIONS, SERVER, served, type Connected } from './client.ts';
 
@@ -52,7 +55,13 @@ for (const revision of REVISIONS) {
       equal((await call('get_transaction', { id: `tx:${recording.payment.id}` })).state, 'not_in_a_block');
       equal((await call('submit_signed_transaction', { signedTransaction: recording.payment.raw })).state, 'waits');
       equal((await call('get_account', { account: KEY })).error, 'maybe_private_key');
-      equal((await call(KEY)).error, 'no_such_tool');
+      // A tool that is not there is an error of the protocol, and its words repeat nothing.
+      await rejects(call(KEY), (error: any) => {
+        equal(error.code, -32602);
+        match(error.message, /no such tool.*get_chain_status/i);
+        doesNotMatch(String(error.message), new RegExp(KEY));
+        return true;
+      });
     };
     const { log } = await served(env, work, { revision });
     match(log(), /get_chain_status/);
@@ -111,6 +120,92 @@ test('writes nothing but messages to stdout, repeats no input that does not read
   ok(messages.every(({ jsonrpc }) => jsonrpc === '2.0'));
   deepEqual(messages.map(({ id }) => id).filter((id) => id === 1 || id === 3), [1, 3]);
   doesNotMatch(stdout + stderr, new RegExp(KEY.slice(0, 12)));
+});
+
+/** A server on this machine for one test, and its port. */
+async function listening<S extends Server>(server: S, work: (port: number) => Promise<void>): Promise<void> {
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  try {
+    await work((server.address() as AddressInfo).port);
+  } finally {
+    server.close();
+    (server as { closeAllConnections?: () => void }).closeAllConnections?.();
+  }
+}
+const submitting = JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'submit_signed_transaction', arguments: { signedTransaction: recording.payment.raw } } });
+/** How long the server takes to end once its input has, with a submit under way. */
+async function msToEnd(settings: Record<string, string>): Promise<number> {
+  const child = spawn(process.execPath, [SERVER], { env: settings, stdio: ['pipe', 'ignore', 'ignore'] });
+  const closed = once(child, 'close');
+  child.stdin.write(`${initialize}\n${submitting}\n`);
+  await new Promise((done) => setTimeout(done, 1000));
+  const start = performance.now();
+  child.stdin.end();
+  const kill = setTimeout(() => child.kill('SIGKILL'), 20_000);
+  const [code] = await closed;
+  clearTimeout(kill);
+  equal(code, 0);
+  return performance.now() - start;
+}
+
+test('ends soon after its input, also when the gateway never answers a submit or a read', async () => {
+  const silent = (method: string): RequestListener => (request, response) => {
+    if (request.method !== method) response.writeHead(200).end(exchange('status').text);
+  };
+  for (const method of ['POST', 'GET']) {
+    await listening(createServer(silent(method)), async (at) => {
+      const ms = await msToEnd({ ...env, CEREBRAL_GATEWAY_URL: `http://127.0.0.1:${at}` });
+      ok(ms < 2_500, `${method}: ${ms} ms`);
+    });
+  }
+});
+
+test('uses no proxy, whatever the environment says', async () => {
+  let connections = 0;
+  const proxy = createTcp((socket) => {
+    connections += 1;
+    socket.on('error', () => undefined).on('data', () => socket.destroy());
+  });
+  await listening(proxy, async (at) => {
+    const address = `http://127.0.0.1:${at}`;
+    const settings = { ...env, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: address, HTTPS_PROXY: address, http_proxy: address, https_proxy: address };
+    await served(settings, async ({ call }) => {
+      equal((await call('get_chain_status')).chainId, recording.chainId);
+    });
+    ok((await msToEnd(settings)) < 2_500);
+  });
+  equal(connections, 0);
+});
+
+test('makes one connection for each try when the gateway drops them all, and ends', async () => {
+  let connections = 0;
+  const dropping = createTcp((socket) => {
+    connections += 1;
+    socket.on('error', () => undefined).on('data', () => socket.destroy());
+  });
+  await listening(dropping, async (at) => {
+    await served({ CEREBRAL_GATEWAY_URL: `http://127.0.0.1:${at}` }, async ({ call }) => {
+      equal((await call('get_chain_status')).error, 'gateway_unreachable');
+    });
+  });
+  equal(connections, 3);
+});
+
+test('speaks https to a gateway whose certificate holds, and to no other', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'cerebral-mcp-test.'));
+  const [key, cert] = [join(folder, 'key.pem'), join(folder, 'cert.pem')];
+  try {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=localhost',
+      '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1', '-keyout', key, '-out', cert], { stdio: 'ignore' });
+    const secure = createTls({ key: readFileSync(key), cert: readFileSync(cert) }, (_, response) => void response.writeHead(200).end(exchange('status').text));
+    await listening(secure, async (at) => {
+      const settings = { CEREBRAL_GATEWAY_URL: `https://127.0.0.1:${at}` };
+      await served({ ...settings, NODE_EXTRA_CA_CERTS: cert }, async ({ call }) => equal((await call('get_chain_status')).chainId, recording.chainId));
+      await served(settings, async ({ call }) => equal((await call('get_chain_status')).error, 'gateway_unreachable'));
+    });
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
 });
 
 test('does not start without its address, or with arguments, and says why on stderr alone', async () => {
