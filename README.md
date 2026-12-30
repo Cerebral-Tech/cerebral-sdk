@@ -307,23 +307,27 @@ try {
   const receipt = await cerebral.submitTx(signed);
   // accepted: true means that the node holds it, not that a block does.
 } catch {
-  // Not known. Ask GET /v1/tx/<txId> of the node until a block holds it.
+  // Not known. Ask the node for GET /v1/tx/<txId>, and send signed.raw again
+  // while it is not found.
 }
 ```
 
 - `GET /v1/tx/<txId>` answers 200 once a block holds the payment, and 404
-  `tx_not_found` until then.
-- `accepted: false` with the reason `nonce_too_low` means that the nonce is
-  used, perhaps by this very payment. Look its `txId` up before anything else.
+  `tx_not_found` until then. Any other answer, such as a 429 or a 503, says
+  nothing about it.
 - To try again, send the same `raw`. A nonce is used once, so the network takes
-  that payment one time at most.
+  that payment one time at most. A refusal of a copy sent again, such as
+  `insufficient_balance`, does not mean that the payment failed, since an
+  earlier copy can still go through.
 - A node drops a payment that no block took after about 5 minutes. Another node
   may hold it for longer, so it can still go through after that.
 - To replace a payment, sign the new one at the same nonce. Only one of the two
-  can go through, and it may be the first. So keep the `txId` of every payment
-  you signed at that nonce, and look each of them up.
-- Sign the payment at a later nonce only when the account's nonce has moved past
-  the old one and none of those `txId`s is found.
+  can go through, and it may be the first. So keep the `txId` and the `raw` of
+  every payment you signed at that nonce.
+- The reason `nonce_too_low` means that the nonce is used, perhaps by one of
+  yours. After that answer, and not before it, look up every `txId` that you
+  keep for the nonce, at the same node. Sign the payment at a later nonce only
+  when each of them answers `tx_not_found`.
 
 ### Blocks from a peer
 
