@@ -2216,6 +2216,10 @@ describe('random faults', () => {
           let asked = 0;
           const { after } = network;
           network.after = (request) => (after?.(request), (asked += 1) >= late ? void network.stuck.fill(Infinity) : undefined);
+          if (chance(0.1)) {
+            store.kept.clear(); // the store is lost once more
+            before = undefined;
+          }
           if (chance(0.4)) await startUp();
           app = live(chance(0.3) ? Math.floor(random() * 5) : Infinity);
           const [sender] = app.senders as [SafeSender, SafeSender];

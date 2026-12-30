@@ -23,7 +23,7 @@
  * R7. A nonce that was used is not signed at again, also when its payment was forgotten.
  * R8. A record that does not read is an error and never an empty one.
  * R9. Once bytes may have left, a call ends with an outcome, and never with an error that reads like a failure. What
- *     errors are left, `name_in_use`, `store_unreadable`, `store_lost`, `name_lost`, `lock_refused` and
+ *     errors are left, `name_in_use`, `store_unreadable`, `store_lost`, `history_not_read`, `lock_refused` and
  *     `aborted`, say that the payment may have been made. A call that the app ends does nothing for the payment after that.
  *
  * And two that keep one payment from passing for another:
@@ -35,8 +35,8 @@
  *
  * R12. A new record is begun only when the app asks for it, and only once the account has used every nonce at which
  *      anything of the lost one may have left. Until then a lost copy could commit beside what is paid again.
- * R13. Of a lost record nothing is believed but the names in it. Each is refused until the app forgets it, which it does
- *      once it has read in the account's history what became of the order.
+ * R13. Of a lost record nothing is believed. Once it is settled, every call is refused, after a restart and in every tab
+ *      too, until the app says that it has looked for each order in the account's history.
  *
  * What they rest on: the store keeps what it has read back, one running app
  * uses it at a time, and the gateway is one node and does not lie.
@@ -156,10 +156,7 @@ export interface RecoverOptions extends CallOptions {
 export interface RecoveredStore {
   /** Every lost payment was signed at a nonce below this one, and each of those is used. The account's history shows which were made. */
   settledBelow: number;
-  /**
-   * The names that the lost record still told of. There may have been more. The sender refuses each with the reason
-   * `name_lost` until you `forget` it, which you do once the history has told you what became of the order.
-   */
+  /** The names that the lost record still told of. There may have been more, so look for every order and not for these alone. */
   lost: string[];
 }
 
@@ -283,6 +280,18 @@ interface Kept {
   over?: { committed: { id: Hex; height: number } } | 'cannotCommit';
 }
 
+/** How far the recovery of a lost record has come. */
+interface Recovery {
+  /** All nonces below this one are to be used. */
+  below: number;
+  /** Whether that is certain. A node that was behind can have made it too low. */
+  sure: boolean;
+  /** Whether they are used, and only the history is left to read. */
+  done: boolean;
+  /** The names that the lost record told of. */
+  lost: { name: string }[];
+}
+
 /** The record of an account on a chain. */
 interface Ledger {
   v: 1;
@@ -293,10 +302,8 @@ interface Ledger {
   /** No nonce below this one is signed at again: each was used by a payment that the app has made the sender forget. */
   floor: number;
   payments: Kept[];
-  /** Names of a lost record. Nothing is known of them. */
-  lost?: { name: string }[];
-  /** Set while a lost record is recovered: the nonce below which all are to be used, and whether a node that was behind can have made it too low. */
-  recovering?: { below: number; sure: boolean };
+  /** Set from when a lost record is recovered until the app has read the history. */
+  recovering?: Recovery;
 }
 
 /** Where a payment stands. `signed`: no copy has left, or each that did is refused for good. `open`: a node may hold a copy. */
@@ -496,7 +503,7 @@ export class SafeSender {
   }
 
   /**
-   * Remove a payment that is over, or was never sent, or whose record was lost, from the store. `send`
+   * Remove a payment that is over, or was never sent, from the store. `send`
    * then takes its name for a new payment, such as a corrected one after a
    * refusal. For one that cannot commit that is proven again first.
    *
@@ -504,7 +511,7 @@ export class SafeSender {
    */
   async forget(name: string, options: CallOptions = {}): Promise<void> {
     await this.within(name, options.signal, 0, async (run) => {
-      const kept = latestIn(await this.load(), name); // none for a lost name, of which nothing is left to prove
+      const kept = latestIn(await this.load(), name);
       const notOver = (): CerebralError => misuse('not_over', 'The payment may still commit, or was made after all. Resume it until it is over, or it could be made a second time.');
       if (kept !== undefined && stateOf(kept) === 'open') {
         throw notOver();
@@ -517,7 +524,6 @@ export class SafeSender {
         const used = its.filter(({ over }) => over !== undefined).map(({ nonce }) => nonce + 1);
         ledger.floor = Math.max(ledger.floor, ...used);
         ledger.payments = ledger.payments.filter((payment) => payment.name !== name);
-        ledger.lost = ledger.lost?.filter((one) => one.name !== name);
       });
     });
   }
@@ -533,10 +539,11 @@ export class SafeSender {
    * `settle`, one after the other: at each nonce either the lost payment commits
    * or that one. Nonces that are used already need nothing.
    *
-   * Pay no order of the lost record again before this is done. After it the
-   * account's history says of each of them whether it was made, for good. Read
-   * it before any new payment: the names that the old record still tells of
-   * are refused until then, and of those that it does not nothing is known.
+   * After it the account's history says of each order whether it was paid, for
+   * good. Every other call fails with `history_not_read` until you have looked
+   * for each order there and said so with {@link confirmHistoryRead}. Until then
+   * this can be called again, for example after a restart: it gives the same
+   * answer and spends nothing.
    *
    * @throws {CerebralError} with the reason `nothing_lost` for a record that reads and is the last, which is left as it is,
    *   or `not_settled` while a nonce is open. Call it again then: it goes on to the same nonce. Until it has ended, every other call fails with `store_lost`.
@@ -544,40 +551,49 @@ export class SafeSender {
   async recover(options: RecoverOptions = {}): Promise<RecoveredStore> {
     const waitMs = checkTime(options.waitMs ?? this.waitMs, 'waitMs');
     const { signal, settle } = options;
-    const at = { nonce: 0, below: 0, sent: false, reason: '' };
+    const at = { nonce: undefined as number | undefined, below: 0, sent: false, reason: '' };
     const work = async (run: Run): Promise<RecoveredStore> => {
       const last = await this.last();
       const old = await this.whatIsLeft();
+      if (old.recovering?.done) {
+        return { settledBelow: old.recovering.below, lost: old.names };
+      }
       let rev = Math.max(old.rev, last.rev);
       at.below = Math.max(old.below, last.below ?? 0);
       // The browser's database knows how far the lost ones went. Where it does not, a node says how far they can have gone.
       let sure = old.recovering?.sure ?? last.below !== undefined;
-      let { aside } = old;
+      let { damaged } = old;
       let begun = old.recovering;
-      const write = (recovering?: Ledger['recovering']): Promise<void> =>
+      const write = (done: boolean): Promise<void> =>
         this.exclusive('record', async () => {
           rev += 1;
-          if (aside !== undefined) {
-            await this.store.setItem(`${this.record}:lost:${rev}`, aside);
-            aside = undefined;
+          begun = { below: at.below, sure, done, lost: old.names.map((name) => ({ name })) };
+          await this.write({ v: 1, chainId: this.chainId, from: this.from, rev, floor: at.below, payments: [], recovering: begun });
+          if (damaged !== undefined) {
+            // Kept for whoever looks into it. A store that has no room for it is no reason to stop.
+            try {
+              await this.store.setItem(`${this.record}:lost:${rev}`, damaged);
+            } catch {
+              // Nothing goes by it.
+            }
+            damaged = undefined;
           }
-          const lost = old.names.map((name) => ({ name }));
-          await this.write({ v: 1, chainId: this.chainId, from: this.from, rev, floor: at.below, payments: [], lost, ...(recovering && { recovering }) });
         });
       let signed: { nonce: number; copy: Copy } | undefined;
       for (run.startClock(); ; ) {
         try {
           await this.checkChain(run);
-          at.nonce = (await this.gateway.getAccount(this.from, { signal: run.signal })).nonce;
-          if (!sure && signed !== undefined && signed.nonce < at.nonce) {
+          const { nonce } = await this.gateway.getAccount(this.from, { signal: run.signal });
+          at.nonce = nonce;
+          if (!sure && signed !== undefined && signed.nonce < nonce) {
             // One of its own in a block shows that the chain was no further than there when this began.
             sure = isFound(await this.look({ name: '', nonce: signed.nonce, asked: '', copies: [signed.copy] }, run));
           }
           if (!sure) {
-            at.below = Math.max(at.below, at.nonce + MAX_NONCES_AHEAD + 1);
+            at.below = Math.max(at.below, nonce + MAX_NONCES_AHEAD + 1);
           }
-          if (at.nonce >= at.below) {
-            await write();
+          if (nonce >= at.below) {
+            await write(true);
             return { settledBelow: at.below, lost: old.names };
           }
           if (settle === undefined) {
@@ -585,12 +601,11 @@ export class SafeSender {
           }
           if (begun?.below !== at.below || begun.sure !== sure) {
             // Stored before anything is spent. A call that is broken off goes on from it, and no other call pays meanwhile.
-            begun = { below: at.below, sure };
-            await write(begun);
+            await write(false);
           }
-          if (signed?.nonce !== at.nonce) {
+          if (signed?.nonce !== nonce) {
             run.stopClock();
-            signed = { nonce: at.nonce, copy: await this.sign(this.make(settle, at.nonce), run) };
+            signed = { nonce, copy: await this.sign(this.make(settle, nonce), run) };
             run.startClock();
           }
           // It needs no record. However many are signed at one nonce, one at most commits, and none of them is owed to anybody.
@@ -621,20 +636,40 @@ export class SafeSender {
     });
   }
 
-  /** What a lost record still tells. A record that reads and is the last is not lost. */
-  private async whatIsLeft(): Promise<{ rev: number; below: number; names: string[]; aside?: string; recovering?: Ledger['recovering'] }> {
-    const text = (await this.store.getItem(this.record)) ?? undefined;
-    let recovering: Ledger['recovering'];
-    try {
-      recovering = (await this.read()).recovering;
-      await this.load();
-      if (text !== undefined) {
-        throw misuse('nothing_lost', 'The record in the store reads and is the last one, so there is nothing to recover. It was left as it is.');
+  /**
+   * Declare that you have looked for every order in the account's history since
+   * the record was lost, and noted in your own records which are paid. It ends
+   * the recovery: from then on `send` takes any name as a new one, and pays it.
+   *
+   * @param settledBelow What {@link recover} gave, so that this ends that recovery and no later one.
+   * @throws {CerebralError} with the reason `other_recovery` for another one, or `store_lost` for one that has not ended.
+   */
+  async confirmHistoryRead(settledBelow: number): Promise<void> {
+    await this.exclusive('record', async () => {
+      const { recovering, ...ledger } = await this.load(true);
+      if (recovering === undefined ? !(ledger.floor >= settledBelow) : recovering.below !== settledBelow) {
+        throw misuse('other_recovery', 'The store holds no recovery that ended at this nonce. Call recover, and look for every order in the history after it.');
       }
+      if (recovering !== undefined) {
+        await this.write({ ...ledger, rev: ledger.rev + 1 });
+      }
+    });
+  }
+
+  /** What a lost record still tells. A record that reads and is the last is not lost. */
+  private async whatIsLeft(): Promise<{ rev: number; below: number; names: string[]; damaged?: string; recovering?: Recovery }> {
+    const text = (await this.store.getItem(this.record)) ?? undefined;
+    let reason: string | undefined;
+    try {
+      await this.load();
     } catch (error) {
-      if (!CerebralError.is(error) || !['store_lost', 'store_unreadable'].includes(error.details?.reason ?? '')) {
+      reason = codeOf(error);
+      if (!['store_lost', 'store_unreadable', 'history_not_read'].includes(reason)) {
         throw error;
       }
+    }
+    if (reason === undefined && text !== undefined) {
+      throw misuse('nothing_lost', 'The record in the store reads and is the last one, so there is nothing to recover. It was left as it is.');
     }
     if (text === undefined) {
       return { rev: 0, below: 0, names: [] };
@@ -647,7 +682,17 @@ export class SafeSender {
         return [];
       }
     });
-    const left = { rev: 0, below: recovering?.below ?? 0, names: [...new Set(names)], ...(recovering === undefined ? { aside: text } : { recovering }) };
+    const left: Awaited<ReturnType<SafeSender['whatIsLeft']>> = { rev: 0, below: 0, names: [...new Set(names)] };
+    if (reason === 'store_unreadable') {
+      left.damaged = text;
+    } else {
+      const { rev, recovering } = await this.read();
+      // One that is not the last says nothing of how far a later recovery came.
+      if (recovering !== undefined && rev >= (await this.last()).rev) {
+        left.recovering = recovering;
+        left.below = recovering.below;
+      }
+    }
     try {
       const old = JSON.parse(text) as Partial<Ledger>;
       left.rev = isCount(old.rev) ? old.rev : 0;
@@ -737,7 +782,6 @@ export class SafeSender {
   /** What {@link send} does, by what the store holds of the name. */
   private async pay(name: string, build: TransactionBuilder, run: Run): Promise<SendOutcome> {
     const ledger = await this.load();
-    checkNotLost(ledger, name);
     const kept = latestIn(ledger, name);
     if (kept === undefined) {
       return this.signNew(name, (nonce) => this.make(build, nonce), undefined, run);
@@ -782,9 +826,7 @@ export class SafeSender {
    */
   private async signNew(name: string, make: (nonce: number) => Transaction, asked: Hex | undefined, run: Run): Promise<SendOutcome> {
     const made = await this.exclusive('signing', async () => {
-      const before = await this.load();
-      checkNotLost(before, name);
-      if (isLive(before, name, asked)) {
+      if (isLive(await this.load(), name, asked)) {
         return undefined; // it was added since the call began
       }
       await this.checkChain(run);
@@ -1117,9 +1159,7 @@ export class SafeSender {
   }
 
   private async known(name: string): Promise<Kept> {
-    const ledger = await this.load();
-    checkNotLost(ledger, name);
-    const kept = latestIn(ledger, name);
+    const kept = latestIn(await this.load(), name);
     if (kept === undefined) {
       throw misuse('unknown_name', 'The store holds no payment of that name. If it should, do not pay again before you have read the history of the account.');
     }
@@ -1222,12 +1262,15 @@ export class SafeSender {
     }
   }
 
-  /** The record of the account, the last one that any tab wrote. */
-  private async load(): Promise<Ledger> {
+  /** The record of the account, the last one that any tab wrote. `settled` takes one of a recovery that waits for the app to read the history. */
+  private async load(settled = false): Promise<Ledger> {
     const { rev } = await this.last();
     for (const end = Date.now() + this.staleMs; ; await pause(STALE_LOOK_MS)) {
       const ledger = await this.read();
-      if (ledger.rev >= rev && ledger.recovering === undefined) {
+      if (ledger.rev >= rev && (ledger.recovering === undefined || ledger.recovering.done)) {
+        if (ledger.recovering !== undefined && !settled) {
+          throw historyNotRead();
+        }
         if (ledger.rev > rev) {
           await this.tell(ledger); // the tab that wrote it may have ended before it did
         }
@@ -1255,11 +1298,17 @@ export class SafeSender {
         throw new Error('a number of it does not read');
       }
       ledger.payments.forEach((payment) => this.checkKept(payment));
-      const { lost = [], recovering } = ledger;
-      if (!Array.isArray(lost) || !lost.every((one) => typeof one?.name === 'string')) {
-        throw new Error('the lost names do not read');
-      }
-      if (recovering !== undefined && !(isCount(recovering?.below) && typeof recovering.sure === 'boolean')) {
+      const { recovering } = ledger;
+      if (
+        recovering !== undefined &&
+        !(
+          isCount(recovering?.below) &&
+          typeof recovering.sure === 'boolean' &&
+          typeof recovering.done === 'boolean' &&
+          Array.isArray(recovering.lost) &&
+          recovering.lost.every((one) => typeof one?.name === 'string')
+        )
+      ) {
         throw new Error('how far it was recovered does not read');
       }
       return ledger;
@@ -1369,11 +1418,21 @@ function leftBelow({ floor, payments }: Ledger): number {
   return Math.max(floor, ...payments.filter(holdsNonce).map(({ nonce }) => nonce + 1));
 }
 
-function notSettled({ nonce, below }: { nonce: number; below: number }, why: string): CerebralError {
-  const which = below > nonce ? ` at the nonces ${nonce} to ${below - 1} of the account` : '';
+function notSettled({ nonce, below }: { nonce: number | undefined; below: number }, why: string): CerebralError {
+  // Until a node has told the account's nonce nobody knows how many are left.
+  const left = nonce !== undefined && below > nonce ? below - nonce : undefined;
+  const which = left === undefined ? '' : ` at the nonces ${nonce} to ${below - 1} of the account`;
   return new CerebralError(CerebralErrorCode.InvalidArgument, `A lost payment may still commit${which}. ${why} Pay nothing again before all of them are used, and call recover again.`, {
-    details: { reason: 'not_settled', ...(below > nonce && { unsettled: below - nonce }) },
+    details: { reason: 'not_settled', ...(left !== undefined && { unsettled: left }) },
   });
+}
+
+function historyNotRead(): CerebralError {
+  return new CerebralError(
+    CerebralErrorCode.InvalidArgument,
+    'The record of what was sent was lost, so any order may have been paid. This call has sent nothing new. Call recover again, which gives the same answer and spends nothing. Look for every order in the history of the account, note which are paid, and then call confirmHistoryRead.',
+    { details: { reason: 'history_not_read' } },
+  );
 }
 
 function storeLost(what: string): CerebralError {
@@ -1382,13 +1441,6 @@ function storeLost(what: string): CerebralError {
     `The store ${what}. Either it was cleared, or it lost what was written last, or this is another store than the one that was used, such as sessionStorage or one in memory. An account has one store. This call has sent nothing new. Pay nothing again before you have called recover on the right store.`,
     { details: { reason: 'store_lost' } },
   );
-}
-
-/** Refuse a name of a lost record. Whether it was paid, how often and as what, only the history of the account says. */
-function checkNotLost({ lost }: Ledger, name: string): void {
-  if (lost?.some((one) => one.name === name)) {
-    throw misuse('name_lost', 'The record of this name was lost, so the order may have been paid. Read the history of the account first. Then forget the name, and pay the order only if the history shows no payment of it.');
-  }
 }
 
 /** Whether the record still says that a copy leaves. */

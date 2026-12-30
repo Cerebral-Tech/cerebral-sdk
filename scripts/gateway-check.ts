@@ -249,6 +249,11 @@ const { settledBelow, lost } = await appOf(phone).recover({
   },
 });
 deepEqual([settledBelow, lost, used], [at + 16, [], 16]);
+// The app is ended before it has read the history. Its next start pays nothing, and finds the way back at no cost.
+const reason = (error: CerebralError) => error.details?.reason;
+equal(await appOf(phone).send('order 1', order).then(() => 'sent', reason), 'history_not_read');
+deepEqual(await appOf(phone).recover(), { settledBelow, lost });
+await appOf(phone).confirmHistoryRead(settledBelow);
 ok((await gateway.getAccount(phone.address)).nonce >= settledBelow);
 say(`the store was lost: ${used} payments used up the nonces ${at} to ${settledBelow - 1}, at which a lost one could have waited`);
 const again = await send(phone, 'order 3, after the loss', order);
