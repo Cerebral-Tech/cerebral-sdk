@@ -22,13 +22,18 @@
  * R7. A nonce that was used is not signed at again, also when its payment was forgotten.
  * R8. A record that does not read is an error and never an empty one.
  * R9. Once bytes may have left, a call ends with an outcome, and never with an error that reads like a failure. What
- *     errors are left, `name_in_use`, `store_unreadable`, `lock_refused` and `aborted`, say that the payment may have
+ *     errors are left, `name_in_use`, `store_unreadable`, `store_lost`, `lock_refused` and `aborted`, say that the payment may have
  *     been made. A call that the app ends does nothing for the payment after that.
  *
  * And two that keep one payment from passing for another:
  *
  * R10. One transaction belongs to one name. No id is stored under two, so no payment settles two orders.
  * R11. `committed` is said only of the payment that the name was made for. Any other is `replaced`.
+ *
+ * And one for a record that is lost:
+ *
+ * R12. A new record is begun only when the app asks for it, and only once the account has used every nonce at which
+ *      anything of the lost one may have left. Until then a lost copy could commit beside what is paid again.
  *
  * What they rest on: the store keeps what it has read back, one running app
  * uses it at a time, and the gateway is one node and does not lie.
@@ -38,10 +43,12 @@ import { checkBeforeSigning } from './build.js';
 import { bytesToHex, hexToBytes } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import type * as Gateway from './gateway.generated.js';
+import { MAX_NONCES_AHEAD } from './gateway.generated.js';
 import {
   aborted,
   checkContent,
   checkInterface,
+  mayPass,
   pause,
   type CallOptions,
   type GatewayClient,
@@ -64,7 +71,7 @@ import {
   type TxBody,
 } from './tx.js';
 import { DomainTag, type Address, type ChainId, type Hex, type SignPayload, type SignedPayload } from './types.js';
-import { revisions, type Revisions } from './tabs.js';
+import { revisions, type Last, type Revisions } from './tabs.js';
 import { verdictOf } from './verdicts.js';
 
 /** What holds the account's key and signs with it. A `CerebralClient` is one, which asks the device's enclave. */
@@ -114,6 +121,8 @@ export interface SafeSenderOptions {
   pollMs?: number;
   /** How long to wait before the ids are read a second time, when the first time says that none is on the chain. 12000 when not set, which outlasts a cache on the way. */
   settleMs?: number;
+  /** How long the store has to show what another tab of the browser wrote, before it counts as lost, in milliseconds. 3000 when not set. */
+  staleMs?: number;
   /**
    * Go on without the locks and the database of a browser that refuses them, as
    * it does on a page in a sandbox. The app then sees to it that one tab at a time uses the store.
@@ -126,6 +135,25 @@ export interface SafeSenderOptions {
 export interface SendOptions extends CallOptions {
   /** As in {@link SafeSenderOptions}, for this call. */
   waitMs?: number;
+}
+
+/** Options of {@link SafeSender.recover}. */
+export interface RecoverOptions extends CallOptions {
+  /**
+   * Makes a payment that uses a nonce up, for each nonce at which a lost payment may still commit: a small one to
+   * another account of your own. Never a payment that somebody is owed. Without it the call fails where one is needed.
+   */
+  settle?: TransactionBuilder;
+  /** How long to wait for blocks, in milliseconds. As in {@link SafeSenderOptions} when not set. How long a person takes to approve does not count. */
+  waitMs?: number;
+}
+
+/** What {@link SafeSender.recover} gives once nothing of the lost record can commit any more. */
+export interface RecoveredStore {
+  /** Every lost payment was signed at a nonce below this one, and each of those is used. The account's history shows which were made. */
+  settledBelow: number;
+  /** The names that the record still told of, as when only its last writes were lost. `resume` each. */
+  known: string[];
 }
 
 /** What every case of an outcome tells. */
@@ -158,7 +186,7 @@ export interface ReplacedPayment extends SentPayment {
 export interface UnknownPayment extends SentPayment {
   /** Whether a node said last that it holds the payment for a block. */
   waits: boolean;
-  /** What stands in the way: a reason of the gateway or of the SDK, or the code of an error. None while it only waits. */
+  /** What stands in the way: a reason of the gateway or of the SDK, or the code of an error. None while it only waits. `time_up` when the time of the call ran out before it had learned more, and `aborted` when the app ended it. */
   reason?: KnownReason | Gateway.OtherText;
 }
 
@@ -178,7 +206,10 @@ export interface OutcomeCases<T> {
   refused(payment: RefusedPayment): T;
   /** It is not paid: another transaction used its nonce. Call `send` again with the same name to sign it at a new one. */
   cannotCommit(payment: SentPayment): T;
-  /** What `replace` signed was paid in its place, and `paid` says what that was. If that went to the same receiver, it has been paid: do not pay again. */
+  /**
+   * What `replace` signed was paid in its place. The receiver of that has what `paid` says and no more. Compare its
+   * receiver, amount and reference with the order, and pay at most what is still owed, under a new name.
+   */
   replaced(payment: ReplacedPayment): T;
 }
 
@@ -281,6 +312,10 @@ interface Run {
   signal: AbortSignal;
   /** Start the time of the call, once the payment is stored: how long a person takes to approve it does not count. */
   startClock: () => void;
+  /** Stop it while a person is asked. */
+  stopClock: () => void;
+  /** Why the call ends, in the word for the app. */
+  why: () => 'aborted' | 'time_up';
   /** The payment as it is known to the call, once it may have left. */
   out?: Kept;
 }
@@ -288,8 +323,7 @@ interface Run {
 /** How long a call that is over has to end by itself, before it is answered for what does not. */
 const GRACE_MS = 250;
 
-/** How long a store has to show what another tab wrote, before it counts as lost. */
-const STALE_MS = 3_000;
+/** How often a store is read again that does not show yet what another tab wrote. */
 const STALE_LOOK_MS = 2;
 
 const POLL_GROWTH = 1.5;
@@ -326,6 +360,7 @@ export class SafeSender {
   private readonly waitMs: number;
   private readonly pollMs: number;
   private readonly settleMs: number;
+  private readonly staleMs: number;
   private readonly withoutLocks: boolean;
   private readonly record: string;
 
@@ -348,6 +383,7 @@ export class SafeSender {
     this.waitMs = checkTime(options.waitMs ?? 60_000, 'waitMs');
     this.pollMs = checkTime(options.pollMs ?? 1_000, 'pollMs');
     this.settleMs = checkTime(options.settleMs ?? 12_000, 'settleMs');
+    this.staleMs = checkTime(options.staleMs ?? 3_000, 'staleMs');
     this.withoutLocks = options.withoutLocks === true;
     this.record = `cerebral-sends:${this.chainId}:${this.from}`;
   }
@@ -474,12 +510,128 @@ export class SafeSender {
     });
   }
 
+  /**
+   * Begin a new record in place of one that is lost or damaged (`store_lost`,
+   * `store_unreadable`), once nothing of the lost one can commit any more. The
+   * app calls it on purpose. Nothing else ever begins a new one.
+   *
+   * What was lost cannot be asked about by name, and a lost copy that waits in
+   * a node may still commit. It can do so only while its nonce is unused. So
+   * this uses up every nonce at which one may have left, with payments of
+   * `settle`, one after the other: at each nonce either the lost payment commits
+   * or that one. Nonces that are used already need nothing.
+   *
+   * Pay no order of the lost record again before this is done. After it the
+   * account's history says of each of them whether it was made, for good.
+   *
+   * @throws {CerebralError} with the reason `nothing_lost` for a record that reads and is the last, which is left as it is,
+   *   or `not_settled` while a nonce is open. Call it again then: nothing has changed but the nonces that were used.
+   */
+  async recover(options: RecoverOptions = {}): Promise<RecoveredStore> {
+    // What runs may hold a payment that it is about to send, so it ends first.
+    const running = [...QUEUES].filter(([queue]) => queue.startsWith(`${this.record}:name:`)).map(([, call]) => call);
+    const waitMs = checkTime(options.waitMs ?? this.waitMs, 'waitMs');
+    return this.within('', options.signal, waitMs, async (run) => {
+      await until(run.signal, Promise.allSettled(running));
+      return this.exclusive('signing', async () => {
+        const last = await this.last();
+        const found = await this.whatIsLeft();
+        await this.checkChain(run);
+        const { nonce } = await this.gateway.getAccount(this.from, { signal: run.signal });
+        // Where nobody knows how far the lost ones went: a node holds none that is further ahead than this.
+        const below = Math.max(last.below ?? nonce + MAX_NONCES_AHEAD + 1, leftBelow(found.ledger));
+        await this.useUp(below, options.settle, run);
+        await this.exclusive('record', async () => {
+          const rev = Math.max(last.rev, found.ledger.rev) + 1;
+          if (found.text !== undefined) {
+            await this.store.setItem(`${this.record}:lost:${rev}`, found.text);
+          }
+          await this.write({ ...found.ledger, rev, floor: below });
+        });
+        return { settledBelow: below, known: [...new Set(found.ledger.payments.map(({ name }) => name))] };
+      }, run.signal);
+    });
+  }
+
+  /** What a lost record still tells, each payment by itself. A record that reads and is the last is not lost. */
+  private async whatIsLeft(): Promise<{ text?: string; ledger: Ledger }> {
+    let isLast = true;
+    try {
+      await this.load();
+    } catch (error) {
+      if (!CerebralError.is(error) || !['store_lost', 'store_unreadable'].includes(error.details?.reason ?? '')) {
+        throw error;
+      }
+      isLast = false;
+    }
+    const text = (await this.store.getItem(this.record)) ?? undefined;
+    if (isLast && text !== undefined) {
+      throw misuse('nothing_lost', 'The record in the store reads and is the last one, so there is nothing to recover. It was left as it is.');
+    }
+    const ledger: Ledger = { v: 1, chainId: this.chainId, from: this.from, rev: 0, floor: 0, payments: [] };
+    try {
+      const old = JSON.parse(text ?? '{}') as Partial<Ledger>;
+      ledger.rev = isCount(old.rev) ? old.rev : 0;
+      ledger.floor = isCount(old.floor) ? old.floor : 0;
+      for (const payment of Array.isArray(old.payments) ? old.payments : []) {
+        try {
+          this.checkKept(payment);
+        } catch {
+          continue; // it tells nothing that holds
+        }
+        // What was written later is lost, and may have said that a copy left.
+        ledger.payments.push({ ...payment, copies: payment.copies.map((copy) => ({ ...copy, sent: true })) });
+      }
+    } catch {
+      // Nothing of it reads.
+    }
+    return { ...(text === undefined ? {} : { text }), ledger };
+  }
+
+  /** Wait until the account has used every nonce below `below`, and use each up that nothing else does. */
+  private async useUp(below: number, settle: TransactionBuilder | undefined, run: Run): Promise<void> {
+    let signed: { nonce: number; copy: Copy } | undefined;
+    let reason = '';
+    for (run.startClock(); ; ) {
+      try {
+        await this.checkChain(run);
+        const { nonce } = await this.gateway.getAccount(this.from, { signal: run.signal });
+        if (nonce >= below) {
+          return;
+        }
+        if (settle === undefined) {
+          throw notSettled(nonce, below, 'Pass settle, which makes a small payment to another account of your own for each of them.');
+        }
+        if (signed?.nonce !== nonce) {
+          run.stopClock();
+          signed = { nonce, copy: await this.sign(this.make(settle, nonce), run) };
+          run.startClock();
+        }
+        // It needs no record. However many are signed at one nonce, one at most commits, and none of them is owed to anybody.
+        const said = await this.submit(signed.copy.raw, run);
+        reason = said === 'waits' ? '' : said.reason;
+      } catch (error) {
+        if (!mayPass(error) && !run.signal.aborted) {
+          throw error;
+        }
+        reason = codeOf(error);
+      }
+      await pause(this.pollMs, run.signal).catch(() => undefined);
+      if (run.signal.aborted) {
+        if (run.why() === 'aborted') {
+          throw endedEarly();
+        }
+        throw notSettled(signed?.nonce ?? 0, below, `The time ran out${reason === '' ? '' : `, last with ${reason}`}.`);
+      }
+    }
+  }
+
   /** Run a call that ends with an outcome, and count it. */
   private async run(name: string, options: SendOptions, work: (run: Run) => Promise<SendOutcome>): Promise<SendOutcome> {
     if (typeof name !== 'string' || name === '') {
       throw CerebralError.invalidArgument('name must be a text that stands for this payment alone.');
     }
-    const ended = (kept: Kept): SendOutcome => unknownOf(kept, { reason: 'aborted' });
+    const ended = (kept: Kept, reason: string): SendOutcome => unknownOf(kept, { reason });
     const waitMs = checkTime(options.waitMs ?? this.waitMs, 'waitMs');
     const outcome = await this.within(name, options.signal, waitMs, work, ended).catch(async (error: unknown) => {
       if (!CerebralError.is(error) || error.code !== CerebralErrorCode.Aborted) {
@@ -490,7 +642,7 @@ export class SafeSender {
       if (kept === undefined || stateOf(kept) !== 'open') {
         throw error;
       }
-      return ended(kept);
+      return ended(kept, 'aborted'); // only the app ends a call that has not looked yet
     });
     measure('send', (outcome.toJSON() as Case).outcome);
     return outcome;
@@ -504,11 +656,20 @@ export class SafeSender {
    * error when not. What still runs holds its place, since a write that comes
    * late must not fall on a newer record, and it sends nothing any more.
    */
-  private async within<T>(name: string, signal: AbortSignal | undefined, waitMs: number, work: (run: Run) => Promise<T>, ended?: (kept: Kept) => T): Promise<T> {
+  private async within<T>(name: string, signal: AbortSignal | undefined, waitMs: number, work: (run: Run) => Promise<T>, ended?: (kept: Kept, why: string) => T): Promise<T> {
     const controller = new AbortController();
     const end = (): void => controller.abort();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const run: Run = { signal: controller.signal, startClock: () => void (timer = setTimeout(end, waitMs)) };
+    const stopClock = (): void => clearTimeout(timer);
+    const run: Run = {
+      signal: controller.signal,
+      startClock: () => {
+        stopClock();
+        timer = setTimeout(end, waitMs);
+      },
+      stopClock,
+      why: () => (signal?.aborted ? 'aborted' : 'time_up'),
+    };
     if (signal?.aborted) {
       end();
     }
@@ -520,7 +681,7 @@ export class SafeSender {
     let grace: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<T>((done, fail) => {
       const answer = (): void => {
-        grace = setTimeout(() => (run.out === undefined || ended === undefined ? fail(endedEarly()) : done(ended(run.out))), GRACE_MS);
+        grace = setTimeout(() => (run.out === undefined || ended === undefined ? fail(endedEarly()) : done(ended(run.out, run.why()))), GRACE_MS);
       };
       if (controller.signal.aborted) {
         answer();
@@ -650,6 +811,9 @@ export class SafeSender {
   private async settle(kept: Kept, run: Run, isNew: boolean): Promise<SendOutcome> {
     let waits = false;
     let reason: string | undefined;
+    /** What the last whole round learned. One that was cut short learned nothing. */
+    let learned: { waits: boolean; reason?: string } | undefined;
+    const learn = (): void => void (learned = { waits, ...(reason === undefined ? {} : { reason }) });
     let before: string | undefined;
     run.startClock();
     try {
@@ -664,6 +828,8 @@ export class SafeSender {
           const strange = await this.isElsewhere(run);
           if (strange !== undefined) {
             reason = strange;
+            waits = false;
+            learn();
             break;
           }
         }
@@ -697,17 +863,24 @@ export class SafeSender {
             }
             reason = doubtOf(proof);
           } else if (said.refused && (said.reason === 'wrong_chain' || (verdictOf(said.reason) === 'state' && said.reason === before))) {
+            learn();
             break; // the app has to act, and need not wait to hear why
           }
           before = said.refused ? said.reason : undefined;
+        }
+        if (!run.signal.aborted) {
+          learn();
         }
         await pause(wait, run.signal);
       }
     } catch (error) {
       // The time is up. Bytes may have left, so this is no failure of the payment.
-      reason ??= run.signal.aborted ? undefined : codeOf(error);
+      if (!run.signal.aborted) {
+        reason = codeOf(error);
+        learn();
+      }
     }
-    return unknownOf(kept, { waits, ...(reason === undefined ? {} : { reason }) });
+    return unknownOf(kept, learned ?? { reason: run.why() });
   }
 
   /** The outcome when a lookup found what used the nonce. It is true whether or not the store takes it: if not, the next call finds it again. */
@@ -947,26 +1120,30 @@ export class SafeSender {
     await this.exclusive('record', async () => {
       const ledger = await this.load();
       change(ledger);
-      ledger.rev += 1;
-      const text = JSON.stringify(ledger);
-      let back: unknown;
-      let cause: unknown;
-      try {
-        await this.store.setItem(this.record, text);
-        back = await this.store.getItem(this.record);
-        // Only once every tab can tell that there is a newer record does anything go by it.
-        await this.tabs()?.set(this.record, ledger.rev);
-      } catch (error) {
-        cause = error;
-        back = undefined;
-      }
-      if (back !== text) {
-        throw new CerebralError(CerebralErrorCode.InvalidArgument, 'The store did not confirm what was written. This call has sent nothing of it, and nothing sends it by itself.', {
-          cause,
-          details: { reason: 'not_stored' },
-        });
-      }
+      await this.write({ ...ledger, rev: ledger.rev + 1 });
     });
+  }
+
+  /** Write the record, and see that the store keeps it and every tab can tell. */
+  private async write(ledger: Ledger): Promise<void> {
+    const text = JSON.stringify(ledger);
+    let back: unknown;
+    let cause: unknown;
+    try {
+      await this.store.setItem(this.record, text);
+      back = await this.store.getItem(this.record);
+      // Only once every tab can tell that there is a newer record does anything go by it.
+      await this.tabs()?.set(this.record, { rev: ledger.rev, below: leftBelow(ledger) });
+    } catch (error) {
+      cause = error;
+      back = undefined;
+    }
+    if (back !== text) {
+      throw new CerebralError(CerebralErrorCode.InvalidArgument, 'The store did not confirm what was written. This call has sent nothing of it, and nothing sends it by itself.', {
+        cause,
+        details: { reason: 'not_stored' },
+      });
+    }
   }
 
   /** What the tabs of the browser share, unless the app sees to it that there is one. */
@@ -974,21 +1151,29 @@ export class SafeSender {
     return this.withoutLocks ? undefined : revisions();
   }
 
-  /** The record of the account, the last one that any tab wrote. */
-  private async load(): Promise<Ledger> {
-    let last = 0;
+  /** What every tab knows of the last record. */
+  private async last(): Promise<Last> {
     try {
-      last = (await this.tabs()?.get(this.record)) ?? 0;
+      return (await this.tabs()?.get(this.record)) ?? { rev: 0 };
     } catch (cause) {
       throw lockRefused(cause);
     }
-    for (const end = Date.now() + STALE_MS; ; await pause(STALE_LOOK_MS)) {
+  }
+
+  /** The record of the account, the last one that any tab wrote. */
+  private async load(): Promise<Ledger> {
+    const { rev } = await this.last();
+    for (const end = Date.now() + this.staleMs; ; await pause(STALE_LOOK_MS)) {
       const ledger = await this.read();
-      if (ledger.rev >= last) {
+      if (ledger.rev >= rev) {
         return ledger;
       }
       if (Date.now() > end) {
-        throw this.unreadable(new Error('the store has lost what was written last'));
+        throw new CerebralError(
+          CerebralErrorCode.InvalidArgument,
+          `The store has ${ledger.rev === 0 ? 'no record' : 'an old record'} of what was sent (${this.record}), and the browser's database knows of a newer one. Either the store was cleared, or it lost what was written last, or this is another store than the one that was used, such as sessionStorage or one in memory. An account has one store. This call has sent nothing. Pay nothing again before you have called recover on the right store.`,
+          { details: { reason: 'store_lost' } },
+        );
       }
     }
   }
@@ -1018,7 +1203,7 @@ export class SafeSender {
   private unreadable(cause: unknown): CerebralError {
     return new CerebralError(
       CerebralErrorCode.InvalidArgument,
-      `The store's record of what was sent does not read (${this.record}). Do not delete it: it may hold payments that were made or can still commit. This call has sent nothing.`,
+      `The store's record of what was sent does not read (${this.record}). It may hold payments that were made or can still commit, so do not delete it. This call has sent nothing. Pay nothing again before you have called recover.`,
       { cause, details: { reason: 'store_unreadable' } },
     );
   }
@@ -1108,11 +1293,20 @@ const WAY_ON: Readonly<Record<'signed' | 'refused' | 'cannotCommit', string>> = 
   cannotCommit: 'cannot commit any more. Call send again with its name to pay it, or forget the name and send another payment.',
 };
 
+/** One above the highest nonce at which anything of a record may have left. */
+function leftBelow({ floor, payments }: Ledger): number {
+  return Math.max(floor, ...payments.filter(({ over, copies }) => over !== undefined || copies.some(({ sent }) => sent)).map(({ nonce }) => nonce + 1));
+}
+
+function notSettled(nonce: number, below: number, why: string): CerebralError {
+  return misuse('not_settled', `A lost payment may still commit at the nonces ${nonce} to ${below - 1} of the account. ${why} Pay nothing again before all of them are used, and call recover again.`);
+}
+
 /** The error of a page whose browser gives no lock, or no way to tell the other tabs what was written. */
 function lockRefused(cause: unknown): CerebralError {
   return new CerebralError(
     CerebralErrorCode.PlatformUnsupported,
-    'The browser gave no lock, or no database to tell the other tabs of a payment, so another tab could pay at the same time. This call did nothing, and a payment sent before may still commit. Where one tab at a time uses the store, set withoutLocks.',
+    'The browser gave no lock, or its database gave no answer to tell the other tabs of a payment, so another tab could pay at the same time. This call did nothing, and a payment sent before may still commit. Where one tab at a time uses the store, set withoutLocks.',
     { cause, details: { reason: 'lock_refused' } },
   );
 }
