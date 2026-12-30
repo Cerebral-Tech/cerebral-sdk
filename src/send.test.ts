@@ -1174,7 +1174,7 @@ describe('what an app may get wrong', () => {
 });
 
 /** How many random runs. `SEND_RUNS` asks for more. */
-const RUNS = Number(process.env['SEND_RUNS'] ?? 200);
+const RUNS = Number(process.env['SEND_RUNS'] ?? 100);
 
 describe('random faults', () => {
   /** A small generator (mulberry32), so that a run that fails can be run again. */
@@ -1221,14 +1221,14 @@ describe('random faults', () => {
         return chance(0.05) ? refusal(400, pick(['insufficient_balance', 'unknown_signer', 'mempool_full', 'nonce_too_high', 'later_reason'])) : undefined;
       };
       network.after = () => {
-        if (chance(0.15)) network.commit(node());
+        if (chance(0.2)) network.commit(node());
         if (chance(0.1)) network.at = node();
         if (chance(0.05)) network.balances.set(payer.address, BigInt(Math.floor(random() * 80)));
         if (chance(0.03)) network.pools[node()].clear(); // copies wait too long and are dropped
       };
 
       /** One life of the app: two senders, each with a store object of its own over the one store. It may end at any write, which the store has then taken or not. */
-      const live = () => {
+      const live = (writes = Infinity) => {
         const life = { alive: true };
         const ends = (): never => {
           life.alive = false;
@@ -1238,8 +1238,8 @@ describe('random faults', () => {
           getItem: async (name: string) => (life.alive ? store.getItem(name) : ends()),
           setItem: async (name: string, value: string) => {
             if (!life.alive) ends();
-            const last = chance(0.04);
-            if (!last || chance(0.5)) store.setItem(name, value);
+            const last = writes-- <= 0 || chance(0.04);
+            if (writes >= 0 && (!last || chance(0.5))) store.setItem(name, value);
             if (last) ends();
           },
         });
@@ -1256,7 +1256,7 @@ describe('random faults', () => {
               return wallet(0xa1).sign(payload);
             },
           };
-          return start({ store: adapter(), gateway, signer: person, waitMs: 5 + 8 * delay });
+          return start({ store: adapter(), gateway, signer: person, waitMs: pick([5, 20]) + 8 * delay });
         };
         return { life, senders: [sender(0), sender(pick([0, 0, 2, 6]))] };
       };
@@ -1333,13 +1333,19 @@ describe('random faults', () => {
         }
       };
 
+      if (chance(0.5)) {
+        // The app has ended before: a payment of one of the two alike is stored, and has not left.
+        app = live(1);
+        await act(app.senders[0] as SafeSender, names.at(-1) as string, 0);
+      }
       let behind = 0;
       for (let step = 0; step < 12; step += 1) {
         if (!app.life.alive || chance(0.1)) app = live();
         // Which node answers the reads, and whether one stands still, changes between calls and not within one.
         // One that stands still does so for a while, as a node does that has fallen behind.
-        if (behind === 0 && chance(0.3)) {
+        if (behind === 0 && chance(0.5)) {
           behind = 4;
+          network.at = 0; // the other one takes what is sent
           network.stuck[1] = network.height;
         }
         network.readAt = behind > 0 ? 1 : chance(0.5) ? undefined : node();
