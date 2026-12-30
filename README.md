@@ -520,7 +520,9 @@ do not tell the customer that it failed, and do not take the money in another wa
 
 When the app starts, go on with what was sent and is in doubt. An order for which
 you have no outcome at all may have been stored and not sent: call `send` for it
-again.
+again. If any of these calls fails as `store_lost`, `store_unreadable` or
+`history_not_read`, stop there and go to [the steps for a lost
+store](#when-the-store-is-lost).
 
 ```typescript
 for (const name of await sender.unfinished()) {
@@ -542,8 +544,8 @@ for (const name of await sender.unfinished()) {
     in the same way until it does. Try again later, and see the browser tabs below.
   - `store_unreadable` and `store_lost`: the record is damaged, or it is gone or old.
     Every call fails until you [recover the store](#when-the-store-is-lost).
-  - `name_lost`: the store was recovered, and what became of this name was lost. Read
-    the history of the account before you `forget` it.
+  - `history_not_read`: the store was recovered, and the app has not yet
+    [looked for each order in the history](#when-the-store-is-lost).
 - The reason `time_up` in an unknown outcome means that the call ran out of `waitMs`
   before it had learned more, and `aborted` that your `signal` ended it. `resume` in
   both cases.
@@ -633,37 +635,50 @@ const { settledBelow, lost } = await sender.recover().catch(async (error: unknow
     settle: (slot) => buildInstantPayment(chainId, { ...slot, to: ownOtherAddress, amount: '1' }),
   });
 });
-console.log('every lost payment is decided, below nonce', settledBelow, 'and of these the record still told', lost);
+await lookForEveryOrder(lost); // in the history, and note in your own records which are paid
+await sender.confirmHistoryRead(settledBelow);
 ```
 
-1. Send nothing yet. **Stop whatever sends by itself**, above all a start-up routine
-   that calls `send` for each order without an outcome. The sender refuses the names
-   that the old record still told of (`lost`). It cannot refuse a name that is in no
-   record, and such an order may be paid already. The history does not help yet: it
-   shows what has committed, and not what still may.
+1. Send nothing yet. Where the sender cannot tell that the store is lost, **stop
+   whatever sends by itself**, above all your start-up routine. The history does not
+   help yet: it shows what has committed, and not what still may.
 2. Call `recover`. A lost copy can commit only while its nonce is unused, so this uses
    up every nonce at which one may have left. At each, either the lost payment commits
    or that of `settle`. In a browser its database knows how many there are, often
    none. Elsewhere it takes 16, one for each nonce that a node may hold ahead, also
    for an account that has never paid. Each needs a signature, a fee and a block. If
-   it fails as `not_settled` or is ended, call it again: it goes on to the same nonce,
-   and until then every other call fails with `store_lost`.
+   it fails as `not_settled` or is ended, call it again: it goes on to the same nonce.
+   An account that cannot pay for these payments can send nothing until it is funded.
 3. Read `getAccountHistory` of the account, with `pages`, from the same gateway, back
-   to the last order you are sure of. Do so for **every** order since then, those in
-   `lost` too. An order that is there is paid. One that is not can never be paid by a
-   lost copy any more. Tell them apart by receiver, amount and the `reference` you
+   to the last order you are sure of. Look for **every** order since then. `lost` names
+   those that the old record still told of, and there may have been more. An order
+   that is there is paid. One that is not can never be paid by a lost copy any more.
+   Tell them apart by receiver, amount and the `reference` you
    gave. Where two orders are alike and had none, count them. A name proves nothing:
    an order that was refused, forgotten and corrected may be there with another amount.
 4. Look for mandates and protected payments in the same way. A lost one may be the
    copy that committed, and it is then in force: the payee can debit you, or the amount
    is held. Cancel or reverse the ones you do not want.
-5. `forget` each name in `lost` once you know what became of its order. Until then
-   `send`, `resume` and `replace` refuse it as `name_lost`.
-6. Now pay what is missing, under its old name if you like, and start your routine again.
+5. Note in your own records which orders are paid. From the next step on the sender
+   takes every name as a new one, and only those records keep a paid order from being
+   paid again.
+6. Call `confirmHistoryRead(settledBelow)`. With it you declare that you have done
+   steps 3 to 5. Now pay what is missing, and start your routine again.
+
+The app may be ended at any of these steps. What it finds at its next start:
+
+| Ended | Every other call fails with | Go on with |
+|---|---|---|
+| Before `recover` has made its first payment | `store_lost` or `store_unreadable`, where the sender can tell. Elsewhere nothing fails, so note your suspicion in your own records until then | Step 1 |
+| While `recover` pays | `store_lost` | Step 2, to the same nonce |
+| After `recover`, before `confirmHistoryRead` | `history_not_read`, in every tab | Step 2. It gives the same answer and spends nothing. Then step 3 |
+| After `confirmHistoryRead` | Nothing | Your start-up routine, for the orders that you have not noted as paid |
 
 `recover` fails as `nothing_lost` for a record that reads and is the last one, and
 never touches it. That holds for a new record too, so call it before the first payment
-after a clear: later it can no longer tell that something was lost. A damaged record is kept aside under a name with `:lost:`. The same
+after a clear: later it can no longer tell that something was lost. A damaged record is kept aside under a name
+with `:lost:` if the store has room, for whoever looks into it. The sender never reads
+it, so you may remove it. The same
 `store_lost` comes when a second tab uses a store of its own, such as
 `sessionStorage`: give it the store that the first one has, and recover nothing.
 A call that still runs when the record goes sends nothing more, and only looks.

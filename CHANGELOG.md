@@ -36,8 +36,8 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
 - `SafeSender`, which pays through a gateway and never twice, with its
   `SendOutcome` of five cases and the count `send`. It gives a payment without a
   reference a random one. Tabs of a browser may share its store. `recover` begins a new
-  record after a store was lost, and refuses each name of the old one as `name_lost`
-  until the app forgets it. `details.unsettled` says how many payments that takes.
+  record after a store was lost. Every call is then refused as `history_not_read` until
+  the app has looked for each order in the history and says so with `confirmHistoryRead`. `details.unsettled` says how many payments that takes.
 
 ### Changed
 

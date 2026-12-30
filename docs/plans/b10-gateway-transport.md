@@ -70,12 +70,12 @@ Two properties of the network carry everything: the id of a transaction is known
 | R9. Once bytes may have left, a call ends with an outcome and never with an error | An app that takes an error for a failure | `a restart or a fault at each step`, `replace of a payment that may be out never throws` |
 | R10. One transaction belongs to one name | One payment that settles two orders | `two names never share a transaction` |
 | R12. A new record is begun only when the app asks, and only once every nonce at which anything of the lost one may have left is used | A cleared store, whose lost payments commit beside what is paid again | `what the fourth review found` |
-| R13. Of a lost record nothing is believed but its names, and each is refused until the app forgets it | An old record that does not know of a later attempt, a fresh signature or a corrected payment of the name | `believes nothing of an old or a damaged record`, the random runs |
+| R13. Of a lost record nothing is believed. Once it is settled every call is refused, after a restart and in every tab too, until the app says that it has looked for each order in the history | An old record that does not know of a later attempt, and an app that is ended before it has read the history and pays an order again at its next start | `refuses everything until the app says that it has read the history`, the random runs |
 | R11. `committed` is said only of the payment the name was made for | A replacement that passes for the order | `a name whose replacement was paid`, `counts the kind, the receiver` |
 
 They rest on three things that the SDK cannot check: the store keeps what it has read back, one running app uses it at a time, or the tabs of a browser as below, and the gateway is one honest node. The last is a promise of the gateway's operator. The README says each of these to the app.
 
-Six errors are left once a payment may be out, and each says so: `name_in_use`, since answering for another payment would be worse, `store_unreadable`, `store_lost`, `name_lost` and `lock_refused`, since there is nothing to answer from, and `aborted`, when the store did not even give the record in time.
+Six errors are left once a payment may be out, and each says so: `name_in_use`, since answering for another payment would be worse, `store_unreadable`, `store_lost`, `history_not_read` and `lock_refused`, since there is nothing to answer from, and `aborted`, when the store did not even give the record in time.
 
 ### The steps of the contract
 
@@ -133,15 +133,20 @@ A new account takes 16 payments as well. That its nonce is 0 proves only that no
 
 These payments need no record. However many are signed at one nonce, one at most commits, and none is owed. The call holds the queue of signatures and its lock until it is done, so nothing new is signed meanwhile. What a running call has signed already is at one of the nonces that are used up. A running call reads the record before each time it sends, and stops once its payment is no longer there.
 
-What an old record says of a payment is no outcome. Three later events may be missing from it, and each led to a second payment when its payments were kept: a second attempt after `cannotCommit`, a new signature after one that never left, and `forget` with a corrected payment after a refusal. So the names are kept, and nothing else.
+What an old record says of a payment is no outcome. Three later events may be missing from it, and each led to a second payment when its payments were kept: a second attempt after `cannotCommit`, a new signature after one that never left, and `forget` with a corrected payment after a refusal. And an order may be missing altogether. So nothing of it is kept but the list of its names, which is read from the text and helps the app to look.
 
 | Option | Why not |
 |---|---|
 | Keep each payment that reads, as sent | The three ways above |
-| Keep the names whose transaction is on the chain as `committed`, and mark the others | True of that transaction, and silent on a corrected payment under the same name. The app has to read the history for each order in any case, so this adds a path and saves it no step |
-| Mark every name | Chosen. It is the smallest. The marks are read from the text of the record, so one that was cut off still gives them |
+| Refuse each name of the old record until the app forgets it | It was so for one version. A name that the record did not have was signed like a new one, and `recover` called again said that nothing was lost. An app that was ended before it had read the history paid that order again at its next start |
+| Tell the app to keep a mark of its own | It would be one more thing to get right in the one moment when it goes wrong |
+| One mark in the record for all orders | Chosen. It covers every name, so the marks for single ones went |
 
-`forget` takes a mark away, and nothing else does. No mark can protect an order whose name the old record does not have. The README tells the app to stop what sends by itself until the history is read.
+The mark stands from the end of `recover` until `confirmHistoryRead`. While it stands every call but these two is refused as `history_not_read`, also `resume` and `forget`, since there is nothing to resume or to forget. `recover` called again gives the same answer from the record, and asks no node. The declaration names the nonce that `recover` gave, so that a tab which was slow to read the history does not end a later recovery. Called twice it changes nothing, for an app that was ended before it knew.
+
+What the SDK cannot check is whether the app did what it declares.
+
+A record that does not read is copied aside if the store has room for it. The new record is written first and is the smaller one, so a full store does not stop a recovery. An old record that reads is not copied: its names are in the new one, and nothing else of it is believed.
 
 What a tab wrote and did not live to note in the database is noted by the next call that reads it, before it goes by it. Otherwise that call could send on the word of a record whose loss nothing shows. The random runs found this one.
 
@@ -155,7 +160,7 @@ The record keeps what the name was first asked to pay. A payment that is signed 
 
 A name stands for what it was first asked to pay, and a new reference makes another payment. A payment that was signed and never sent gives way to another at its nonce and is signed again at a free one. So only one sent payment ever holds a nonce.
 
-The random runs hold R1 to R13 together. In a quarter of them, or in all with `SEND_LOSES` set, the store is cleared or loses its last one to six writes at any moment, and the app recovers it and then does what the README says and no more. A run has two senders with a store object each, two nodes of which one may stand still, answers that are lost, requests that something repeats, refusals by state, a second device with the same key, approvals that are cancelled, and an app that may end at any write. Four names pay accounts of their own, so the chain shows how often each was paid. Four more pay the same amount to the same account, two by a mandate. After each step every name that was told `committed` must have a transaction of its own in a block, which says what the name asked for, and `replaced` one that does not. CI makes 100 runs, and `SEND_RUNS` asks for more. With any of the five faults that the two reviews found put back, they fail by what the fault leads to.
+The random runs hold R1 to R13 together. In a quarter of them, or in all with `SEND_LOSES` set, the store is cleared or loses its last one to six writes at any moment, and the app recovers it by the steps of the README and no more. It may be ended before each step and in the middle of one, and then does what it does at every start: it calls `send` for each order without an outcome. A recovery may be broken off by its time, by a person or by a write that fails, begin with a node that is behind, and lose its store again. A run has two senders with a store object each, two nodes of which one may stand still, answers that are lost, requests that something repeats, refusals by state, a second device with the same key, approvals that are cancelled, and an app that may end at any write. Four names pay accounts of their own, so the chain shows how often each was paid. Four more pay the same amount to the same account, two by a mandate. After each step every name that was told `committed` must have a transaction of its own in a block, which says what the name asked for, and `replaced` one that does not. CI makes 100 runs, and `SEND_RUNS` asks for more. With any of the five faults that the two reviews found put back, they fail by what the fault leads to.
 
 ### The states of a payment
 
@@ -280,7 +285,7 @@ The code was tried with 119 faults, one at a time, and the tests catch each. The
 | New group | Faults |
 |---|---|
 | R12, a lost store | Only the next nonce counts, or one too few, or the call ends one too early. The number in the database, or what the old record shows, is passed over. The count is certain at once, or once the nonce rises, or goes to the database before it is. It is not kept, or not taken up again. A recovery that has not ended counts as done. A nonce is used by a payment signed for another. The chain is not read. Payments may be signed meanwhile. A person's time to approve counts. A good record is replaced. The new one has no floor, or is not the last. A damaged record is thrown away |
-| R13, the lost names | `send` or `resume` takes one, also one that was lost while the call waited. `forget` leaves the mark. No names are kept, or only those of a record that parses, or a quoted one is cut |
+| R13, the history | A call is taken before the declaration, or in the middle of a wait. `recover` called again starts over, or goes by an older recovery. The declaration is taken for another recovery, before one has ended, or ends nothing. The names are not kept, or only those of a record that parses, or a quoted one is cut |
 | R2 after a loss | A running call goes on sending. The tabs are not told of a record that its writer did not note. The database goes back to a lower number |
 | What a recovery says | The number of payments is not told. After a payment it says that nothing was sent. A time that ran out reads as ended by the app |
 | How a call ends | A time that ran out is told as ended by the app, and the reverse. A round that was cut short counts. A person is asked for a call that has ended |
