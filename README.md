@@ -317,9 +317,13 @@ try {
   used, perhaps by this very payment. Look its `txId` up before anything else.
 - To try again, send the same `raw`. A nonce is used once, so the network takes
   that payment one time at most.
-- A node drops a payment that no block took after about 5 minutes. If the
-  account's nonce has not moved by then, send the same `raw` again, or sign
-  another payment at the same nonce. Only one of the two can go through.
+- A node drops a payment that no block took after about 5 minutes. Another node
+  may hold it for longer, so it can still go through after that.
+- To replace a payment, sign the new one at the same nonce. Only one of the two
+  can go through, and it may be the first. So keep the `txId` of every payment
+  you signed at that nonce, and look each of them up.
+- Sign the payment at a later nonce only when the account's nonce has moved past
+  the old one and none of those `txId`s is found.
 
 ### Blocks from a peer
 
