@@ -16,7 +16,7 @@ const block = (height: number) => ({
   height, hash: hashOf(height), parent: hashOf(height - 1), round: height, post_root: hashOf(9),
   tx_ids: Array.from({ length: txCount(height) }, (_, i) => txOf(height, i)), transitions: transitions(height),
 });
-const event = (data: { type: string }): string => `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`;
+const event = (data: { type: string; [field: string]: unknown }): string => `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`;
 const run = (height: number): string =>
   [
     { type: 'block', height, hash: hashOf(height), tx_count: txCount(height), transition_count: transitions(height).length },
@@ -89,8 +89,8 @@ describe('the events of one connection', () => {
   });
 
   it('gives an event of a new kind as unknown', async () => {
-    expect(await read([event({ type: 'later', of: 'é' } as { type: string })])).toEqual([{ type: 'unknown', sent: { type: 'later', of: 'é' } }]);
-    const bytes = new TextEncoder().encode(event({ type: 'later', of: 'é' } as { type: string }));
+    expect(await read([event({ type: 'later', of: 'é' })])).toEqual([{ type: 'unknown', sent: { type: 'later', of: 'é' } }]);
+    const bytes = new TextEncoder().encode(event({ type: 'later', of: 'é' }));
     expect(await read(Array.from(bytes, (byte) => Uint8Array.of(byte)))).toEqual([{ type: 'unknown', sent: { type: 'later', of: 'é' } }]);
   });
 

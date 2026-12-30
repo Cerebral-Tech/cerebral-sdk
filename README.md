@@ -1,6 +1,6 @@
 # @cerebral/sdk
 
-TypeScript SDK for fintech apps building on Cerebral. Sign transactions, submit them to the chain, and subscribe to chain events. All operations flow through a local enclave on the device; private keys never leave it.
+TypeScript SDK for fintech apps building on Cerebral. Sign transactions, submit them to the chain, and follow it. Signing goes through a local enclave on the device, and private keys never leave it. Reads and payments go through the enclave or through [a public gateway](#a-public-gateway), which needs no enclave for reads.
 
 > **Status:** pre-release (0.2.0-pre). The client, transports, transaction
 > codec, builders, block readers, handshake manager, and error model are
@@ -8,9 +8,8 @@ TypeScript SDK for fintech apps building on Cerebral. Sign transactions, submit 
 > cerebral-node. The enclave-specific pieces (the signing and handshake `/rpc`
 > methods, the `/events` framing, TLS certificate pinning, and the platform
 > attestation) are wired through typed seams and marked provisional until the
-> enclave IPC protocol is ratified. A node of cerebral-node's `holiday` branch
-> writes a balance as a decimal string, which `getAccount` and `getBalance` do
-> not read yet. Not yet published to npm. [CHANGELOG.md](./CHANGELOG.md) says
+> enclave IPC protocol is ratified. The gateway client is tested against a devnet
+> and against recorded answers of one. Not yet published to npm. [CHANGELOG.md](./CHANGELOG.md) says
 > what each version changes.
 
 ## Install
@@ -295,6 +294,9 @@ a reference names the field and its rule, and never the value.
 
 ### When the answer to a payment is lost
 
+`SafeSender` ([below](#pay-through-it-and-never-twice)) does all of this for an
+app that pays through a gateway. This section is for one that sends in another way.
+
 A payment can reach the network although `submitTx` or `transfer` threw. A
 timeout, a broken connection or an error of a server on the way says nothing
 about the payment, and a payment signed anew at the next nonce would be a
@@ -398,14 +400,158 @@ resetMeasurements();
 
 A count's key is its source (`MeasuredSource`) and its outcome. The sources are
 the builders (`builder`), the check in `sign` (`signing`), the node's answer to
-`submitTx` (`node`), and `networkFromGenesis`, the block readers and the
-certificate check (`genesis`, `block`, `certificate`). A rise in a refusal can
+`submitTx` or `submitTransaction` (`node`), what a call of `SafeSender` ended
+with (`send`), and `networkFromGenesis`, the block readers and the certificate
+check (`genesis`, `block`, `certificate`). A rise in a refusal can
 show a fault in operation, such as a genesis file of another network. A reason
 that the node's interface does not define is counted as `unknown_reason`.
 
 A count holds no address, amount or other value. In an app on a phone the counts
 still describe one user's activity, so send them only where the app may send
 that, and as totals over its users where it can.
+
+## A public gateway
+
+A gateway serves the chain to anyone over HTTPS. `GatewayClient` speaks to it,
+and holds no key and signs nothing.
+
+| | Reads the chain | Signs | Sends |
+| --- | --- | --- | --- |
+| `GatewayClient` | yes, with no enclave | no | bytes that were signed elsewhere |
+| `CerebralClient` | through the enclave | asks the enclave | through the enclave |
+| `SafeSender` | through a `GatewayClient` | asks its `signer`, such as a `CerebralClient` | through the `GatewayClient`, never twice |
+
+```typescript
+import { CerebralError, GatewayClient, isKnownReason } from '@cerebral/sdk';
+
+const gateway = new GatewayClient({ baseUrl: 'https://gateway.example', chainId });
+const { balance, nonce } = await gateway.getAccount(myAddress); // balance is a decimal string
+for await (const { items } of gateway.pages((cursor) => gateway.getAccountHistory(myAddress, { cursor }))) {
+  console.log(items.length, 'entries of the history');
+}
+try {
+  await gateway.getMandate('ab'.repeat(32));
+} catch (error) {
+  if (CerebralError.is(error) && error.details?.reason === 'mandate_not_found') {
+    // The reasons an app can meet are of the type KnownReason. isKnownReason tells a new one.
+    console.log(isKnownReason(error.details.reason), 'no such mandate');
+  }
+}
+```
+
+- The methods have the names of the operations in the gateway's OpenAPI document,
+  a copy of which is in [`contract/`](./contract/). The types of the answers stand
+  under `Gateway`, for example `Gateway.AccountState`. Amounts are decimal strings.
+- A new kind of transaction or event comes as `unknown`, with what was `sent`. A
+  new state or reason comes as its text.
+- A read is tried again after a fault that may pass, and waits as long as the
+  gateway asks. A submit and `fundAccount`, the faucet of a test network, are not.
+- Every call takes a `signal` (`CallOptions`), and a list a `limit` and a `cursor`
+  (`PageOptions`).
+- `GatewayClientOptions` also takes a `network` of `networkFromGenesis`, to which
+  the chain's parameters are then held, and a `fetch` of your own: a
+  `GatewayFetch`, which takes a `GatewayRequest` and gives a `GatewayResponse`.
+  It must not repeat a POST by itself.
+
+An error has the code `gateway_unreachable` or `timeout` when no answer came,
+`gateway_error` for a refusal, `bad_answer` for an answer that is not of the
+contract or fails a check, and `aborted` when the app ended the call.
+
+### Pay through it, and never twice
+
+An answer can get lost although the payment went through. An app that takes that
+for a failure and signs again pays twice. `SafeSender` stores what was signed
+before it is sent, looks a payment up when in doubt, and sends the same bytes
+again:
+
+```typescript
+import { SafeSender, buildInstantPayment } from '@cerebral/sdk';
+
+const sender = new SafeSender({
+  gateway,
+  chainId, // from the network's operator
+  from: myAddress,
+  signer: cerebral, // the enclave signs
+  store: storage, // localStorage, React Native's AsyncStorage, or your own
+});
+
+const outcome = await sender.send('order-42', (slot) =>
+  buildInstantPayment(chainId, { ...slot, to: recipientAddress, amount: '1000000' }),
+);
+outcome.match({
+  committed: ({ txId, height }) => show(`paid by ${txId} in block ${height}`),
+  unknown: () => show('pending'), // it may still be paid: call resume, and pay in no other way
+  refused: ({ reason }) => show(`not taken: ${reason}`),
+  cannotCommit: () => show('not paid, and it can be asked for again'),
+});
+```
+
+An outcome (`SendOutcome`) opens only through `match`, with a function for each
+case (`OutcomeCases`). Leaving one out does not compile.
+
+| Case | What it means | What to do |
+| --- | --- | --- |
+| `committed` (`CommittedPayment`) | A block holds it. Final | Nothing |
+| `unknown` (`UnknownPayment`) | It may be paid now or later | Show it as pending and call `resume` |
+| `refused` (`RefusedPayment`) | The node refused every copy each time it was sent | Mend the cause and call `send` with the same name, or leave it |
+| `cannotCommit` (`SentPayment`) | Another transaction used the nonce, and no copy is on the chain | Call `send` with the same name, which signs at a new nonce, or leave it |
+
+When the app starts, go on with what was in doubt:
+
+```typescript
+for (const name of await sender.unfinished()) {
+  const outcome = await sender.resume(name); // signs nothing
+  console.log(name, JSON.stringify(outcome));
+}
+```
+
+- The name stands for one payment. `send` with the same name never makes a
+  second one, however often it is called. Take an order number, and store it
+  before you pay.
+- `send` fails with an error only while nothing new has been sent. After that it
+  always gives an outcome.
+- The builder (`TransactionBuilder`) may make any kind of transaction, for the
+  account and the nonce it is given.
+- `replace` signs another transaction at the same nonce. Only one of the two can
+  commit, and it may be the first: `txId` says which.
+- One account needs one store (`SendStore`), used by one running app at a time.
+  Two browser tabs over one `localStorage` can each lose what the other wrote.
+- A store that is lost takes the payments in doubt with it. Read the account's
+  history before you pay any of them again.
+- The payment can stay `unknown` for some minutes. A node keeps a copy for about
+  5 minutes, and passes it on to the other nodes only once in that time.
+- `SafeSenderOptions` and `SendOptions` set how long a call waits. A `signer` is
+  anything with the `sign` of a `CerebralClient` (`TransactionSigner`).
+
+Bytes that another program signed and keeps go through
+`gateway.submitTransaction(raw)`, whose `SubmitAnswer` speaks of that one copy
+alone. Its reasons are of the type `KnownSubmitReason`.
+
+### Follow the chain
+
+```typescript
+for await (const block of gateway.followBlocks({ after: lastHeight, signal: stop.signal })) {
+  await dealWith(block.transactions.map(({ id }) => id), block.height); // and store block.height
+}
+```
+
+`followBlocks` gives each block after a height once and in order (`ChainBlock`).
+It reads what the app missed, then streams, and reads again across a connection
+that ended. Store the height with the work that the block led to, and pass the
+last one as `after` at the next start. `FollowOptions` takes `onTrouble`, which
+hears of each fault it goes on through. `streamEvents` gives the events of one
+connection alone, with `StreamOptions`.
+
+React Native's own `fetch` gives no body that streams. There `followBlocks`
+reads by height every 2 seconds, or streams when you pass a `fetch` that does.
+
+### What a gateway can lie about
+
+The client checks what a transaction says against its id, the chain identifier,
+that blocks follow one another, and the validators against the genesis file. No
+route of the gateway proves that a block was committed, so it can claim a
+payment that was never made, a wrong balance, or that a payment is not found.
+Before you hand over goods, read a gateway that you or somebody you trust runs.
 
 ## Architecture
 
@@ -474,13 +620,17 @@ npm run bench        # the time the checks take on this machine
 npm run test:devnet -- <cerebral-node checkout>                  # the built package against a devnet
 scripts/refresh-vectors.sh <cerebral-node checkout> [<commit>]   # re-vendor the vectors
 scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the commit in vectors/SOURCE
+scripts/refresh-contract.sh <cerebral-node checkout> [<commit>]  # copy the gateway's contract again, and generate its types
+scripts/record-gateway.sh <cerebral-node checkout>               # record the gateway's answers again
 ```
 
 `test:devnet` starts a devnet with the checkout's `scripts/devnet.sh`, on ports
 of its own, and stops it again. Two scheme 0 accounts that its faucet funds send
 a transaction of every kind but the arbiter's and the reserved ones through the
 package, a scheme 1 account is paid by one of them and pays each scheme, and the
-node's record of each is held to what was asked. The devnet's
+node's record of each is held to what was asked. Then a phone's account pays,
+makes a mandate and reverses a protected payment through `GatewayClient` and
+`SafeSender`, with answers lost on the way. The devnet's
 programs are built with cargo, or taken from the folder that `DEVNET_BIN` names.
 The test needs Node 22.18 or later (of version 23, 23.6 or later), which runs
 its TypeScript as it is.

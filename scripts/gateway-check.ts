@@ -1,0 +1,211 @@
+/**
+ * Pay, make and collect under a mandate, and reverse a protected payment on a
+ * running devnet, through the built package as an app uses it: `GatewayClient`
+ * reads, a `CerebralClient` signs and `SafeSender` sends. Answers are lost on
+ * the way and the app ends in the middle, and still each is paid once.
+ * scripts/devnet-test.sh starts the devnet and runs this.
+ *
+ * Usage: node scripts/gateway-check.ts <the gateway's address> <the devnet's genesis.bin>
+ *
+ * The device's enclave is played here by test keys that the devnet's faucet
+ * funds. The store is a file, so that an app that starts again has only what
+ * a real one would.
+ */
+
+import { deepEqual, equal, ok } from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  CerebralClient,
+  GatewayClient,
+  SafeSender,
+  buildInstantPayment,
+  buildMandateCollect,
+  buildMandateCreate,
+  buildProtectedPayment,
+  buildReversalAccept,
+  buildReversalRequest,
+  networkFromGenesis,
+  type ChainBlock,
+  type CommittedPayment,
+  type FetchLike,
+  type GatewayFetch,
+  type SendOutcome,
+  type TransactionBuilder,
+} from '@cerebral/sdk';
+import { ed25519Key, p256Key, type TestKey } from './test-keys.ts';
+
+const [address, genesisFile] = process.argv.slice(2);
+if (address === undefined || genesisFile === undefined) {
+  console.error("usage: node scripts/gateway-check.ts <the gateway's address> <the devnet's genesis.bin>");
+  process.exit(2);
+}
+const say = (text: string): void => console.log(`${new Date().toISOString().slice(11, 23)} ${text}`);
+const short = (hex: string): string => `${hex.slice(0, 12)}...`;
+
+/** What happens to the next submits, first to last: `lost` arrives and its answer does not, `never` does not arrive. */
+const faults: Array<'lost' | 'never'> = [];
+const faultyFetch: GatewayFetch = async (url, init) => {
+  const fault = url.endsWith('/v1/submit_tx') ? faults.shift() : undefined;
+  if (fault === 'never') throw new Error('the connection broke before the request arrived');
+  const answer = await fetch(url, init);
+  if (fault === 'lost') throw new Error('the connection broke before the answer came');
+  return answer;
+};
+
+const chainId = (await new GatewayClient({ baseUrl: address }).getChainStatus()).chainId;
+const network = networkFromGenesis(readFileSync(genesisFile), chainId);
+const gateway = new GatewayClient({ baseUrl: address, network, fetch: faultyFetch });
+const { ledger, validators } = await gateway.getChainParams();
+say(`the gateway serves chain ${short(chainId)}, with the ${validators.length} validators and ${ledger.enabledKinds.length} kinds of its genesis file`);
+
+/** The client of the enclave of a device that holds `key`. It is asked to sign and for nothing else. */
+function enclaveOf(key: TestKey): CerebralClient {
+  const enclave: FetchLike = async (url, init) => {
+    ok(url.endsWith('/rpc'), `the enclave was asked for ${url}`);
+    const { id, method, params } = JSON.parse(init?.body ?? '');
+    const results: Record<string, () => unknown> = {
+      'enclave.handshake.challenge': () => ({ challenge: 'devnet' }),
+      'enclave.handshake.complete': () => ({ token: 'devnet', scopes: ['sign'], ttlSeconds: 3600 }),
+      'enclave.sign': () => {
+        const digest = createHash('sha256').update(`${params.domain}\0`).update(params.bytes, 'hex').digest();
+        return { signer: key.address, signature: key.signDigest(digest).toString('hex') };
+      },
+    };
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id, result: results[method]?.() }));
+  };
+  const attestation = { getAttestation: async () => ({ platform: 'android' as const, payload: 'devnet' }) };
+  return new CerebralClient({ chainId, attestation, fetch: enclave });
+}
+
+const folder = mkdtempSync(join(tmpdir(), 'cerebral-gateway-check.'));
+const store = {
+  getItem: (name: string): string | null => {
+    const file = join(folder, encodeURIComponent(name).slice(-80));
+    return existsSync(file) ? readFileSync(file, 'utf8') : null;
+  },
+  setItem: (name: string, value: string): void => writeFileSync(join(folder, encodeURIComponent(name).slice(-80)), value),
+};
+/** The sender of an app that has just started: it knows what the store holds and nothing more. */
+const appOf = (key: TestKey, waitMs = 30_000): SafeSender =>
+  new SafeSender({ gateway, chainId, from: key.address, signer: enclaveOf(key), store, waitMs, pollMs: 400, settleMs: 2_000 });
+
+const stateOf = (outcome: SendOutcome): string =>
+  outcome.match({
+    committed: ({ height }) => `committed at height ${height}`,
+    unknown: ({ waits, reason }) => `unknown (${reason ?? (waits ? 'it waits for a block' : 'no answer yet')})`,
+    refused: ({ reason }) => `refused (${reason})`,
+    cannotCommit: () => 'cannot commit',
+  });
+function paidBy(what: string, outcome: SendOutcome): CommittedPayment {
+  say(`${what}: ${stateOf(outcome)}`);
+  const not = (): never => {
+    throw new Error(`${what} is ${stateOf(outcome)}`);
+  };
+  return outcome.match({ committed: (payment) => payment, unknown: not, refused: not, cannotCommit: not });
+}
+
+// New accounts, so that this runs beside devnet-check.ts on one devnet: a phone's P-256 key and a shop's Ed25519 key.
+const [phone, shop] = [p256Key(), ed25519Key(0xd4)];
+for (const [who, key] of [['the phone', phone], ['the shop', shop]] as const) {
+  for (;;) {
+    try {
+      const { amount, tx } = await gateway.fundAccount(key.address);
+      say(`the faucet pays ${who} ${amount}, transaction ${short(tx)}`);
+      break;
+    } catch (error) {
+      const { reason, retryAfterMs } = (error as { details?: { reason?: string; retryAfterMs?: number } }).details ?? {};
+      if (reason !== 'faucet_window') throw error; // the faucet pays one caller once a second
+      await new Promise((done) => setTimeout(done, retryAfterMs ?? 1_000));
+    }
+  }
+}
+
+// Follow every block of all that is done here, from the present one.
+const from = (await gateway.getChainStatus()).height;
+const seen: ChainBlock[] = [];
+const stop = new AbortController();
+const following = (async () => {
+  for await (const block of gateway.followBlocks({ after: from, signal: stop.signal })) seen.push(block);
+})();
+while (!(await gateway.getAccount(shop.address)).exists) await new Promise((done) => setTimeout(done, 300));
+
+const committed: CommittedPayment[] = [];
+const send = async (key: TestKey, name: string, build: TransactionBuilder): Promise<CommittedPayment> => {
+  const payment = paidBy(name, await appOf(key).send(name, build));
+  committed.push(payment);
+  return payment;
+};
+
+// 1. Pay, and lose the first answer.
+const shopHad = BigInt((await gateway.getAccount(shop.address)).balance);
+const order = (slot: { from: string; nonce: number }) => buildInstantPayment(chainId, { ...slot, to: shop.address, amount: '200000' });
+faults.push('lost');
+const paid = await send(phone, 'order 1, its answer lost', order);
+equal((await gateway.getAccount(shop.address)).balance, String(shopHad + 200_000n));
+
+// The app ends before the bytes leave the device, starts again and finishes.
+faults.push('never');
+const cut = await appOf(phone, 0).send('order 2, the app ends', order);
+say(`order 2 when the app ends: ${stateOf(cut)}`);
+ok(stateOf(cut).startsWith('unknown'));
+deepEqual(await appOf(phone).unfinished(), ['order 2, the app ends']);
+committed.push(paidBy('order 2 after the app starts again', await appOf(phone).resume('order 2, the app ends')));
+// Asked again, it is not paid again.
+equal(paidBy('order 1 asked for again', await appOf(phone).send('order 1, its answer lost', order)).txId, paid.txId);
+equal((await gateway.getAccount(shop.address)).balance, String(shopHad + 400_000n));
+equal((await gateway.getAccount(phone.address)).nonce, 2);
+
+// 2. A payment past the balance is refused, and its nonce goes to the next.
+const dear = await appOf(phone).send('too dear', (slot) => buildInstantPayment(chainId, { ...slot, to: shop.address, amount: '900000000' }));
+say(`too dear: ${stateOf(dear)}`);
+equal(stateOf(dear), 'refused (insufficient_balance)');
+
+// 3. A mandate, and a collection under it by the shop.
+const mandate = await send(phone, 'mandate', (slot) =>
+  buildMandateCreate(chainId, { ...slot, payee: shop.address, capPerPeriod: '40000', periodBlocks: 1000, termBlocks: 5000 }),
+);
+equal(mandate.nonce, 2);
+await send(shop, 'collection', (slot) => buildMandateCollect(chainId, { ...slot, mandateId: mandate.txId, amount: '15000' }));
+const terms = await gateway.getMandate(mandate.txId);
+deepEqual([terms.state, terms.payer, terms.payee, terms.collections.map(({ amount }) => amount)], ['active', phone.address, shop.address, ['15000']]);
+say(`the mandate is ${terms.state}, with 15000 of ${terms.capPerPeriod} collected`);
+
+// 4. A protected payment, asked back and given back.
+const before = await gateway.getAccount(phone.address);
+const held = await send(phone, 'protected payment', (slot) =>
+  buildProtectedPayment(chainId, { ...slot, to: shop.address, amount: '70000', windowBlocks: 1000 }),
+);
+equal((await gateway.getPayment(held.txId)).state, 'held');
+await send(phone, 'request for it back', (slot) => buildReversalRequest(chainId, { ...slot, paymentId: held.txId }));
+equal((await gateway.listReversalRequests(shop.address, { role: 'receiver' })).requests[0]?.paymentId, held.txId);
+await send(shop, 'its reversal', (slot) => buildReversalAccept(chainId, { ...slot, paymentId: held.txId }));
+const reversed = await gateway.getPayment(held.txId);
+deepEqual([reversed.state, reversed.outcome, reversed.toSender, reversed.toReceiver], ['ended', 'accepted', '70000', '0']);
+const after = await gateway.getAccount(phone.address);
+const fees = BigInt(before.balance) - BigInt(after.balance);
+ok(fees > 0n && fees < 70_000n, `the phone lost ${fees}`);
+say(`the protected payment is ${reversed.state} as ${reversed.outcome}: 70000 came back, and ${fees} went in fees`);
+
+// The blocks followed hold each transaction once, with no gap and no double.
+const last = Math.max(...committed.map(({ height }) => height));
+while ((seen.at(-1)?.height ?? 0) < last) await new Promise((done) => setTimeout(done, 200));
+stop.abort();
+await following;
+deepEqual(seen.map(({ height }) => height), seen.map((_, i) => from + 1 + i));
+const inBlocks = seen.flatMap(({ transactions }) => transactions.map(({ id }) => id));
+for (const { txId, height } of committed) {
+  equal(inBlocks.filter((id) => id === txId).length, 1);
+  ok(seen.find((block) => block.height === height)?.transactions.some(({ id }) => id === txId));
+}
+const history: string[] = [];
+for await (const { items } of gateway.pages((cursor) => gateway.getAccountHistory(phone.address, { limit: 3, cursor }))) {
+  history.push(...items.flatMap((item) => (item.type === 'tx' ? [item.id] : [])));
+}
+equal(new Set(history).size, history.length);
+for (const { txId } of committed) equal(history.filter((id) => id === txId).length, 1);
+say(`${seen.length} blocks followed from height ${from + 1} to ${seen.at(-1)?.height}, each once, with all ${committed.length} transactions in them and in the history`);
+rmSync(folder, { recursive: true });
+say('paid, collected under a mandate and reversed a protected payment');

@@ -17,11 +17,11 @@ const VALUES = {
     'saltedReference', 'serialiseSignedTransaction', 'signedTxLength', 'transactionId', 'verifySignedTx',
   ],
   '0.2.0-pre': [
-    'MAX_BLOCKS_PER_RESPONSE', 'MAX_BLOCK_RESPONSE_BYTES', 'MAX_FRAME_BYTES', 'blockHash', 'buildDisputeResolve',
+    'GatewayClient', 'MAX_BLOCKS_PER_RESPONSE', 'MAX_BLOCK_RESPONSE_BYTES', 'MAX_FRAME_BYTES', 'SafeSender', 'blockHash', 'buildDisputeResolve',
     'buildIdentityAttest', 'buildInstantPayment', 'buildMandateCancel', 'buildMandateCollect', 'buildMandateCreate',
     'buildNameRegister', 'buildProtectedPayment', 'buildRefund', 'buildReversalAccept', 'buildReversalRefuse',
     'buildReversalRequest', 'decodeBlockRequest', 'decodeBlockResponse', 'decodeCommittedBlock', 'encodeBlockRequest',
-    'measurements', 'networkFromGenesis', 'resetMeasurements', 'verifyCommittedBlock',
+    'isKnownReason', 'measurements', 'networkFromGenesis', 'resetMeasurements', 'verifyCommittedBlock',
   ],
 };
 const TYPES = {
@@ -36,23 +36,32 @@ const TYPES = {
     'UnspendableAddressReason', 'WebSocketFactory', 'WebSocketLike',
   ],
   '0.2.0-pre': [
-    'Block', 'BlockPayload', 'BlockRequest', 'BuilderRefusalReason', 'CertificateRefusalReason', 'CertificateSigner',
-    'CommitCertificate', 'CommittedBlock', 'DisputeResolveIntent', 'IdentityAttestIntent', 'MandateCancelIntent',
-    'MandateCollectIntent', 'MandateCreateIntent', 'MeasuredSource', 'NameRegisterIntent', 'Network', 'NoReferenceIntent',
-    'ProtectedPaymentIntent', 'RefundIntent', 'ReversalAcceptIntent', 'ReversalRefuseIntent', 'ReversalRequestIntent',
-    'SignerIntent', 'Validator', 'VerifiedBlock', 'VerifiedBlockResponse',
+    'Block', 'BlockPayload', 'BlockRequest', 'BuilderRefusalReason', 'CallOptions', 'CertificateRefusalReason', 'CertificateSigner',
+    'ChainBlock', 'CommitCertificate', 'CommittedBlock', 'CommittedPayment', 'DisputeResolveIntent', 'FollowOptions', 'Gateway',
+    'GatewayClientOptions', 'GatewayFetch', 'GatewayRequest', 'GatewayResponse', 'IdentityAttestIntent', 'KnownReason',
+    'KnownSubmitReason', 'MandateCancelIntent', 'MandateCollectIntent', 'MandateCreateIntent', 'MeasuredSource',
+    'NameRegisterIntent', 'Network', 'NoReferenceIntent', 'OutcomeCases', 'PageOptions', 'ProtectedPaymentIntent', 'RefundIntent',
+    'RefusedPayment', 'ReversalAcceptIntent', 'ReversalRefuseIntent', 'ReversalRequestIntent', 'SafeSenderOptions', 'SendOptions',
+    'SendOutcome', 'SendStore', 'SentPayment', 'SignerIntent', 'StreamOptions', 'SubmitAnswer', 'TransactionBuilder',
+    'TransactionSigner', 'UnknownPayment', 'Validator', 'VerifiedBlock', 'VerifiedBlockResponse',
   ],
 };
 const all = (names: Record<string, string[]>): string[] => Object.values(names).flat().sort();
 
 // What the README's examples take from the app they stand in.
-const APP = `import type { AttestationProvider, CerebralClient } from '@cerebral/sdk';
+const APP = `import type { AttestationProvider, CerebralClient, GatewayClient, SafeSender, SendStore } from '@cerebral/sdk';
 declare global {
   const cerebral: CerebralClient;
   const attestation: AttestationProvider;
   const [chainId, configuredChainId]: string[];
   const [myAddress, recipientAddress, from, to, payer, payee]: string[];
-  const nonce: number;
+  const [nonce, lastHeight]: number[];
+  const gateway: GatewayClient;
+  const sender: SafeSender;
+  const storage: SendStore;
+  const stop: AbortController;
+  function show(what: string): void;
+  function dealWith(ids: string[], height: number): Promise<void>;
   const genesisBin: Uint8Array;
   function askPeer(request: Uint8Array): Promise<Uint8Array>;
   function keep(txId: string, raw: string): Promise<void>;
@@ -116,7 +125,7 @@ describe('the package entry point', () => {
       }),
     );
     expect(faults).toEqual([]);
-    expect(EXAMPLES.size).toBe(10);
+    expect(EXAMPLES.size).toBe(14);
   });
 
   it("i16_builds a transaction to the node's bytes by the names it exports", () => {
