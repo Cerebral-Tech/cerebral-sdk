@@ -388,6 +388,9 @@ describe('what the fourth review found', () => {
       for (const other of [0, 2, NaN, undefined as never]) expect(await reasonOf(start().confirmHistoryRead(other))).toBe('other_recovery');
       expect(await reasonOf(start().send('order B', pay(6)))).toBe('history_not_read');
       await start().confirmHistoryRead(1);
+      // Under a new number, or another tab could take the record from before for the last one.
+      const numberOf = (text: string | undefined): number => JSON.parse(text ?? '{}').rev;
+      expect(numberOf(store.kept.get(key))).toBeGreaterThan(numberOf(before));
       await start().confirmHistoryRead(1); // the app was ended before it knew
       expect(read(await start().send('order B', pay(6)))).toMatchObject({ is: 'committed', nonce: 1 });
       expect(await reasonOf(start().recover({ settle }))).toBe('nothing_lost');

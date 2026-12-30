@@ -661,7 +661,8 @@ await sender.confirmHistoryRead(settledBelow);
    is held. Cancel or reverse the ones you do not want.
 5. Note in your own records which orders are paid. From the next step on the sender
    takes every name as a new one, and only those records keep a paid order from being
-   paid again.
+   paid again. In a browser keep them on your server or in `indexedDB`: another tab may
+   not see yet what one wrote to `localStorage`.
 6. Call `confirmHistoryRead(settledBelow)`. With it you declare that you have done
    steps 3 to 5. Now pay what is missing, and start your routine again.
 
