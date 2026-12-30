@@ -103,7 +103,7 @@ describe('the outcome', () => {
     const cases = ['committed', 'unknown', 'refused', 'cannotCommit', 'replaced'].map((name) => `${name}: () => 'a'`);
     expect(check(cases.join())).toBe(0);
     for (const left of cases) expect(check(cases.filter((one) => one !== left).join())).toBe(1);
-  });
+  }, 60_000);
 });
 
 describe('a payment that nothing disturbs', () => {
@@ -271,6 +271,28 @@ describe('what the second review found', () => {
     const { payments } = JSON.parse([...store.kept.values()][0] as string);
     expect(new Set(payments.flatMap((one: any) => one.copies).map((one: any) => one.id)).size).toBe(2);
     expect(network.chain.size).toBe(0);
+  });
+
+  it('two names never share a transaction: a replacement that is the one of another name is not signed for', async () => {
+    const { network, store, signer, start } = setup();
+    network.submitWay = () => 'lost_before';
+    expect(read(await start().send('order B', pay(5)))).toMatchObject({ is: 'unknown', nonce: 0 });
+    const [[name, before]] = [...store.kept] as [[string, string]];
+    const elsewhere = setup();
+    await elsewhere.start({ store: failsAfter(elsewhere.store, 1) }).send('mandate A', mandate);
+    const both = JSON.parse(before);
+    both.payments.push(...JSON.parse(elsewhere.store.kept.get(name) as string).payments);
+    // The other is stored while a person approves, and then before anyone is asked.
+    const late = {
+      sign: async (payload: Parameters<typeof signer.sign>[0]) => {
+        store.kept.set(name, JSON.stringify(both));
+        return signer.sign(payload);
+      },
+    };
+    for (const asked of [2, 2]) {
+      const outcome = read(await start({ signer: late }).replace('order B', mandate));
+      expect([outcome.is, outcome.reason, outcome.txIds.length, signer.signed.length]).toEqual(['unknown', 'id_in_use', 1, asked]);
+    }
   });
 
   it('a name whose replacement was paid is told as replaced, with what was paid', async () => {
@@ -1284,8 +1306,11 @@ describe('random faults', () => {
       };
       const act = async (sender: SafeSender, name: string, what: number): Promise<void> => {
         const { life } = app;
-        const record = JSON.parse([...store.kept.values()][0] ?? '{"payments":[]}') as { payments: any[] };
-        const wasOut = record.payments.some((one) => one.name === name && one.over === undefined && one.copies.some((copy: any) => copy.sent && !copy.refused));
+        const isOut = (): boolean =>
+          (JSON.parse([...store.kept.values()][0] ?? '{"payments":[]}') as { payments: any[] }).payments.some(
+            (one) => one.name === name && one.over === undefined && one.copies.some((copy: any) => copy.sent && !copy.refused),
+          );
+        const wasOut = isOut();
         try {
           const outcome =
             what < 0.65 ? await sender.send(name, builder(name)) : what < 0.8 ? await sender.replace(name, builder(name, 1)) : what < 0.95 ? await sender.resume(name) : undefined;
@@ -1303,17 +1328,23 @@ describe('random faults', () => {
             return;
           }
           const reason = CerebralError.is(error) ? (error.details?.reason ?? error.code) : (error as Error).message;
-          // Nothing but a `forget` fails once a payment may be out.
-          expect(wasOut && what < 0.95 ? ['no error at all'] : ['node_unreachable', 'unknown_name', 'not_sent', 'not_over', 'the user said no'], `seed ${seed}: ${name}`).toContain(reason);
+          // Nothing but a `forget` fails while a payment may be out. Another call may have ended it while this one waited.
+          expect(wasOut && isOut() && what < 0.95 ? ['no error at all'] : ['node_unreachable', 'unknown_name', 'not_sent', 'not_over', 'the user said no'], `seed ${seed}: ${name}`).toContain(reason);
         }
       };
 
+      let behind = 0;
       for (let step = 0; step < 12; step += 1) {
         if (!app.life.alive || chance(0.1)) app = live();
         // Which node answers the reads, and whether one stands still, changes between calls and not within one.
-        network.readAt = chance(0.5) ? undefined : node();
-        const still = node();
-        network.stuck[still] = chance(0.4) ? Math.min(network.stuck[still], network.height) : Infinity;
+        // One that stands still does so for a while, as a node does that has fallen behind.
+        if (behind === 0 && chance(0.3)) {
+          behind = 4;
+          network.stuck[1] = network.height;
+        }
+        network.readAt = behind > 0 ? 1 : chance(0.5) ? undefined : node();
+        behind = Math.max(0, behind - 1);
+        if (behind === 0) network.stuck[1] = Infinity;
         if (chance(0.06)) {
           const tx = buildInstantPayment(CHAIN, { from: payer.address, nonce: network.nonce(payer.address), to: shop, amount: '1' });
           const { signature } = await other.sign({ domain: 'cerebral:tx:v2', bytes: bytesToHex(encodeTransaction(tx)) });

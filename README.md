@@ -504,7 +504,7 @@ and another may hold a copy that still goes through. Show the reason, and when i
 is mended call `resume`.
 
 A payment that stays `unknown` has one way out: `replace` it, at the same nonce, by
-one that goes through, such as a small one to an account of your own. Then wait
+one that goes through, such as a small one to another account of your own. Then wait
 until one of the two is in a block, which gives `replaced` or `committed`. Until
 then the first may still be paid, so do not tell the customer that it failed, and
 do not take the money in another way.
@@ -531,8 +531,10 @@ for (const name of await sender.unfinished()) {
   second one, however often it is called. Take an order number, and store it
   before you pay.
 - `send` fails with an error only while nothing new has been sent. After that it
-  always gives an outcome. What it did not store for certain (`not_stored`) is not
-  sent later by itself either.
+  always gives an outcome, but for two errors that say that the payment may have been
+  made: `name_in_use`, when the name stands for another payment, and
+  `store_unreadable`. What it did not store for certain (`not_stored`) is not sent
+  later by itself either.
 - The builder (`TransactionBuilder`) may make any kind of transaction, for the
   account and the nonce it is given.
 - One transaction belongs to one name. Two orders of one amount to one receiver

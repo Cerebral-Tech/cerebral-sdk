@@ -388,6 +388,7 @@ export class SafeSender {
         const added = await this.exclusive('signing', async () => {
           await this.checkChain(run);
           const tx = this.make(build, nonce, asked);
+          checkOwnId(await this.load(), name, transactionId(tx)); // before a person is asked, and again where it is stored
           approving = true;
           const copy = await this.sign(tx, run);
           approving = false;
