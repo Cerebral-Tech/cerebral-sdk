@@ -352,7 +352,7 @@ describe('what the third review found', () => {
   });
 
   it('a signer that never answers holds nothing up once the app gives up', async () => {
-    const { network, store, start } = setup();
+    const { network, store, signer, start } = setup();
     commitAtOnce(network);
     const never = { sign: () => new Promise<never>(() => undefined) };
     const stop = new AbortController();
@@ -367,7 +367,23 @@ describe('what the third review found', () => {
     expect((await first).code).toBe(CerebralErrorCode.Aborted);
     expect(read(await second).is).toBe('committed');
     expect(paid(network)).toEqual(['7']); // one that gave up while it waited does nothing later
+    expect(signer.signed).toHaveLength(1); // and asks nobody to approve
     expect(JSON.parse([...store.kept.values()][0] as string).payments).toHaveLength(1);
+  });
+
+  it('a forget that gave up while it waited forgets nothing later', async () => {
+    const { network, store, start } = setup();
+    commitAtOnce(network);
+    await start().send('order A', pay(5));
+    let answers: () => void = () => undefined;
+    const slow = { setItem: store.setItem, getItem: async (name: string) => (await new Promise<void>((done) => (answers = done)), store.getItem(name)) };
+    const before = start({ store: slow }).resume('order A');
+    await new Promise((done) => setTimeout(done, 5));
+    expect((await failure(start().forget('order A', { signal: AbortSignal.timeout(10) }))).code).toBe(CerebralErrorCode.Aborted);
+    answers();
+    await before;
+    await new Promise((done) => setTimeout(done, 20));
+    expect(read(await start().resume('order A')).is).toBe('committed');
   });
 
   it('a store that never answers leaves the app an answer, which is unknown once the payment may be out', async () => {
@@ -960,6 +976,20 @@ describe('a restart or a fault at each step', () => {
       });
     };
     expect(read(await sender.send('order 1', pay(5)))).toMatchObject({ is: 'unknown', reason: 'id_mismatch' });
+  });
+
+  it('takes no proof from a network that took the place of its own a moment ago', async () => {
+    const { network, signer, sender, start } = setup();
+    network.submitWay = () => 'lost_before';
+    await sender.send('order 1', pay(5));
+    network.instead = ({ url }) => (url.endsWith('/submit_tx') ? refusal(400, 'nonce_too_low') : undefined);
+    network.after = ({ url }) => {
+      if (!url.endsWith('/submit_tx')) return;
+      network.chainId = 'dd'.repeat(32);
+      network.nonces.set(payer.address, 1);
+    };
+    expect(read(await start().send('order 1', pay(5)))).toMatchObject({ is: 'unknown', reason: 'wrong_chain' });
+    expect(signer.signed).toHaveLength(1);
   });
 
   it('is unknown at the signal, before and after it is sent', async () => {

@@ -845,6 +845,9 @@ export class SafeSender {
   /** Have a transaction signed, and check what comes back: it is what will be sent. */
   private async sign(tx: Transaction, run: Run): Promise<Copy> {
     checkBeforeSigning(tx);
+    if (run.signal.aborted) {
+      throw aborted(); // nobody is asked to approve for a call that has ended
+    }
     // A signer that never answers must not hold up what waits behind it. What it signs after the call is over is dropped.
     const { signer, signature } = await until(run.signal, this.signer.sign({ domain: DomainTag.Transaction, bytes: bytesToHex(encodeTransaction(tx)) }));
     const signed = { tx, signature };
