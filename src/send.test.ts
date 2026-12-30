@@ -2124,5 +2124,5 @@ describe('random faults', () => {
     // Enough runs reach every case.
     if (RUNS >= 100) expect(lost).toBeGreaterThan(10);
     if (RUNS >= 100) expect(Object.keys(seen).sort()).toEqual(['cannotCommit', 'committed', 'refused', 'replaced', 'unknown']);
-  }, 600_000);
+  }, Math.max(600_000, RUNS * 1_000));
 });

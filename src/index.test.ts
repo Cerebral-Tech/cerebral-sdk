@@ -61,6 +61,7 @@ declare global {
   const sender: SafeSender;
   const storage: SendStore;
   const leaving: AbortController;
+  const askToSpend: (payments: number) => Promise<void>;
   function show(what: string): void;
   function dealWith(ids: string[], height: number): Promise<void>;
   const genesisBin: Uint8Array;

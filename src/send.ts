@@ -23,8 +23,8 @@
  * R7. A nonce that was used is not signed at again, also when its payment was forgotten.
  * R8. A record that does not read is an error and never an empty one.
  * R9. Once bytes may have left, a call ends with an outcome, and never with an error that reads like a failure. What
- *     errors are left, `name_in_use`, `store_unreadable`, `store_lost`, `lock_refused` and `aborted`, say that the payment may have
- *     been made. A call that the app ends does nothing for the payment after that.
+ *     errors are left, `name_in_use`, `store_unreadable`, `store_lost`, `name_lost`, `lock_refused` and
+ *     `aborted`, say that the payment may have been made. A call that the app ends does nothing for the payment after that.
  *
  * And two that keep one payment from passing for another:
  *
@@ -1187,7 +1187,7 @@ export class SafeSender {
       await this.store.setItem(this.record, text);
       back = await this.store.getItem(this.record);
       // Only once every tab can tell that there is a newer record does anything go by it.
-      await this.tabs()?.set(this.record, { rev: ledger.rev, ...(ledger.recovering?.sure === false ? {} : { below: leftBelow(ledger) }) });
+      await this.tabs()?.set(this.record, noteOf(ledger));
     } catch (error) {
       cause = error;
       back = undefined;
@@ -1214,12 +1214,24 @@ export class SafeSender {
     }
   }
 
+  /** Let every tab know of a record, so that its loss shows. */
+  private async tell(ledger: Ledger): Promise<void> {
+    try {
+      await this.tabs()?.set(this.record, noteOf(ledger));
+    } catch (cause) {
+      throw lockRefused(cause);
+    }
+  }
+
   /** The record of the account, the last one that any tab wrote. */
   private async load(): Promise<Ledger> {
     const { rev } = await this.last();
     for (const end = Date.now() + this.staleMs; ; await pause(STALE_LOOK_MS)) {
       const ledger = await this.read();
       if (ledger.rev >= rev && ledger.recovering === undefined) {
+        if (ledger.rev > rev) {
+          await this.tell(ledger); // the tab that wrote it may have ended before it did
+        }
         return ledger;
       }
       if (Date.now() > end) {
@@ -1349,6 +1361,9 @@ const WAY_ON: Readonly<Record<'signed' | 'refused' | 'cannotCommit', string>> = 
   refused: 'was refused for good. To pay another in its place, forget the name and send the corrected payment.',
   cannotCommit: 'cannot commit any more. Call send again with its name to pay it, or forget the name and send another payment.',
 };
+
+/** What the tabs are told of a record. A count of nonces that is not certain yet is no number for them. */
+const noteOf = (ledger: Ledger): Last => ({ rev: ledger.rev, ...(ledger.recovering?.sure === false ? {} : { below: leftBelow(ledger) }) });
 
 /** One above the highest nonce at which anything of a record may have left. */
 function leftBelow({ floor, payments }: Ledger): number {

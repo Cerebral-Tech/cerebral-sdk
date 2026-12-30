@@ -19,6 +19,7 @@ export interface Last {
 
 export interface Revisions {
   get(name: string): Promise<Last>;
+  /** Note the last record. A lower number than the one that is there changes nothing. */
   set(name: string, last: Last): Promise<void>;
 }
 
@@ -87,7 +88,16 @@ export function revisions(answerMs = ANSWER_MS): Revisions | undefined {
   };
   return {
     get: async (name) => lastOf(await ask<unknown>('readonly', (table) => table.get(name))),
-    set: async (name, last) => void (await ask('readwrite', (table) => table.put(last, name))),
+    set: async (name, last) =>
+      void (await ask<unknown>('readwrite', (table) => {
+        const before = table.get(name);
+        before.onsuccess = () => {
+          if (lastOf(before.result).rev <= last.rev) {
+            table.put(last, name);
+          }
+        };
+        return before;
+      })),
   };
 }
 

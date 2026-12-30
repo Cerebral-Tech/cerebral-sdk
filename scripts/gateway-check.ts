@@ -238,14 +238,16 @@ rmSync(folder, { recursive: true });
 mkdirSync(folder);
 const at = (await gateway.getAccount(phone.address)).nonce;
 let used = 0;
-const { settledBelow, known } = await appOf(phone).recover({
+const cost = await appOf(phone).recover().catch((error: CerebralError) => error.details?.unsettled);
+equal(cost, 16);
+const { settledBelow, lost } = await appOf(phone).recover({
   waitMs: 300_000,
   settle: (slot) => {
     used += 1;
     return buildInstantPayment(chainId, { ...slot, to: shop.address, amount: '1' });
   },
 });
-deepEqual([settledBelow, known, used], [at + 16, [], 16]);
+deepEqual([settledBelow, lost, used], [at + 16, [], 16]);
 ok((await gateway.getAccount(phone.address)).nonce >= settledBelow);
 say(`the store was lost: ${used} payments used up the nonces ${at} to ${settledBelow - 1}, at which a lost one could have waited`);
 const again = await send(phone, 'order 3, after the loss', order);
