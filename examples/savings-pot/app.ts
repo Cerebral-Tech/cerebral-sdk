@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as pause } from 'node:timers/promises';
 import { buildInstantPayment, checkReceivingAddress } from '@cerebral/sdk';
-import { accountOf, fund, pay, senderOf, type Net } from '../shared/account.ts';
+import { accountOf, fund, makeAccount, pay, senderOf, type Net } from '../shared/account.ts';
 import { nameOf, runCommand, whole } from '../shared/cli.ts';
 import type { Store } from '../shared/store.ts';
 import { contribute, describe, payOut, readPot, type Terms } from './pot.ts';
@@ -19,7 +19,7 @@ function termsOf(store: Store): Terms {
 
 await runCommand(import.meta.dirname, {
   start: ['<name>', async ({ gateway }, store) => {
-    const { address } = accountOf(store, 'me');
+    const { address } = makeAccount(store, 'me');
     await fund(gateway, address);
     console.log(address);
   }],

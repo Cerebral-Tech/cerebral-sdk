@@ -1,6 +1,6 @@
 import { GatewayClient, SafeSender, buildInstantPayment } from '@cerebral/sdk';
 import { beforeEach, expect, test } from 'vitest';
-import { accountOf, type Account } from '../shared/account.ts';
+import { makeAccount, type Account } from '../shared/account.ts';
 import { CHAIN_ID, FEE, FakeChain } from '../shared/fake-chain.ts';
 import { MemoryRecords } from '../shared/memory-records.ts';
 import { contribute, describe, payOut, readPot, type Terms } from './pot.ts';
@@ -12,7 +12,7 @@ let stores: Record<string, MemoryRecords>;
 let terms: Terms;
 
 const storeOf = (name: string): MemoryRecords => (stores[name] ??= new MemoryRecords());
-const accountFor = (name: string): Account => accountOf(storeOf(name), 'me');
+const accountFor = (name: string): Account => makeAccount(storeOf(name), 'me');
 /** The sender of a program that has just started. It knows what the person's store holds. */
 const senderOf = (name: string): SafeSender => {
   const { address, signer } = accountFor(name);

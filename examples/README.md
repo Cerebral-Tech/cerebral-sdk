@@ -26,6 +26,39 @@ Each example has its own `README.md` with prerequisites and run instructions. `d
 - A working React Native toolchain (Xcode for iOS, Android SDK + Studio for Android).
 - A device (physical or emulator) with a Cerebral enclave installed. During development, a simulated enclave runs alongside the sample app; production use requires a real Cerebral-enrolled device.
 
+## Take an example out
+
+`debit-orders/` runs outside this repository too, with `shared/` beside it and the SDK installed in the folder above both. From this folder, with the SDK built:
+
+```bash
+NEW=$(mktemp -d)  # or a folder of your own
+SDK=$(dirname "$PWD")
+cp -r debit-orders shared "$NEW"
+cd "$NEW"
+rm -rf */node_modules */data */*.test.ts
+npm init -y >/dev/null
+npm pkg set type=module
+npm pkg delete dependencies --prefix debit-orders
+npm install --silent --no-audit --no-fund "$SDK"
+```
+
+<!-- prints nothing -->
+
+The app then starts as its README says, without the `npm install` there:
+
+```bash
+export NODE_OPTIONS=--disable-warning=ExperimentalWarning
+cd debit-orders
+SHOP=$(node merchant.ts start)
+node merchant.ts collect
+```
+
+```text
+nothing more to collect now
+```
+
+`npm install` links the SDK's folder, so keep it. Once the SDK is on npm, `npm install @cerebral/sdk` takes the place of the path. `npm test` runs there as well.
+
 ## Adding an example
 
 Examples live in a folder next to this README and are not part of the SDK build. `shared/` holds what several of them use: a file for an app's records, test keys, a chain in memory for tests, and `readme-steps.ts`, which runs the commands of an example's README. They reference `@cerebral/sdk` via a relative path or workspace link for local development and via the published package name when standalone.

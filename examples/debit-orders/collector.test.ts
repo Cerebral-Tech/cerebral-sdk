@@ -1,6 +1,6 @@
 import { GatewayClient, SafeSender, buildMandateCancel, buildMandateCreate, type TransactionBuilder } from '@cerebral/sdk';
 import { beforeEach, expect, test } from 'vitest';
-import { accountOf, type Account } from '../shared/account.ts';
+import { makeAccount, type Account } from '../shared/account.ts';
 import { CHAIN_ID, FakeChain, FEE } from '../shared/fake-chain.ts';
 import { MemoryRecords } from '../shared/memory-records.ts';
 import type { Records } from '../shared/store.ts';
@@ -13,19 +13,23 @@ let gateway: GatewayClient;
 let shop: Account;
 let spare: Account;
 let said: string[];
+/** How long a sender waits, in milliseconds: long where a payment is to go through, so that a busy machine fails no test, and BRIEF where it cannot. */
+let patience: number;
+const BRIEF = 40;
 
 beforeEach(() => {
   store = new MemoryRecords();
   chain = new FakeChain();
   gateway = new GatewayClient({ baseUrl: 'http://127.0.0.1:1', chainId: CHAIN_ID, fetch: chain.fetch, readRetries: 0 });
-  shop = accountOf(store, 'shop');
-  spare = accountOf(store, 'spare');
+  shop = makeAccount(store, 'shop');
+  spare = makeAccount(store, 'spare');
   chain.balances.set(shop.address, 100_000n);
   said = [];
+  patience = 5_000;
 });
 
 const senderFor = ({ address, signer }: Account, records: Records = store): SafeSender =>
-  new SafeSender({ gateway, chainId: CHAIN_ID, from: address, signer, store: records, waitMs: 40, pollMs: 1, settleMs: 1 });
+  new SafeSender({ gateway, chainId: CHAIN_ID, from: address, signer, store: records, waitMs: patience, pollMs: 1, settleMs: 1 });
 /** The merchant's program as it is after a start: it knows what the store holds and nothing more. */
 const start = (records: Records = store): Collector =>
   new Collector({ net: { gateway, chainId: CHAIN_ID }, store: records, shop: shop.address, sender: senderFor(shop, records), spare: spare.address, say: (line) => said.push(line) });
@@ -34,7 +38,7 @@ const send = async (from: Account, name: string, build: TransactionBuilder): Pro
   committed: ({ txId }) => txId, unknown: () => expect.unreachable(), refused: () => expect.unreachable(), cannotCommit: () => expect.unreachable(), replaced: () => expect.unreachable(),
 });
 async function customer(name: string, { balance = 1_000_000n, cap = '40000', term = 5 * PERIOD } = {}): Promise<{ account: Account; mandateId: string }> {
-  const account = accountOf(store, name);
+  const account = makeAccount(store, name);
   chain.balances.set(account.address, balance + FEE);
   const mandateId = await send(account, `mandate of ${name}`, (slot) => buildMandateCreate(CHAIN_ID, { ...slot, payee: shop.address, capPerPeriod: cap, periodBlocks: PERIOD, termBlocks: term }));
   return { account, mandateId };
@@ -63,7 +67,7 @@ test('a period begins at its first block and ends with the mandate', () => {
   expect(lastPeriod({ ...order, endedAt: 140 }, 500)).toBe(2);
   expect(lastPeriod({ ...order, endedAt: 141 }, 500)).toBe(3);
   expect(unpaid(order, 145)).toEqual([3, 1, 2]);
-  expect(unpaid({ ...order, paid: [{ period: 3, txId: '', height: 0 }] }, 145)).toEqual([1, 2]);
+  expect(unpaid({ ...order, paid: [{ period: 3, amount: '1', txId: '', height: 0 }] }, 145)).toEqual([1, 2]);
 });
 
 test('a mandate is taken on only as the chain has it', async () => {
@@ -77,7 +81,7 @@ test('a mandate is taken on only as the chain has it', async () => {
   await expect(start().add('ada twice', mandateId, '20000')).rejects.toThrow('already');
   await start().collectDue();
   // The records are gone, and the chain still knows.
-  store.items.delete('order:ada');
+  store.items.delete(`order:${mandateId}`);
   await expect(start().add('ada', mandateId, '20000')).rejects.toThrow('has been collected from');
 });
 
@@ -131,6 +135,7 @@ test('a collection whose answer is lost is in doubt, and is never taken for a fa
   const ada = await customer('ada');
   await start().add('ada', ada.mandateId, '20000');
   chain.auto = false;
+  patience = BRIEF;
   chain.after = (path) => {
     if (path === '/v1/submit_tx') throw new Error('the answer was lost');
   };
@@ -138,6 +143,7 @@ test('a collection whose answer is lost is in doubt, and is never taken for a fa
   expect(orderOf('ada')).toMatchObject({ paid: [], inDoubt: true });
   expect((await start().list()).at(-1)).toMatch(/last try: sent and in doubt/);
   expect(chain.pool.size).toBe(1);
+  patience = 5_000;
   chain.after = () => undefined;
   chain.block();
   expect(await start().collectDue()).toBe(true);
@@ -150,6 +156,7 @@ test('nothing else is sent while a collection is in doubt', async () => {
   await start().add('ada', ada.mandateId, '20000');
   await start().add('bob', bob.mandateId, '20000');
   chain.auto = false;
+  patience = BRIEF;
   expect(await start().collectDue()).toBe(false);
   expect(await start().collectDue()).toBe(false);
   expect(chain.pool.size).toBe(1);
@@ -160,6 +167,7 @@ test('while it is in doubt nobody is asked to pay in another way, also after the
   const ada = await customer('ada');
   await start().add('ada', ada.mandateId, '20000');
   chain.auto = false;
+  patience = BRIEF;
   await start().collectDue();
   await send(ada.account, 'cancel', (slot) => buildMandateCancel(CHAIN_ID, { ...slot, mandateId: ada.mandateId })).catch(() => undefined);
   (chain.mandates.get(ada.mandateId) as { cancelledAt?: number }).cancelledAt = chain.height + 1;
@@ -168,6 +176,9 @@ test('while it is in doubt nobody is asked to pay in another way, also after the
 
 test('a customer who spends the money first: the collection is given up, others go on, and it is tried again by another name', async () => {
   const [ada, bob] = [await customer('ada'), await customer('bob')];
+  // Each time it is sent again a block is made, so that the period has to be long.
+  for (const mandate of chain.mandates.values()) Object.assign(mandate, { period: 1_000_000, expiresAt: 5_000_000 });
+  patience = 500;
   await start().add('ada', ada.mandateId, '20000');
   await start().add('bob', bob.mandateId, '20000');
   // The money goes between the look at the account and the block.
@@ -202,10 +213,10 @@ test('a mandate that is cancelled while its collection is on the way is given up
 test('a collection that the records do not know stops everything for that customer', async () => {
   const ada = await customer('ada');
   await start().add('ada', ada.mandateId, '20000');
-  const old = store.getItem('order:ada') as string;
+  const old = store.getItem(`order:${ada.mandateId}`) as string;
   await start().collectDue();
   // An old copy of the records, put back without what the sender knew.
-  store.setItem('order:ada', old);
+  store.setItem(`order:${ada.mandateId}`, old);
   store.items.delete(`cerebral-sends:${CHAIN_ID}:${shop.address}`);
   await start().collectDue();
   expect(said.at(-1)).toContain('a collection that these records do not know');
@@ -232,7 +243,9 @@ test('killed at any step and started again, it collects each instalment once', a
         count(true);
       },
     };
+    patience = BRIEF;
     await start(records).collectDue().catch(() => undefined);
+    patience = 5_000;
     chain.before = chain.after = () => undefined;
     steps = step;
   };
@@ -278,4 +291,246 @@ test('watch collects as periods begin, and ends when the last period has been tr
   const { createdAt } = orderOf('ada');
   // Each in the block after the one that ends the period before it, or the next.
   for (const [i, at] of collections(ada.mandateId).slice(1).entries()) expect(at - (createdAt + (i + 1) * PERIOD)).toBeLessThanOrEqual(2);
+});
+
+/** Take the program to the point where it sends a collection, and kill it there. */
+async function killedAtSubmit(): Promise<void> {
+  const killed = (): never => {
+    throw new Error('killed');
+  };
+  chain.after = (path) => {
+    if (path === '/v1/submit_tx') chain.before = killed;
+    if (path === '/v1/submit_tx') killed();
+  };
+  patience = BRIEF;
+  await start().collectDue().catch(() => undefined);
+  patience = 5_000;
+  chain.before = chain.after = () => undefined;
+}
+const cancelledAt = (mandateId: string, height: number): void => void ((chain.mandates.get(mandateId) as { cancelledAt?: number }).cancelledAt = height);
+/** Go to the last block before period 2 of an order. */
+const beforePeriod2 = (name: string): void => chain.block(orderOf(name).createdAt + PERIOD - 1 - chain.height);
+
+test('collected in the first block of a period in which the mandate is cancelled as well: it is found and noted', async () => {
+  const ada = await customer('ada');
+  await start().add('ada', ada.mandateId, '20000');
+  await start().collectDue();
+  beforePeriod2('ada');
+  await killedAtSubmit();
+  cancelledAt(ada.mandateId, chain.height);
+  expect(collections(ada.mandateId)).toHaveLength(2);
+  await start().list();
+  expect(await start().collectDue()).toBe(true);
+  expect(paidPeriods('ada')).toEqual([1, 2]);
+  const list = await start().list();
+  expect(list[0]).toMatch(/^ada: paid 40000, owes 0, mandate cancelled/);
+  expect(list[2]).toMatch(/^ {2}period 2: paid/);
+});
+
+test('the same, killed after the sender has noted that it is paid', async () => {
+  const ada = await customer('ada');
+  await start().add('ada', ada.mandateId, '20000');
+  await start().collectDue();
+  beforePeriod2('ada');
+  const failing: Records = {
+    getItem: (name) => store.getItem(name),
+    all: (prefix) => store.all(prefix),
+    setItem: (name, value) => {
+      if (name.startsWith('order:') && collections(ada.mandateId).length === 2) throw new Error('killed');
+      store.setItem(name, value);
+    },
+  };
+  await expect(start(failing).collectDue()).rejects.toThrow('killed');
+  expect(await senderFor(shop).unfinished()).toEqual([]);
+  cancelledAt(ada.mandateId, chain.height);
+  await start().list();
+  await start().collectDue();
+  expect(paidPeriods('ada')).toEqual([1, 2]);
+});
+
+test('a collection that died with its mandate is given up, and does not hold up the others', async () => {
+  const [ada, bob] = [await customer('ada'), await customer('bob')];
+  await start().add('ada', ada.mandateId, '20000');
+  await start().add('bob', bob.mandateId, '20000');
+  await start().collectDue();
+  beforePeriod2('ada');
+  chain.auto = false;
+  await killedAtSubmit();
+  cancelledAt(ada.mandateId, chain.height + 1);
+  chain.block();
+  chain.auto = true;
+  await start().list();
+  chain.block(2);
+  expect(await start().collectDue()).toBe(true);
+  expect(collections(bob.mandateId)).toHaveLength(2);
+  expect(collections(ada.mandateId)).toHaveLength(1);
+  expect(await senderFor(shop).unfinished()).toEqual([]);
+});
+
+/** Give the watcher a block each time it asks for one, for `most` blocks. */
+function blocksCome(most = 1_000): void {
+  const end = chain.height + most;
+  Object.assign(gateway, {
+    async *followBlocks({ after }: { after: number }) {
+      for (let next = after + 1; next <= end; next += 1) {
+        while (chain.height < next) chain.block();
+        yield { height: next };
+      }
+    },
+  });
+}
+
+test('watch does not end while a collection is in doubt or somebody was not tried', async () => {
+  const [ada, bob] = [await customer('ada', { term: 1_000 }), await customer('bob', { term: 1_000 })];
+  await start().add('ada', ada.mandateId, '20000');
+  await start().add('bob', bob.mandateId, '20000');
+  blocksCome();
+  let lost = 0;
+  patience = BRIEF;
+  chain.before = (path) => {
+    if (path === '/v1/submit_tx' && (lost += 1) < 40) throw new Error('the gateway is away');
+  };
+  await start().watch(1);
+  expect(lost).toBeGreaterThan(40);
+  expect([paidPeriods('ada')[0], paidPeriods('bob')[0]]).toEqual([1, 1]);
+});
+
+test('watch asks for a collection in doubt again at the next block, also when a period is a month', async () => {
+  const [ada, bob] = [await customer('ada', { term: 900_000 }), await customer('bob', { term: 900_000 })];
+  for (const mandate of chain.mandates.values()) mandate.period = 100_000;
+  await start().add('ada', ada.mandateId, '20000');
+  await start().add('bob', bob.mandateId, '20000');
+  blocksCome(50);
+  const began = chain.height;
+  let away = true;
+  patience = BRIEF;
+  chain.before = (path) => {
+    if (path === '/v1/submit_tx' && away) throw new Error('the gateway is away');
+  };
+  chain.after = () => void (away = chain.height < began + 3);
+  await start().watch(1);
+  for (const { mandateId } of [ada, bob]) {
+    expect(collections(mandateId)).toHaveLength(1);
+    expect((collections(mandateId)[0] as number) - began).toBeLessThan(10);
+  }
+});
+
+test('a collection is replaced once, however many runs it takes until a block has the replacement', async () => {
+  const [ada, bob] = [await customer('ada'), await customer('bob')];
+  for (const mandate of chain.mandates.values()) Object.assign(mandate, { period: 10_000, expiresAt: 50_000 });
+  await start().add('ada', ada.mandateId, '20000');
+  await start().add('bob', bob.mandateId, '20000');
+  chain.holds = 30;
+  patience = BRIEF;
+  const sent = new Set<string>();
+  const { fetch } = chain;
+  gateway = new GatewayClient({
+    baseUrl: 'http://127.0.0.1:1', chainId: CHAIN_ID, readRetries: 0,
+    fetch: (url, init) => {
+      if (url.endsWith('/v1/submit_tx')) {
+        chain.balances.set(ada.account.address, 5n);
+        sent.add(String(init.body));
+      }
+      return fetch(url, init);
+    },
+  });
+  let runs = 1;
+  for (; !(await start().collectDue()); runs += 1) chain.block(4);
+  expect(runs).toBeGreaterThan(4);
+  expect(sent.size).toBe(3); // ada's collection, its one replacement, and bob's collection
+  expect(collections(bob.mandateId)).toHaveLength(1);
+  expect(chain.balance(spare.address)).toBe(1n);
+});
+
+test('each payment keeps its amount', async () => {
+  const ada = await customer('ada');
+  const order = await start().add('ada', ada.mandateId, '20000');
+  await start().collectDue();
+  const [name] = [...store.items.keys()].filter((one) => one.startsWith('order:'));
+  store.setItem(name as string, JSON.stringify({ ...orderOf('ada'), amount: '30000' }));
+  chain.block(PERIOD);
+  await start().collectDue();
+  expect((await start().list())[0]).toMatch(/^ada: paid 50000, owes 0/);
+  expect(order.amount).toBe('20000');
+});
+
+test('a customer whose mandate has ended signs a new one, and what was owed under the first stays on the list', async () => {
+  const ada = await customer('ada', { term: PERIOD, balance: 10n });
+  await start().add('ada', ada.mandateId, '20000');
+  await start().collectDue();
+  chain.balances.set(ada.account.address, 1_000_000n);
+  const sign = (name: string): Promise<string> => send(ada.account, name, (slot) => buildMandateCreate(CHAIN_ID, { ...slot, payee: shop.address, capPerPeriod: '20000', periodBlocks: PERIOD, termBlocks: PERIOD }));
+  await expect(start().add('ada', await sign('too early'), '20000')).rejects.toThrow('already');
+  chain.block(PERIOD);
+  await start().add('ada', await sign('second'), '20000');
+  await start().collectDue();
+  const list = (await start().list()).filter((line) => line.startsWith('ada'));
+  expect(list[0]).toMatch(/^ada: paid 0, owes 20000, mandate expired/);
+  expect(list[1]).toMatch(/^ada: paid 20000, owes 0, mandate active/);
+});
+
+test('watch goes on when the gateway cannot be reached for a while', async () => {
+  const ada = await customer('ada');
+  await start().add('ada', ada.mandateId, '20000');
+  blocksCome();
+  let reads = 0;
+  chain.before = (path) => {
+    if (path.startsWith('/v1/mandates/') && (reads += 1) < 5) throw new Error('the gateway is away');
+  };
+  await start().watch(1);
+  expect(paidPeriods('ada')[0]).toBe(1);
+  expect(said.some((line) => line.startsWith('the gateway did not answer'))).toBe(true);
+});
+
+test('watch for one customer collects from all, and ends with the period of that one', async () => {
+  const [ada, bob] = [await customer('ada', { term: 90_000 }), await customer('bob')];
+  (chain.mandates.get(ada.mandateId) as { period: number }).period = 10_000;
+  await start().add('ada', ada.mandateId, '20000');
+  await start().add('bob', bob.mandateId, '20000');
+  blocksCome(100);
+  await start().watch(2, 'bob');
+  expect([paidPeriods('ada'), paidPeriods('bob')]).toEqual([[1], [1, 2]]);
+  await expect(start().watch(2, 'eve')).rejects.toThrow('no customer eve');
+});
+
+/** Leave ada's collection of period 2 behind, sent in the block in which her mandate is cancelled, with only the sender knowing of it. */
+async function leftBehind(): Promise<string> {
+  const ada = await customer('ada');
+  await start().add('ada', ada.mandateId, '20000');
+  await start().collectDue();
+  beforePeriod2('ada');
+  await killedAtSubmit();
+  cancelledAt(ada.mandateId, chain.height);
+  await start().list();
+  return ada.mandateId;
+}
+
+test('watch asks for what an earlier run left before anything else, also when no mandate is in effect any more', async () => {
+  await leftBehind();
+  blocksCome(20);
+  await start().watch(1);
+  expect(paidPeriods('ada')).toEqual([1, 2]);
+});
+
+test('what the sender still has in doubt is found by its name, also when the order does not say that it was sent', async () => {
+  const mandateId = await leftBehind();
+  const { sent, ...order } = orderOf('ada');
+  expect(sent).toEqual({ period: 2, amount: '20000' });
+  store.setItem(`order:${mandateId}`, JSON.stringify(order));
+  expect(await start().collectDue()).toBe(true);
+  expect(paidPeriods('ada')).toEqual([1, 2]);
+});
+
+test('a collection that the node still holds after its mandate has ended is replaced at once', async () => {
+  chain.holds = 1_000;
+  const ada = await customer('ada');
+  await start().add('ada', ada.mandateId, '20000');
+  chain.auto = false;
+  await killedAtSubmit();
+  cancelledAt(ada.mandateId, chain.height + 1);
+  chain.block();
+  patience = BRIEF;
+  expect(await start().collectDue()).toBe(false);
+  const outcome = await senderFor(shop).resume(`collect ${ada.mandateId} period 1 try 1`);
+  expect(outcome.toJSON()).toMatchObject({ outcome: 'unknown', reason: 'duplicate_slot', txIds: [expect.any(String), expect.any(String)] });
 });
