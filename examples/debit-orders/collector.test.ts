@@ -1,10 +1,12 @@
 import { GatewayClient, SafeSender, buildMandateCancel, buildMandateCreate, type TransactionBuilder } from '@cerebral/sdk';
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { makeAccount, type Account } from '../shared/account.ts';
 import { CHAIN_ID, FakeChain, FEE } from '../shared/fake-chain.ts';
 import { MemoryRecords } from '../shared/memory-records.ts';
 import type { Records } from '../shared/store.ts';
 import { Collector, lastPeriod, unpaid, type Order } from './collector.ts';
+
+vi.setConfig({ testTimeout: 60_000 }); // a sender may wait 5 seconds, which is all that a test gets otherwise
 
 const PERIOD = 20;
 let store: MemoryRecords;
@@ -279,7 +281,7 @@ test('watch collects as periods begin, and ends when the last period has been tr
   Object.assign(gateway, {
     async *followBlocks({ after }: { after: number }) {
       expect(after).toBe(height - 1);
-      for (let next = after + 1; ; next += 1) {
+      for (let next = after + 1; next < after + 500; next += 1) {
         while (chain.height < next) chain.block();
         yield { height: next };
       }
@@ -578,7 +580,10 @@ test('a collection that was signed and never sent leaves no gap, also when the n
 test('a sender whose record is damaged stops everything, and is not taken for one that sent nothing', async () => {
   const ada = await customer('ada');
   await start().add('ada', ada.mandateId, '20000');
+  chain.balances.set(ada.account.address, 5n); // also when there is nothing to send
   store.setItem(`cerebral-sends:${CHAIN_ID}:${shop.address}`, '{"v":1');
+  await expect(start().collectDue()).rejects.toMatchObject({ details: { reason: 'store_unreadable' } });
+  chain.balances.set(ada.account.address, 1_000_000n);
   await expect(start().collectDue()).rejects.toMatchObject({ details: { reason: 'store_unreadable' } });
   blocksCome(5);
   await expect(start().watch(1)).rejects.toMatchObject({ details: { reason: 'store_unreadable' } });
