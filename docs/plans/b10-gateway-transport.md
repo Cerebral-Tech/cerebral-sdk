@@ -106,7 +106,7 @@ What stands for each part, in Chromium 145:
 | Part | Evidence |
 |---|---|
 | The locks | `scripts/tabs-check.ts` runs the sender in two tabs, for one name and for two, and closes a tab in the middle of a call. Of 900 names in 600 rounds each was paid once. Without the locks 21 of 90 were paid twice |
-| The number in the database | Those rounds say nothing of it: without it no name was paid twice either, since a read of an old record is rare. The same script counts in the store in two tabs, one step for each lock, through `src/tabs.ts` itself. In three runs of 50,000 steps 2, 10 and 34 were lost without the number. With it none was lost, and a tab read an old value 3 times, never and 57 times, and waited each time |
+| The number in the database | Those rounds say nothing of it: without it no name was paid twice either, since a read of an old record is rare. The same script counts in the store in two tabs, one step for each lock, through `src/tabs.ts` itself. In four runs of 50,000 steps 2, 10, 34 and 36 were lost without the number. With it none was lost, and a tab read an old value 3 times, never, 57 and 20 times, and waited each time |
 
 No other browser was tested.
 
@@ -280,7 +280,7 @@ Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `Cer
 
 ## Faults planted
 
-The code was tried with 119 faults, one at a time, and the tests catch each. The groups below the next table hold 73 of them. The other 46 are of a store that is lost, of how a call ends and of the database.
+The code was tried with 125 faults, one at a time, and the tests catch each. The groups below the next table hold 73 of them. The other 52 are of a store that is lost, of how a call ends and of the database.
 
 | New group | Faults |
 |---|---|
@@ -294,6 +294,8 @@ The code was tried with 119 faults, one at a time, and the tests catch each. The
 One passed at first, a name that is lost while its call waits to sign, and got a test. Another showed that the chain was read once more than anything goes by, so that code went.
 
 The fifth review found three ways to a second payment of a name that a recovery still knew. With the code as it was then, 700 random runs find them: a corrected payment after a refusal 24 times, a new signature after one that never left 6 times, and a second attempt after `cannotCommit` once, or 8 times with those that the old record held as unknown.
+
+The sixth review found that an app which is ended before it has read the history pays an order again at its next start. With the code as it was then, 44 of 300 random runs that lose their store pay an order twice.
 
 Two faults in the running program are caught by the live check against a devnet: a `settle` that ends after its first round, with a reason and without. An earlier form of that check went on with every unknown payment, and passed with both.
 
