@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Test the package against a devnet of cerebral-node on this machine: build
-# it, start a devnet, run scripts/devnet-check.ts and stop the devnet again.
+# it, start a devnet, run scripts/devnet-check.ts and scripts/gateway-check.ts
+# and stop the devnet again.
 #
-# Usage: scripts/devnet-test.sh <cerebral-node checkout>
+# Usage: scripts/devnet-test.sh <cerebral-node checkout> [<script> [<argument>...]]
+#
+# With a script it runs that one alone, with the gateway's address, the
+# devnet's genesis.bin and the arguments.
 #
 # The devnet is that of the checkout's scripts/devnet.sh, which builds the
 # node's programs with cargo, or takes them from the folder that DEVNET_BIN
@@ -17,12 +21,13 @@
 set -euo pipefail
 unset CDPATH # it leads cd to other folders
 
-if [[ $# -ne 1 || ! -f "$1/scripts/devnet.sh" ]]; then
-  sed -n '5s/^# //p' "${BASH_SOURCE[0]}" >&2
+if [[ $# -lt 1 || ! -f "$1/scripts/devnet.sh" ]]; then
+  sed -n '6s/^# //p' "${BASH_SOURCE[0]}" >&2
   exit 2
 fi
 devnet="$(cd "$1" && pwd)/scripts/devnet.sh"
 sdk="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+shift
 export DEVNET_PORT="${DEVNET_PORT:-28080}" DEVNET_DIR
 DEVNET_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cerebral-devnet.XXXXXX")"
 
@@ -46,4 +51,10 @@ trap 'finish 130' INT QUIT TERM HUP
 
 npm --prefix "$sdk" run --silent build
 bash "$devnet" up
-node "$sdk/scripts/devnet-check.ts" "http://127.0.0.1:$((DEVNET_PORT + 10))" "$DEVNET_DIR/genesis.bin"
+on=("http://127.0.0.1:$((DEVNET_PORT + 10))" "$DEVNET_DIR/genesis.bin")
+if [[ $# -gt 0 ]]; then
+  node "$1" "${on[@]}" "${@:2}"
+else
+  node "$sdk/scripts/devnet-check.ts" "${on[@]}"
+  node "$sdk/scripts/gateway-check.ts" "${on[@]}"
+fi
