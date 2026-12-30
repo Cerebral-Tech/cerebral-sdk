@@ -49,7 +49,7 @@ export function gatewayFetch(respond: (asked: Asked) => GatewayResponse | Promis
 }
 
 /** An answer whose body streams `chunks`, then ends, or stays open until it is cancelled. */
-export function streamed(chunks: Array<string | Uint8Array>, open = false): GatewayResponse & { cancelled: () => boolean } {
+export function streamed(chunks: Array<string | Uint8Array | (() => Promise<string>)>, open = false): GatewayResponse & { cancelled: () => boolean } {
   let cancelled = false;
   let release: () => void = () => undefined;
   const parts = [...chunks];
@@ -59,7 +59,8 @@ export function streamed(chunks: Array<string | Uint8Array>, open = false): Gate
     body: {
       getReader: () => ({
         read: async () => {
-          const next = parts.shift();
+          const part = parts.shift();
+          const next = typeof part === 'function' ? await part() : part;
           if (next !== undefined) return { done: false, value: typeof next === 'string' ? new TextEncoder().encode(next) : next };
           if (open && !cancelled) await new Promise<void>((done) => (release = done));
           return { done: true, value: undefined };
@@ -214,6 +215,13 @@ export class FakeNetwork {
     const found = this.chain.get(id);
     if (!found || found.height > this.stuck[node]) return refusal(404, 'tx_not_found');
     const { tx } = found.signed;
+    if (tx.body.type === 'MandateCreate') {
+      const { payee, capPerPeriod, periodBlocks, termBlocks, reference } = tx.body;
+      return answer(200, {
+        id, kind: 'mandate_create', signer: tx.signer, nonce: Number(tx.nonce), reference, fee: '0', height: found.height, position: 0, linked: null,
+        fields: { payee, cap_per_period: String(capPerPeriod), period_blocks: Number(periodBlocks), term_blocks: Number(termBlocks) },
+      });
+    }
     const said = tx.body as { to: string; amount: bigint; reference: string };
     return answer(200, {
       id, kind: 'instant_payment', signer: tx.signer, nonce: Number(tx.nonce), fields: { to: said.to, amount: String(said.amount) },

@@ -4,6 +4,8 @@ import { GatewayClient, type ChainBlock, type FollowOptions, type GatewayRespons
 import { answer, CHAIN, gatewayFetch, refusal, streamed } from './gateway-helpers.js';
 
 const hashOf = (height: number, fork = ''): string => `${fork}${height}`.padStart(64, fork ? 'f' : '0');
+/** Text that a stream brings a moment after it has opened, made only then. */
+const later = (text: () => string) => async (): Promise<string> => (await new Promise((done) => setTimeout(done, 15)), text());
 const txOf = (height: number, position: number): string => `${height}${position}`.padStart(64, 'e');
 const settled = (height: number) => ({
   type: 'payment_settled', height, payment_id: hashOf(height), sender: `00${hashOf(1)}`, receiver: `00${hashOf(2)}`, amount: '5',
@@ -46,7 +48,7 @@ function chain(head: number, streams: Array<(at: { head: number }) => GatewayRes
     const height = Number(path.split('/').at(-1));
     return height <= Math.max(at.head, named) ? answer(200, block(height)) : refusal(404, 'block_not_found');
   });
-  const gateway = new GatewayClient({ baseUrl: 'https://gateway.example', fetch, retryBaseMs: 1, readRetries: 0 });
+  const gateway = new GatewayClient({ baseUrl: 'https://gateway.example', fetch, retryBaseMs: 1, readRetries: 0, requestsPerSecond: 100_000 });
   return { gateway, at, paths: () => asked.map(({ url }) => new URL(url).pathname) };
 }
 
@@ -135,6 +137,85 @@ describe('the events of one connection', () => {
     };
     expect((await failure(all())).code).toBe(CerebralErrorCode.Timeout);
     expect(connection.cancelled()).toBe(true);
+  });
+});
+
+describe('what following costs', () => {
+  const withParent = (height: number, parent = hashOf(height - 1)): string => run(height).replace('"type":"block",', `"type":"block","parent":"${parent}",`);
+
+  it('reads nothing for a block whose event names its parent, and gives it as a read does', async () => {
+    const [read] = await follow(chain(8, []).gateway, 1, { after: 7 });
+    const { gateway, paths } = chain(7, [() => streamed([later(() => withParent(8) + withParent(9))], true)]);
+    const blocks = await follow(gateway, 2, { after: 7 });
+    expect([blocks[0], heights(blocks)]).toEqual([read, [8, 9]]);
+    expect(paths()).toEqual(['/v1/chain/status', '/v1/events', '/v1/chain/status']);
+  });
+
+  it('holds a streamed parent to the block before, and reads what a stream leaves out', async () => {
+    const wrong = chain(7, [() => streamed([later(() => withParent(8, hashOf(7, 'a')))], true)]);
+    expect((await failure(follow(wrong.gateway, 1, { after: 7, afterHash: hashOf(7) }))).details?.reason).toBe('parent_mismatch');
+    const gap = chain(7, [() => streamed([later(() => withParent(10))], true)]);
+    expect(heights(await follow(gap.gateway, 3, { after: 7 }))).toEqual([8, 9, 10]);
+    expect(gap.paths().slice(3)).toEqual(['/v1/blocks/8', '/v1/blocks/9']);
+  });
+
+  it('reads a block whose events do not fit together', async () => {
+    const good = withParent(8);
+    for (const events of [
+      good.replaceAll('"height":8,"position"', '"height":9,"position"'), good.replace('"position":1', '"position":0'), good.replace('"height":8,"payment_id"', '"height":7,"payment_id"'),
+      good.replace(/event: tx[^]*?\n\n/, '') + withParent(9), good.replace('"tx_count":2', '"tx_count":9000000'),
+    ]) {
+      expect(events).not.toBe(good);
+      const { gateway, paths } = chain(7, [() => streamed([later(() => events), later(() => withParent(9))], true)]);
+      expect(heights(await follow(gateway, 1, { after: 7 }))).toEqual([8]);
+      expect(paths()).toContain('/v1/blocks/8');
+    }
+  });
+
+  it('takes at most half of what one address may ask, and less while others ask', async () => {
+    const at: number[] = [];
+    const { fetch } = gatewayFetch(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path.startsWith('/v1/blocks/')) at.push(Date.now());
+      if (path === '/v1/events') return answer(200, '');
+      if (path.startsWith('/v1/accounts/')) return refusal(400, 'bad_account_hex');
+      return path === '/v1/chain/status'
+        ? answer(200, { protocol_version: 5, chain_id: CHAIN, height: 99, head_hash: hashOf(9), root_hash: hashOf(9), mempool_size: 0, fee_refusals: 0 })
+        : answer(200, block(Number(path.split('/').at(-1))));
+    });
+    // Another client of the same gateway, as the sender has.
+    const options = { baseUrl: 'https://paced.example', fetch, readRetries: 0, requestsPerSecond: 40 };
+    const [follower, sender] = [new GatewayClient(options), new GatewayClient(options)];
+    const from = Date.now();
+    await follow(follower, 41, { after: 0 });
+    expect(Date.now() - from).toBeGreaterThanOrEqual(1900);
+    const quiet = Math.max(...at.map((time) => at.filter((other) => other >= time && other < time + 950).length));
+    expect(quiet).toBeLessThanOrEqual(20);
+    // The sender asks nearly all that is left.
+    at.length = 0;
+    let asking = true;
+    const busy = (async () => {
+      while (asking) {
+        await sender.getAccount(`00${hashOf(1)}`).catch(() => undefined);
+        await new Promise((done) => setTimeout(done, 24));
+      }
+    })();
+    await new Promise((done) => setTimeout(done, 1000));
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 2000);
+    await follow(follower, 99, { after: 0, signal: stop.signal });
+    asking = false;
+    await busy;
+    expect(at.length).toBeGreaterThan(0); // it is slow and does not stand still
+    expect(at.length).toBeLessThan(15);
+  });
+
+  it('refuses a hash with no height, and takes one in capitals', async () => {
+    expect((await failure(follow(chain(3, []).gateway, 1, { afterHash: hashOf(2) }))).code).toBe(CerebralErrorCode.InvalidArgument);
+    expect((await failure(follow(chain(3, []).gateway, 1, { after: 2, afterHash: 'xyz' }))).code).toBe(CerebralErrorCode.InvalidArgument);
+    const upper = hashOf(2, 'ab').toUpperCase();
+    const { gateway } = chain(3, [], (path) => (path === '/v1/blocks/3' ? answer(200, { ...block(3), parent: hashOf(2, 'ab') }) : undefined));
+    expect(heights(await follow(gateway, 1, { after: 2, afterHash: upper }))).toEqual([3]);
   });
 });
 
