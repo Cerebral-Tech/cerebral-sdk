@@ -36,6 +36,9 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
 - `SafeSender`, which pays through a gateway and never twice, with its
   `SendOutcome` of five cases and the count `send`. It gives a payment without a
   reference a random one. Tabs of a browser may share its store.
+- `@cerebral/sdk/devnet`, a second entry for an app's tests in Node: `startDevnet`
+  and `withDevnet` start a devnet of cerebral-node, give its gateway, a client and
+  funded accounts, and stop it. The main entry takes in nothing of it.
 
 ### Changed
 
