@@ -28,6 +28,9 @@ export class FakeChain {
   readonly mandates = new Map<string, FakeMandate>();
   readonly committed = new Map<string, { signed: SignedTx; height: number }>();
   readonly pool = new Map<string, SignedTx>();
+  /** For how many blocks a node holds what no block takes. A real one holds it for about five minutes. */
+  holds = 0;
+  readonly #since = new Map<string, number>();
   /** Called before each request. What it throws is a connection that broke before the request arrived. */
   before: (path: string) => void = () => undefined;
   /** Called after each request. What it throws is an answer that was lost. */
@@ -49,13 +52,15 @@ export class FakeChain {
     return [...this.committed.values()].filter(({ signed }) => signed.tx.signer === account).map(({ signed }) => signed);
   }
 
-  /** Make a block of what waits. What no block can take is dropped, as the node does. */
+  /** Make a block of what waits. What no block can take is dropped after `holds` blocks. */
   block(blocks = 1): void {
     for (let i = 0; i < blocks; i += 1) {
       this.height += 1;
       for (const [id, signed] of this.pool) {
+        const refused = this.#refusal(signed, true) !== undefined;
+        if (refused && this.height - (this.#since.get(id) ?? 0) <= this.holds) continue;
         this.pool.delete(id);
-        if (this.#refusal(signed, true) === undefined) this.#apply(id, signed);
+        if (!refused) this.#apply(id, signed);
       }
     }
   }
@@ -117,6 +122,7 @@ export class FakeChain {
     const reason = this.#refusal(signed, false) ?? (slot ? 'duplicate_slot' : undefined);
     if (reason !== undefined) return [400, { reason, detail: reason }];
     this.pool.set(id, signed);
+    this.#since.set(id, this.height);
     if (this.auto) this.block();
     return [202, { status: 'accepted', mempool_size: this.pool.size }];
   }

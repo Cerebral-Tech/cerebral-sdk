@@ -25,17 +25,23 @@ export interface Account {
   signer: TransactionSigner;
 }
 
+/** The account of that name in the store, whose key is made when there is none. */
+export function makeAccount(store: Records, name: string): Account {
+  if (store.getItem(`key:${name}`) === null) {
+    store.setItem(`key:${name}`, generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
+  }
+  return accountOf(store, name);
+}
+
 /**
- * The account of that name, whose key is made at first use and kept in the store.
+ * The account of that name, by the key that the store holds. It never makes one:
+ * after a loss of the file a new key would pass for the old account.
  * FOR A TEST NETWORK ONLY. In a real app the enclave of the device holds the key
  * and signs, and a `CerebralClient` is the signer.
  */
 export function accountOf(store: Records, name: string): Account {
-  let pem = store.getItem(`key:${name}`);
-  if (pem === null) {
-    pem = generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
-    store.setItem(`key:${name}`, pem);
-  }
+  const pem = store.getItem(`key:${name}`);
+  if (pem === null) throw new Error('These records hold no account. Run start for a new one. If there was one, its file is lost or was emptied: put it back first.');
   const key = createPrivateKey(pem);
   const address = `00${createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex')}`;
   const signer: TransactionSigner = {
