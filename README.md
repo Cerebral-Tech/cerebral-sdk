@@ -483,6 +483,7 @@ outcome.match({
   unknown: ({ reason }) => show(`pending ${reason ?? ''}`), // it may still be paid: call resume, and pay in no other way
   refused: ({ reason }) => show(`this payment is not possible: ${reason}`),
   cannotCommit: () => show('not paid, and it can be asked for again'),
+  replaced: ({ paid }) => show(`not paid: a ${paid.type} was made in its place`), // deliver nothing
 });
 ```
 
@@ -491,10 +492,11 @@ case (`OutcomeCases`). Leaving one out does not compile.
 
 | Case | What it means | What to do |
 | --- | --- | --- |
-| `committed` (`CommittedPayment`) | A block holds it. Final | Nothing |
+| `committed` (`CommittedPayment`) | A block holds the payment as the name was first asked to make it. Final | Deliver |
 | `unknown` (`UnknownPayment`) | It may be paid now or later | Show it as pending, with its `reason`, and call `resume` |
 | `refused` (`RefusedPayment`) | No node of the network can ever take it as it is, for example an amount of zero or a payment to oneself | Call `replace` with a payment that is possible |
 | `cannotCommit` (`SentPayment`) | Another transaction used its nonce, and no copy is on the chain | Call `send` with the same name, which signs it at a new nonce |
+| `replaced` (`ReplacedPayment`) | A block holds what you signed with `replace`, and `paid` says what that was. The payment itself can no longer be made | Deliver nothing for the name. To pay after all, use a new name |
 
 What depends on the state of a node, such as `insufficient_balance` or a limit of
 a mandate, is `unknown` with that `reason`. One node judged by what it knew then,
@@ -503,8 +505,16 @@ is mended call `resume`.
 
 A payment that stays `unknown` has one way out: `replace` it, at the same nonce, by
 one that goes through, such as a small one to an account of your own. Then wait
-until one of the two is in a block. Until then the first may still be paid, so do
-not tell the customer that it failed, and do not take the money in another way.
+until one of the two is in a block, which gives `replaced` or `committed`. Until
+then the first may still be paid, so do not tell the customer that it failed, and
+do not take the money in another way.
+
+- The replacement needs balance too, for its amount and its fee. If the account
+  holds less than that, fund it first. Then `resume` may already be enough.
+- A payment waits for the one at the nonce before it. If that one is `unknown`,
+  `resume` it or `replace` it. If nothing is left at that nonce, because the
+  payment was `refused` or was stored and never sent, then `send` that name again
+  or make any new payment: it takes the free nonce, and the ones behind it go on.
 
 When the app starts, go on with what was sent and is in doubt. An order for which
 you have no outcome at all may have been stored and not sent: call `send` for it
@@ -525,24 +535,38 @@ for (const name of await sender.unfinished()) {
   sent later by itself either.
 - The builder (`TransactionBuilder`) may make any kind of transaction, for the
   account and the nonce it is given.
+- One transaction belongs to one name. Two orders of one amount to one receiver
+  would be the same transaction, so an instant payment or a refund that you give no
+  `reference` gets a random one. A kind that takes none is signed at the next nonce
+  when another name has that very transaction. A payment that is signed again keeps
+  its reference.
+- The same payment means the same kind, receiver, amount and reference, and for a
+  mandate the same terms. What `replace` signs is `replaced` when any of them differs.
+- Once a payment may have left, `replace` answers `unknown` with the reason when the
+  store fails or a person does not approve (`not_signed`).
 - `replace` signs another transaction at the same nonce. Only one of the two can
   commit, and it may be the first: `txId` says which. While a node holds the first
   it refuses the second as `duplicate_slot`, and it drops the first after some minutes.
-- Each payment of an account waits for the one at the nonce before it. When one is
-  `unknown` for long, resume it or `replace` it, or those after it stay pending.
-  One that was `refused` leaves its nonce to the next payment you make.
-- The gateway must be one node, or always lead you to the same one. An address
-  that leads each request to another node at random is not supported. The proof
-  that a payment cannot commit takes two answers of one node: that the nonce is
-  used, and that it knows none of the payments. From two nodes, one of them
-  behind, the two answers prove nothing, and the payment could be made twice.
-- One account needs one store (`SendStore`), used by one running app at a time.
-  Two browser tabs over one `localStorage` can each lose what the other wrote.
 - A store that is lost takes the payments in doubt with it. Read the account's
   history before you pay any of them again.
 - The payment can stay `unknown` for some minutes, although nothing is wrong.
 - `SafeSenderOptions` and `SendOptions` set how long a call waits. A `signer` is
   anything with the `sign` of a `CerebralClient` (`TransactionSigner`).
+
+That no payment is made twice rests on three things which the SDK cannot check:
+
+- **The gateway is one honest node, and always the same one.** This is a promise of
+  the gateway's operator. An address that leads each request to another node at
+  random is not supported. The proof that a payment cannot commit takes two answers
+  of one node: that the nonce is used, and that it knows none of the copies. From two
+  nodes, one of them behind, the two answers prove nothing. An app that cannot rely
+  on that promise shows `cannotCommit` to a person before it pays again.
+- **The store keeps what it has read back.** `SendStore` is `localStorage`,
+  `AsyncStorage` or your own. One that can lose a confirmed write, for example in a
+  power cut, can forget that a payment was sent.
+- **One running app uses the store at a time.** Browser tabs are the exception: where
+  the browser has `navigator.locks`, they wait for each other. Where it has none, and
+  for two programs over one store, each can lose what the other wrote.
 
 Bytes that another program signed and keeps go through
 `gateway.submitTransaction(raw)`, whose `SubmitAnswer` speaks of that one copy
@@ -557,16 +581,30 @@ for await (const block of gateway.followBlocks({ after: lastHeight, afterHash: l
 ```
 
 `followBlocks` gives each block after a height once and in order (`ChainBlock`).
-It reads what the app missed, and then each new block as the stream says that
-there is one. A block that does not follow the one before it ends the loop with
+It reads what the app missed, and then takes each new block from the stream. A block that does not follow the one before it ends the loop with
 an error. Store the height and the hash with the work that the block led to, and
 pass the last ones as `after` and `afterHash` at the next start. `FollowOptions`
 takes `onTrouble`, which hears of each fault it goes on through, also when the
 chain is below the height you saw (`node_behind`). `streamEvents` gives the events
 of one connection as they come, with `StreamOptions`.
 
-React Native's own `fetch` gives no body that streams. There `followBlocks`
-reads by height every 2 seconds, or streams when you pass a `fetch` that does.
+What following costs:
+
+- A new block costs no request where the gateway names a block's parent in the
+  stream, and one request where it does not.
+- A block that the app missed costs one request. A gateway takes 10 requests a second
+  from one address, and following keeps to half of them, over all the clients of that
+  gateway in the app. So it catches up by at most 5 blocks a second: a day of blocks
+  that come each second takes about 5 hours. For a longer absence, read what you
+  need from `getAccountHistory` and start at the present height.
+- Following gives way to the app's other requests, such as the lookups of a payment.
+  While those are many it slows down to one request a second. Another app or device
+  behind the same address is not seen. Set `requestsPerSecond` where a gateway takes
+  another number.
+
+React Native's own `fetch` gives no body that streams. There `followBlocks` asks
+for the height every 2 seconds and reads each block, or streams when you pass a
+`fetch` that does.
 
 ### What a gateway can lie about
 

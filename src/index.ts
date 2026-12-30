@@ -143,6 +143,7 @@ export type {
   CommittedPayment,
   OutcomeCases,
   RefusedPayment,
+  ReplacedPayment,
   SafeSenderOptions,
   SendOptions,
   SendOutcome,

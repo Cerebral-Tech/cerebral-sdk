@@ -363,7 +363,7 @@ describe('what the second review found', () => {
     await sender.send('order A', pay(5));
     const [[name, good]] = [...store.kept] as [[string, string]];
     const { raw } = JSON.parse(good).payments[0].copies[0];
-    store.kept.set(name, good.replace(raw, raw.replace(/..$/, '00')));
+    store.kept.set(name, good.replace(raw, `${raw.slice(0, -8)}ffffffff`));
     const submits = network.submits().length;
     expect(read(await start().resume('order A'))).toMatchObject({ is: 'unknown', reason: 'store_unreadable' });
     network.commit();
@@ -574,7 +574,7 @@ describe('a restart or a fault at each step', () => {
       const { network, start } = setup();
       const error = await failure(start({ store: { getItem: () => null, setItem } }).send('order 1', pay(5)));
       expect(error.details?.reason).toBe('not_stored');
-      expect(error.message).toContain('Nothing was sent');
+      expect(error.message).toContain('has sent nothing');
       expect(network.submits()).toEqual([]);
     }
   });
@@ -745,8 +745,8 @@ describe('a refusal', () => {
     commitAtOnce(network);
     expect(read(await start().send('order 2', pay(5)))).toMatchObject({ is: 'committed', nonce: 0 });
     // The way on from a refusal is another transaction for the same name.
-    expect(read(await start().replace('order 1', pay(7)))).toMatchObject({ is: 'committed', nonce: 1 });
-    expect(read(await start().resume('order 1'))).toMatchObject({ is: 'committed', nonce: 1 });
+    expect(read(await start().replace('order 1', pay(7)))).toMatchObject({ is: 'replaced', nonce: 1, paid: { amount: 7n } });
+    expect(read(await start().resume('order 1'))).toMatchObject({ is: 'replaced', nonce: 1 });
     expect(paid(network)).toEqual(['5', '7']);
   });
 
@@ -754,8 +754,8 @@ describe('a refusal', () => {
     const { network, sender, start } = setup();
     await sender.send('order 1', nothing);
     commitAtOnce(network);
-    expect(read(await start().replace('order 1', pay(7)))).toMatchObject({ is: 'committed', nonce: 0 });
-    expect(read(await start().resume('order 1')).is).toBe('committed');
+    expect(read(await start().replace('order 1', pay(7)))).toMatchObject({ is: 'replaced', nonce: 0 });
+    expect(read(await start().resume('order 1')).is).toBe('replaced');
   });
 
   it('of a replacement leaves the first copy in doubt, and goes on sending it', async () => {
@@ -786,7 +786,7 @@ describe('a refusal', () => {
     const waiting = read(await start().send('order 2', pay(5)));
     expect(waiting).toMatchObject({ is: 'unknown', nonce: 1 }); // behind the first
     network.after = () => network.commit();
-    expect(read(await start().replace('order 1', pay(1)))).toMatchObject({ is: 'committed', nonce: 0 });
+    expect(read(await start().replace('order 1', pay(1)))).toMatchObject({ is: 'replaced', nonce: 0 });
     expect(read(await start().resume('order 2')).is).toBe('committed');
     expect(paid(network)).toEqual(['1', '5']);
   });
@@ -912,7 +912,7 @@ describe('the rules that keep a payment from being made twice', () => {
         fail = true;
       },
     };
-    expect((await failure(start({ store: flaky }).replace('order 1', pay(6)))).details?.reason).toBe('not_stored');
+    expect(read(await start({ store: flaky }).replace('order 1', pay(6)))).toMatchObject({ is: 'unknown', reason: 'not_stored' });
     commitAtOnce(network);
     expect(read(await start().resume('order 1'))).toMatchObject({ is: 'committed', txId: first.txIds[0] });
   });
@@ -967,21 +967,19 @@ describe('the rules that keep a payment from being made twice', () => {
     expect([signer.signed.length, paid(network)]).toEqual([2, ['5']]);
   });
 
-  it('R4: a nonce that something else used is over for every payment that was signed at it', async () => {
-    const { network, store, start } = setup();
-    // The first was signed and never sent, so the second took its nonce.
-    let writes = 0;
-    const dies = { getItem: store.getItem, setItem: (name: string, value: string) => { if (++writes > 1) throw new Error('disk'); store.setItem(name, value); } };
-    await start({ store: dies }).send('order 1', pay(5));
+  it('R4: one that was never sent and whose nonce something else used is signed again, and not sent as it is', async () => {
+    const { network, store, signer, start } = setup();
+    await start({ store: failsAfter(store, 1) }).send('order 1', pay(5));
     network.submitWay = () => 'lost_before';
     expect(read(await start().send('order 2', pay(6)))).toMatchObject({ is: 'unknown', nonce: 0 });
     network.nonces.set(payer.address, 1);
     network.submitWay = () => 'pass';
     expect(read(await start().resume('order 2')).is).toBe('cannotCommit');
+    expect((await failure(start().resume('order 1'))).details?.reason).toBe('not_sent');
     network.after = () => network.commit();
-    expect(read(await start().resume('order 1')).is).toBe('cannotCommit');
     expect(read(await start().send('order 1', pay(5)))).toMatchObject({ is: 'committed', nonce: 1 });
     expect(read(await start().send('order 2', pay(6)))).toMatchObject({ is: 'committed', nonce: 2 });
+    expect(signer.signed).toHaveLength(4);
   });
 
   it('R4: a payment that cannot commit can be replaced by another, once that is proven again', async () => {
@@ -997,34 +995,7 @@ describe('the rules that keep a payment from being made twice', () => {
     expect(signer.signed).toHaveLength(1);
     network.stuck[0] = Infinity;
     commitAtOnce(network);
-    expect(read(await start().replace('order 1', pay(6)))).toMatchObject({ is: 'committed', nonce: 1 });
-  });
-
-  it('R4: another payment of ours that used the nonce shows at once, and both end', async () => {
-    const { network, store, start } = setup();
-    let writes = 0;
-    const dies = { getItem: store.getItem, setItem: (name: string, value: string) => { if (++writes > 1) throw new Error('disk'); store.setItem(name, value); } };
-    await start({ store: dies }).send('order 1', pay(5)); // signed and never sent
-    network.submitWay = () => 'lost_after';
-    expect(read(await start().send('order 2', pay(6)))).toMatchObject({ is: 'unknown', nonce: 0 });
-    network.commit();
-    expect(read(await start({ settleMs: 60_000 }).send('order 1', pay(5))).is).toBe('cannotCommit');
-    expect(JSON.parse([...store.kept.values()][0] as string).payments.map((one: any) => typeof one.over)).toEqual(['string', 'object']);
-  });
-
-  it('R4: a payment that was seen in a block stays paid, though a node knows nothing of it any more', async () => {
-    const { network, store, start } = setup();
-    let writes = 0;
-    const dies = { getItem: store.getItem, setItem: (name: string, value: string) => { if (++writes > 1) throw new Error('disk'); store.setItem(name, value); } };
-    await start({ store: dies }).send('order 1', pay(5)); // signed and never sent
-    commitAtOnce(network);
-    expect(read(await start().send('order 2', pay(6))).is).toBe('committed');
-    // Order 1 is open again in a record that did not learn of it.
-    const [[key, text]] = [...store.kept] as [[string, string]];
-    store.kept.set(key, text.replace(',"over":"cannotCommit"', ''));
-    network.instead = ({ url }) => (url.includes('/v1/tx/') ? refusal(404, 'tx_not_found') : undefined);
-    expect(read(await start().send('order 1', pay(5))).is).toBe('cannotCommit');
-    expect(read(await start().send('order 2', pay(6))).is).toBe('committed');
+    expect(read(await start().replace('order 1', pay(6)))).toMatchObject({ is: 'replaced', nonce: 1 });
   });
 
   it('R7: a nonce whose payment could not commit is not signed at again, though the node has fallen behind', async () => {
@@ -1046,7 +1017,7 @@ describe('a replacement', () => {
     network.submitWay = () => 'pass';
     commitAtOnce(network);
     const second = read(await start().replace('order 1', pay(6)));
-    expect(second).toMatchObject({ is: 'committed', nonce: 0 });
+    expect(second).toMatchObject({ is: 'replaced', nonce: 0 });
     expect(second.txId).not.toBe(first.txIds[0]);
     expect(paid(network)).toEqual(['6']);
   });
@@ -1113,7 +1084,7 @@ describe('what an app may get wrong', () => {
     const raw: string = other.payments[0].copies[0].raw;
     const broken = [
       '', '{', 'null', '[]', good.slice(0, -1), good.replace('"v":1', '"v":2'), good.replace(raw, raw.slice(0, -2)),
-      good.replace(other.payments[0].copies[0].id, 'ab'.repeat(32)), good.replace('"nonce":0', '"nonce":1'), good.replace('"sent":true', '"sent":"yes"'), good.replace('"floor":0', '"floor":-1'), good.replace('"sent":true', '"sent":true,"refused":{}'),
+      good.replace(other.payments[0].copies[0].id, 'ab'.repeat(32)), good.replace('"nonce":0', '"nonce":1'), good.replace(/"asked":"../, '"asked":"ff'), good.replace(/"asked":"[^"]*",/, ''), good.replace('"sent":true', '"sent":"yes"'), good.replace('"floor":0', '"floor":-1'), good.replace('"sent":true', '"sent":true,"refused":{}'),
       good.replace(/]}]}$/, '],"over":{"committed":{"id":"x","height":2}}}]}'), good.replace(/]}]}$/, '],"over":"later"}]}'), good.replace(/]}]}$/, '],"over":null}]}'),
       good.replace('"payments":[', '"payments":[5,'), good.replace(payer.address, shop),
     ];
@@ -1124,10 +1095,7 @@ describe('what an app may get wrong', () => {
         expect((await failure(call())).details?.reason).toBe('store_unreadable');
       }
     }
-    store.kept.set(name, good.replace(raw, raw.replace(/..$/, '00'))); // its signature
-    const submits = network.submits().length;
-    expect((await failure(start().resume('order 1'))).details?.reason).toBe('store_unreadable');
-    expect([signer.signed.length, network.submits().length]).toEqual([1, submits]);
+    expect(signer.signed).toHaveLength(1);
     store.kept.set(name, good);
     network.commit();
     expect(read(await start().resume('order 1')).is).toBe('committed');
@@ -1198,9 +1166,13 @@ describe('random faults', () => {
   // Every payment of a name goes to an account of its own, and one more for each time the name was forgotten. So what the
   // chain holds shows by itself how often a name was paid, also for a call whose answer the app did not live to see.
   const shops = Array.from({ length: 60 }, (_, i) => wallet(100 + i).address);
-  const NAMES = ['order 1', 'order 2', 'order 3', 'nothing'];
+  const ALONE = ['order 1', 'order 2', 'order 3', 'nothing'];
+  // These pay one amount to one receiver, two by a payment and two by a mandate, which takes no reference.
+  const TWINS = ['twin 1', 'twin 2', 'debit 1', 'debit 2'];
+  const NAMES = [...ALONE, ...TWINS];
+  const both = wallet(90).address;
 
-  it('never pay a name twice, and never commit what was called over', async () => {
+  it('never pay a name twice, never commit what was called over, and settle each name by a payment of its own', async () => {
     const seen: Record<string, number> = {};
     for (let seed = 1; seed <= RUNS; seed += 1) {
       const random = generator(seed);
@@ -1211,8 +1183,13 @@ describe('random faults', () => {
       network.balances.set(payer.address, 60n);
       const other = wallet(0xa1); // a second device with the same key
       const times = new Map(NAMES.map((name) => [name, 0]));
-      const shopOf = (name: string): string => shops[NAMES.indexOf(name) * 15 + (times.get(name) as number)] as string;
+      const shopOf = (name: string): string => (TWINS.includes(name) ? both : shops[ALONE.indexOf(name) * 15 + (times.get(name) as number)]) as string;
       const over = new Map<string, string[]>(); // what was said not to commit, by name
+      const settled = new Map<string, { is: string; txId: string; asked: string }>(); // by name and time, what settled it
+      const said = (id: string): string => {
+        const body = network.chain.get(id)?.signed.tx.body as { type: string; to?: string; payee?: string; amount?: bigint; capPerPeriod?: bigint };
+        return `${body?.type} ${body?.to ?? body?.payee} ${body?.amount ?? body?.capPerPeriod}`;
+      };
 
       network.submitWay = () => pick(['pass', 'pass', 'lost_before', 'lost_after'] as Way[]);
       network.instead = ({ url, body }) => {
@@ -1239,7 +1216,7 @@ describe('random faults', () => {
           getItem: async (name: string) => (life.alive ? store.getItem(name) : ends()),
           setItem: async (name: string, value: string) => {
             if (!life.alive) ends();
-            const last = chance(0.02);
+            const last = chance(0.04);
             if (!last || chance(0.5)) store.setItem(name, value);
             if (last) ends();
           },
@@ -1251,7 +1228,13 @@ describe('random faults', () => {
             return life.alive ? network.fetch(url, init) : ends();
           };
           const gateway = new GatewayClient({ baseUrl: 'https://gateway.example', readRetries: 0, fetch });
-          return start({ store: adapter(), gateway, waitMs: 5 + 8 * delay });
+          const person = {
+            sign: async (payload: Parameters<typeof other.sign>[0]) => {
+              if (chance(0.04)) throw new Error('the user said no');
+              return wallet(0xa1).sign(payload);
+            },
+          };
+          return start({ store: adapter(), gateway, signer: person, waitMs: 5 + 8 * delay });
         };
         return { life, senders: [sender(0), sender(pick([0, 0, 2, 6]))] };
       };
@@ -1263,22 +1246,44 @@ describe('random faults', () => {
           const count = to.filter((one) => one === account).length;
           expect(count, `seed ${seed}: one payment was made ${count} times`).toBeLessThanOrEqual(1);
         }
+        for (const what of ['InstantPayment', 'MandateCreate']) {
+          const made = [...network.chain.keys()].filter((id) => said(id) === `${what} ${both} 7`).length;
+          const [one, two] = what === 'InstantPayment' ? ['twin 1', 'twin 2'] : ['debit 1', 'debit 2'];
+          expect(made, `seed ${seed}: ${what} to both`).toBeLessThanOrEqual((times.get(one as string) as number) + (times.get(two as string) as number) + 2);
+        }
+        const ids = [...settled.values()].map(({ txId }) => txId);
+        expect(new Set(ids).size, `seed ${seed}: one transaction settled two names`).toBe(ids.length);
+        for (const [name, { is, txId, asked }] of settled) {
+          expect(network.chain.has(txId), `seed ${seed}: ${name} was called ${is} and is in no block`).toBe(true);
+          expect(is, `seed ${seed}: ${name} asked for ${asked} and got ${said(txId)}`).toBe(said(txId) === asked ? 'committed' : 'replaced');
+        }
         for (const [name, ids] of over) {
           expect(ids.filter((id) => network.chain.has(id)), `seed ${seed}: ${name} was called over and committed`).toEqual([]);
         }
       };
       const note = (name: string, outcome: SendOutcome): void => {
-        const { is, txIds } = read(outcome);
+        const { is, txIds, txId } = read(outcome);
+        if (is === 'committed' || is === 'replaced') {
+          const key = `${name}, time ${times.get(name)}`;
+          expect(settled.get(key)?.txId ?? txId, `seed ${seed}: ${key} was settled twice`).toBe(txId);
+          settled.set(key, { is, txId, asked: `${name.startsWith('debit') ? 'MandateCreate' : 'InstantPayment'} ${shopOf(name)} ${amountOf(name)}` });
+        }
         seen[is] = (seen[is] ?? 0) + 1;
         over.set(name, is === 'cannotCommit' || is === 'refused' ? [...(over.get(name) ?? []), ...txIds] : (over.get(name) ?? []));
       };
+      const amountOf = (name: string): number => (name === 'nothing' ? 0 : TWINS.includes(name) ? 7 : 5 * Number(name.at(-1)));
       const builder = (name: string, more = 0): TransactionBuilder => {
         const to = shopOf(name);
-        const amount = BigInt(name === 'nothing' ? more : 5 * Number(name.at(-1)) + more);
+        const amount = BigInt(amountOf(name) + more);
+        if (name.startsWith('debit')) {
+          return (slot) => buildMandateCreate(CHAIN, { ...slot, payee: to, capPerPeriod: String(amount), periodBlocks: 10, termBlocks: 100 });
+        }
         return ({ from, nonce }) => ({ ...buildInstantPayment(CHAIN, { from, nonce, to, amount: '1' }), body: { type: 'InstantPayment', to, amount, reference: '00'.repeat(32) } });
       };
       const act = async (sender: SafeSender, name: string, what: number): Promise<void> => {
         const { life } = app;
+        const record = JSON.parse([...store.kept.values()][0] ?? '{"payments":[]}') as { payments: any[] };
+        const wasOut = record.payments.some((one) => one.name === name && one.over === undefined && one.copies.some((copy: any) => copy.sent && !copy.refused));
         try {
           const outcome =
             what < 0.65 ? await sender.send(name, builder(name)) : what < 0.8 ? await sender.replace(name, builder(name, 1)) : what < 0.95 ? await sender.resume(name) : undefined;
@@ -1295,8 +1300,9 @@ describe('random faults', () => {
             if (what >= 0.95 && !kept) times.set(name, (times.get(name) as number) + 1);
             return;
           }
-          if (!CerebralError.is(error)) throw error;
-          expect(['node_unreachable', 'unknown_name', 'name_in_use', 'not_sent', 'not_over']).toContain(error.details?.reason);
+          const reason = CerebralError.is(error) ? (error.details?.reason ?? error.code) : (error as Error).message;
+          // Nothing but a `forget` fails once a payment may be out.
+          expect(wasOut && what < 0.95 ? ['no error at all'] : ['node_unreachable', 'unknown_name', 'not_sent', 'not_over', 'the user said no'], `seed ${seed}: ${name}`).toContain(reason);
         }
       };
 
@@ -1316,8 +1322,8 @@ describe('random faults', () => {
         const what = random();
         const [one, two] = app.senders as [SafeSender, SafeSender];
         // Often two at once, for one name or for two. No name is forgotten while it is paid: that is the app's to see to.
-        const both = chance(0.5) && what < 0.95;
-        await Promise.all([act(one, name, what), ...(both ? [act(two, chance(0.6) ? name : pick(NAMES), chance(0.5) ? what : random() * 0.95)] : [])]);
+        const paired = chance(0.5) && what < 0.95;
+        await Promise.all([act(one, name, what), ...(paired ? [act(two, chance(0.6) ? name : pick(NAMES), chance(0.5) ? what : random() * 0.95)] : [])]);
         check();
       }
 
@@ -1342,6 +1348,6 @@ describe('random faults', () => {
       check();
     }
     // Enough runs reach every case.
-    if (RUNS >= 100) expect(Object.keys(seen).sort()).toEqual(['cannotCommit', 'committed', 'refused', 'unknown']);
+    if (RUNS >= 100) expect(Object.keys(seen).sort()).toEqual(['cannotCommit', 'committed', 'refused', 'replaced', 'unknown']);
   }, 600_000);
 });

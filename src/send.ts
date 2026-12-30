@@ -14,14 +14,20 @@
  * R1. A name has one live payment. It is looked up again where a nonce is taken and where the record is written.
  * R2. Bytes leave only once the record says that they do, read back from the store. Until then nothing sends them by itself.
  * R3. All copies of a payment are signed at one nonce, so that one of them at most can commit.
- * R4. A name is signed for at another nonce only when no earlier copy can commit: each was refused as no node ever
- *     takes it, or its nonce is proven used by something else, and that proof is taken again just before.
+ * R4. A name is signed for at another nonce only when no earlier copy can commit: each was never sent, or was refused
+ *     as no node ever takes it, or its nonce is proven used by something else, and that is proven again just before.
  * R5. A nonce is proven used by one node, which says so itself and then knows none of the ids signed at it. Any other
  *     answer, and none, proves nothing.
  * R6. Only a reason that follows from the bytes and the genesis file calls a copy refused.
  * R7. A nonce that was used is not signed at again, also when its payment was forgotten.
  * R8. A record that does not read is an error and never an empty one.
- * R9. Once bytes may have left, a call ends with an outcome, and never with an error that reads like a failure.
+ * R9. Once bytes may have left, a call ends with an outcome, and never with an error that reads like a failure. The two
+ *     errors that are left, `name_in_use` and `store_unreadable`, say that the payment may have been made.
+ *
+ * And two that keep one payment from passing for another:
+ *
+ * R10. One transaction belongs to one name. No id is stored under two, so no payment settles two orders.
+ * R11. `committed` is said only of the payment that the name was made for. Any other is `replaced`.
  *
  * What they rest on: the store keeps what it has read back, one running app
  * uses it at a time, and the gateway is one node and does not lie.
@@ -42,7 +48,19 @@ import {
 } from './gateway.js';
 import { checkChainId, parseAccount } from './intent.js';
 import { measure } from './measure.js';
-import { decodeSignedTx, encodeSignedTx, encodeTransaction, transactionId, verifySignedTx, ZERO_REFERENCE, type SignedTx, type Transaction } from './tx.js';
+import {
+  decodeSignedTx,
+  decodeTransaction,
+  encodeSignedTx,
+  encodeTransaction,
+  randomReference,
+  transactionId,
+  verifySignedTx,
+  ZERO_REFERENCE,
+  type SignedTx,
+  type Transaction,
+  type TxBody,
+} from './tx.js';
 import { DomainTag, type Address, type ChainId, type Hex, type SignPayload, type SignedPayload } from './types.js';
 import { verdictOf } from './verdicts.js';
 
@@ -61,7 +79,14 @@ export interface SendStore {
   setItem(name: string, value: string): unknown;
 }
 
-/** Makes the transaction of a payment for the account and the nonce it is given. It may be called more than once, and must always make the same payment. */
+/**
+ * Makes the transaction of a payment for the account and the nonce it is given.
+ * It may be called more than once, and must always make the same payment.
+ *
+ * Where it gives an instant payment or a refund no reference, the sender puts a
+ * random one in. Two orders of one amount to one receiver would otherwise be
+ * the same transaction. A payment that is signed again keeps its reference.
+ */
 export type TransactionBuilder = (slot: { from: Address; nonce: number }) => Transaction;
 
 /** Options of a {@link SafeSender}. */
@@ -104,6 +129,15 @@ export interface CommittedPayment extends SentPayment {
   height: number;
 }
 
+/** A block holds another payment in place of this one, signed with `replace`. The payment itself can no longer be made. */
+export interface ReplacedPayment extends SentPayment {
+  /** The transaction that the block holds. */
+  txId: Hex;
+  height: number;
+  /** What was paid instead. */
+  paid: TxBody;
+}
+
 /** It is not known what becomes of the payment. It may commit now or later. */
 export interface UnknownPayment extends SentPayment {
   /** Whether a node said last that it holds the payment for a block. */
@@ -120,7 +154,7 @@ export interface RefusedPayment extends SentPayment {
 
 /** Each of these needs a function in {@link SendOutcome.match}. */
 export interface OutcomeCases<T> {
-  /** It is paid. */
+  /** It is paid, as the name was first asked to pay it: the same kind, receiver, amount, reference and terms. */
   committed(payment: CommittedPayment): T;
   /** It may still be paid. Show it as pending, with the `reason` if there is one, and call `resume`. Never pay it in another way. The way out of one that does not go through is `replace`. */
   unknown(payment: UnknownPayment): T;
@@ -128,15 +162,18 @@ export interface OutcomeCases<T> {
   refused(payment: RefusedPayment): T;
   /** It is not paid: another transaction used its nonce. Call `send` again with the same name to sign it at a new one. */
   cannotCommit(payment: SentPayment): T;
+  /** What `replace` signed was paid in its place, and `paid` says what that was. Deliver nothing for the name. */
+  replaced(payment: ReplacedPayment): T;
 }
 
 type Case =
   | ({ outcome: 'committed' } & CommittedPayment)
   | ({ outcome: 'unknown' } & UnknownPayment)
   | ({ outcome: 'refused' } & RefusedPayment)
-  | ({ outcome: 'cannotCommit' } & SentPayment);
+  | ({ outcome: 'cannotCommit' } & SentPayment)
+  | ({ outcome: 'replaced' } & ReplacedPayment);
 
-const CASES = ['committed', 'unknown', 'refused', 'cannotCommit'] as const;
+const CASES = ['committed', 'unknown', 'refused', 'cannotCommit', 'replaced'] as const;
 
 /**
  * What became of a payment. It opens only through {@link match}, which takes a
@@ -153,7 +190,7 @@ export class SendOutcome {
   /**
    * Call the function of the case it is, and give back what that gives.
    *
-   * @throws {TypeError} when any of the four functions is missing, whichever case it is.
+   * @throws {TypeError} when any of the five functions is missing, whichever case it is.
    */
   match<T>(cases: OutcomeCases<T>): T {
     for (const name of CASES) {
@@ -165,9 +202,9 @@ export class SendOutcome {
     return (cases[outcome] as (payment: SentPayment) => T)(payment);
   }
 
-  /** The case and what it holds, for a log. */
+  /** The case and what it holds, for a log. An amount is a decimal string here. */
   toJSON(): object {
-    return { ...this.#case };
+    return JSON.parse(JSON.stringify(this.#case, (_, value: unknown) => (typeof value === 'bigint' ? value.toString() : value))) as object;
   }
 }
 
@@ -185,6 +222,8 @@ interface Copy {
 interface Kept {
   name: string;
   nonce: number;
+  /** What the name was made to pay: the bytes of that transaction at nonce 0, in hex. */
+  asked: Hex;
   copies: Copy[];
   /** Set once the nonce is used: a block holds one of the copies, or holds something else. */
   over?: { committed: { id: Hex; height: number } } | 'cannotCommit';
@@ -249,6 +288,7 @@ const QUEUES: Map<string, Promise<unknown>> = ((globalThis as Record<symbol, unk
  *   unknown: () => showPending(), // and call sender.resume('order-42') later
  *   refused: ({ reason }) => showRefused(reason),
  *   cannotCommit: () => askToPayAgain(),
+ *   replaced: ({ paid }) => showReplaced(paid),
  * });
  * ```
  */
@@ -323,34 +363,50 @@ export class SafeSender {
    *
    * One that was refused or cannot commit is replaced at a new nonce, once that is proven again.
    *
-   * @throws {CerebralError} as {@link send} does.
+   * When what is signed here goes through, the outcome of the name is `replaced` from then on.
+   *
+   * @throws {CerebralError} as {@link send} does, while nothing of the payment may have left. After that it answers
+   *   `unknown` with the reason, also when the store fails or a person does not approve (`not_signed`).
    */
   async replace(name: string, build: TransactionBuilder, options: SendOptions = {}): Promise<SendOutcome> {
     return this.run(name, options, async (run) => {
       let kept = await this.known(name);
-      const look = await this.look(kept, run);
-      if (isFound(look)) {
-        await this.markFound(kept.nonce, look.found).catch(() => undefined);
-        kept = settledAs(kept, look.found);
-      }
-      const state = stateOf(kept);
-      if (state === 'committed') {
-        return outcomeOf(kept);
-      }
-      if (state === 'refused' || state === 'cannotCommit') {
-        return (await this.lookBack(name, run)) ?? this.signNew(name, build, run);
-      }
-      const made = await this.exclusive('signing', async () => {
-        await this.checkChain(run);
-        const copy = await this.sign(build, kept.nonce, run);
-        const changed = await this.change(kept, (payment) => {
-          if (payment.over === undefined && !payment.copies.some(({ id }) => id === copy.id)) {
-            payment.copies.push(copy);
-          }
+      let approving = false;
+      try {
+        const done = await this.take(kept, await this.look(kept, run));
+        if (done !== undefined) {
+          return done;
+        }
+        const state = stateOf(kept);
+        if (state === 'committed') {
+          return outcomeOf(kept);
+        }
+        const { asked, nonce } = kept;
+        if (state !== 'open') {
+          return (await this.lookBack(name, run)) ?? (await this.signNew(name, (free) => this.make(build, free, asked), asked, run));
+        }
+        const added = await this.exclusive('signing', async () => {
+          await this.checkChain(run);
+          const tx = this.make(build, nonce, asked);
+          approving = true;
+          const copy = await this.sign(tx, run);
+          approving = false;
+          const changed = await this.change(kept, (payment, ledger) => {
+            if (payment.over === undefined && !payment.copies.some(({ id }) => id === copy.id)) {
+              checkOwnId(ledger, name, copy.id);
+              payment.copies.push(copy);
+            }
+          });
+          return { changed, id: copy.id };
         });
-        return { changed, id: copy.id };
-      });
-      return made.changed.over === undefined ? this.dispatch(made.changed, await this.note(made.changed, made.id), run, false) : outcomeOf(made.changed);
+        kept = added.changed;
+        return kept.over === undefined ? await this.dispatch(kept, await this.note(kept, added.id), run, false) : outcomeOf(kept);
+      } catch (error) {
+        if (stateOf(kept) !== 'open') {
+          throw error;
+        }
+        return unknownOf(kept, { reason: approving && !CerebralError.is(error) ? 'not_signed' : codeOf(error) });
+      }
     });
   }
 
@@ -409,16 +465,25 @@ export class SafeSender {
 
   /** What {@link send} does, by what the store holds of the name. */
   private async pay(name: string, build: TransactionBuilder, run: Run): Promise<SendOutcome> {
-    const kept = await this.latest(name);
+    const ledger = await this.load();
+    const kept = latestIn(ledger, name);
     if (kept === undefined) {
-      return this.signNew(name, build, run);
+      return this.signNew(name, (nonce) => this.make(build, nonce), undefined, run);
     }
-    const { id } = this.copyLike(kept, build);
     const state = stateOf(kept);
-    if (state === 'signed') {
-      return this.dispatch(kept, await this.note(kept, id), run, false);
+    const wanted = this.wanted(ledger, kept, build);
+    if (state === 'signed' && !isHeld(ledger, kept)) {
+      const copy = kept.copies.find(({ raw, refused }) => refused === undefined && contentOf(readCopy(raw).tx) === wanted);
+      if (copy !== undefined) {
+        return this.dispatch(kept, await this.note(kept, copy.id), run, false);
+      }
     }
-    return state === 'cannotCommit' ? ((await this.lookBack(name, run)) ?? this.signNew(name, build, run)) : this.goOn(kept, run);
+    if (state !== 'signed' && state !== 'cannotCommit') {
+      return this.goOn(kept, run);
+    }
+    // The same payment again, its reference included, at a nonce that is free.
+    const again = (nonce: number): Transaction => ({ ...decodeTransaction(hexToBytes(wanted)), nonce: BigInt(nonce) });
+    return (await this.lookBack(name, run)) ?? this.signNew(name, again, kept.asked, run);
   }
 
   /** Go on with a payment by what the store says of it. */
@@ -437,25 +502,53 @@ export class SafeSender {
     return done ?? outcomeOf(kept);
   }
 
-  /** Sign a payment at a nonce that is free, store it and send it. */
-  private async signNew(name: string, build: TransactionBuilder, run: Run): Promise<SendOutcome> {
+  /**
+   * Sign a payment at a nonce that is free, store it and send it. An earlier
+   * one of the name that was signed and never sent gives way to it.
+   *
+   * @param make  The transaction at a nonce.
+   * @param asked What the name was made to pay, when it has been before.
+   */
+  private async signNew(name: string, make: (nonce: number) => Transaction, asked: Hex | undefined, run: Run): Promise<SendOutcome> {
     const made = await this.exclusive('signing', async () => {
-      const now = await this.live(name);
-      if (now !== undefined) {
-        return { kept: now, added: undefined }; // it was added since the call began
+      if (isLive(await this.load(), name, asked)) {
+        return undefined; // it was added since the call began
       }
       await this.checkChain(run);
-      const copy = await this.sign(build, await this.freeNonce(run), run);
-      const { kept, added } = await this.keep(name, copy);
-      // It holds its nonce once it is noted as sent, so that is done before the next payment takes one.
-      return { kept, added: added === undefined ? undefined : await this.note(kept, added) };
+      const { nonce: next } = await this.gateway.getAccount(this.from, { signal: run.signal });
+      for (;;) {
+        const ledger = await this.load();
+        let nonce = freeNonce(ledger, next);
+        let tx = make(nonce);
+        // A kind that takes no reference may be the very transaction of another name. The next nonce sets them apart.
+        while (isOthers(ledger, name, transactionId(tx))) {
+          nonce = freeNonce(ledger, nonce + 1);
+          tx = make(nonce);
+        }
+        const copy = await this.sign(tx, run);
+        const kept: Kept = { name, nonce, asked: asked ?? contentOf(tx), copies: [copy] };
+        const stored = await this.keep(kept, asked);
+        if (stored === 'live') {
+          return undefined;
+        }
+        if (stored === 'added') {
+          // It holds its nonce once it is noted as sent, so that is done before the next payment takes one.
+          return { kept, noted: await this.note(kept, copy.id) };
+        }
+      }
     });
-    return made.added === undefined ? this.pay(name, build, run) : this.dispatch(made.kept, made.added, run, true);
+    if (made !== undefined) {
+      return this.dispatch(made.kept, made.noted, run, true);
+    }
+    const now = await this.known(name);
+    return stateOf(now) === 'signed' ? this.dispatch(now, await this.note(now, (now.copies.at(-1) as Copy).id), run, false) : this.goOn(now, run);
   }
 
   /** Note in the store that a copy leaves: the payment as it then stands, or why the store did not take the note. */
   private async note(kept: Kept, id: Hex): Promise<Kept | { failed: string }> {
-    this.checkSignatures(kept);
+    if (!kept.copies.every(isSound)) {
+      throw this.unreadable(new Error('the signature of a copy does not verify'));
+    }
     try {
       return await this.change(kept, (payment) => {
         const copy = payment.copies.find((one) => one.id === id) as Copy;
@@ -484,9 +577,12 @@ export class SafeSender {
     let waits = false;
     let reason: string | undefined;
     let before: string | undefined;
-    this.checkSignatures(kept);
     run.startClock();
     try {
+      if (!kept.copies.every(isSound)) {
+        // Damaged bytes are never sent. What became of the good ones can still be asked.
+        return (await this.take(kept, await this.look(kept, run))) ?? unknownOf(kept, { reason: 'store_unreadable' });
+      }
       for (let wait = this.pollMs, first = isNew; !run.signal.aborted; wait = Math.min(wait * POLL_GROWTH, this.pollMs * 5), first = false) {
         reason = undefined;
         if (!first) {
@@ -514,7 +610,7 @@ export class SafeSender {
               return done;
             }
             if (proof === 'none') {
-              await this.markUsed(kept.nonce).catch(() => undefined);
+              await this.change(kept, (payment) => void (payment.over = 'cannotCommit')).catch(() => undefined);
               return outcomeOf({ ...kept, over: 'cannotCommit' });
             }
             reason = doubtOf(proof);
@@ -537,8 +633,9 @@ export class SafeSender {
     if (!isFound(look)) {
       return undefined;
     }
-    await this.markFound(kept.nonce, look.found).catch(() => undefined);
-    return outcomeOf(settledAs(kept, look.found));
+    const over = { committed: look.found };
+    await this.change(kept, (payment) => void (payment.over = over)).catch(() => undefined);
+    return outcomeOf({ ...kept, over });
   }
 
   /**
@@ -567,17 +664,10 @@ export class SafeSender {
     }
   }
 
-  /** Look for every id of a payment, and for every other that the store holds of its nonce, whichever payment it was for. */
+  /** Look for every id that was signed for a payment, all of them at its nonce. No other name has any of them. */
   private async look(kept: Kept, run: Run): Promise<Look> {
-    const ids = new Set(kept.copies.map(({ id }) => id));
-    try {
-      const { payments } = await this.load();
-      payments.filter(({ nonce }) => nonce === kept.nonce).forEach(({ copies }) => copies.forEach(({ id }) => ids.add(id)));
-    } catch (error) {
-      return { doubt: codeOf(error) };
-    }
     let doubt: string | undefined;
-    for (const id of ids) {
+    for (const { id } of kept.copies) {
       try {
         const tx = await this.gateway.getTransaction(id, { signal: run.signal });
         if (tx.kind === 'unknown') {
@@ -603,13 +693,12 @@ export class SafeSender {
    * when that cannot be told now.
    */
   private async lookBack(name: string, run: Run): Promise<SendOutcome | undefined> {
-    for (const kept of (await this.load()).payments.filter((payment) => payment.name === name && stateOf(payment) !== 'refused')) {
+    for (const kept of (await this.load()).payments.filter((payment) => payment.name === name && !['refused', 'signed'].includes(stateOf(payment)))) {
       const proof = await this.prove(kept, run, 1);
       if (isFound(proof)) {
-        if (kept.copies.some(({ id }) => id === proof.found.id)) {
-          return this.take(kept, proof);
-        }
-      } else if (proof !== 'none') {
+        return this.take(kept, proof);
+      }
+      if (proof !== 'none') {
         return unknownOf(kept, { reason: proof.doubt });
       }
     }
@@ -636,31 +725,34 @@ export class SafeSender {
     checkInterface(status);
   }
 
-  /** The lowest nonce that nothing of ours has used or may still use. One whose payment was refused, or never sent, is free. */
-  private async freeNonce(run: Run): Promise<number> {
-    const account = await this.gateway.getAccount(this.from, { signal: run.signal });
-    const { payments, floor } = await this.load();
-    const taken = new Set(payments.filter((payment) => payment.over !== undefined || stateOf(payment) === 'open').map(({ nonce }) => nonce));
-    let free = Math.max(account.nonce, floor);
-    while (taken.has(free)) {
-      free += 1;
-    }
-    return free;
-  }
-
-  /** Have the transaction built and signed, each checked: what comes back is what will be sent. */
-  private async sign(build: TransactionBuilder, nonce: number, run: Run): Promise<Copy> {
+  /**
+   * Have the app's builder make the transaction, held to the slot it is for.
+   * One that takes a reference and has none gets a random one, or that of the
+   * payment the name was made for when it is the same but for the reference.
+   */
+  private make(build: TransactionBuilder, nonce: number, asked?: Hex): Transaction {
     const tx = build({ from: this.from, nonce });
     if (tx.chainId !== this.chainId || tx.signer !== this.from || tx.nonce !== BigInt(nonce)) {
       throw CerebralError.invalidArgument('build must make a transaction for the chainId, the account and the nonce it is given.');
     }
+    const { body } = tx;
+    if ((body.type !== 'InstantPayment' && body.type !== 'Refund') || body.reference !== ZERO_REFERENCE) {
+      return tx;
+    }
+    const before = asked === undefined ? undefined : decodeTransaction(hexToBytes(asked));
+    const same = before !== undefined && 'reference' in before.body && asideOf(before) === asideOf(tx);
+    return { ...tx, body: { ...body, reference: same ? (before.body as { reference: Hex }).reference : randomReference() } };
+  }
+
+  /** Have a transaction signed, and check what comes back: it is what will be sent. */
+  private async sign(tx: Transaction, run: Run): Promise<Copy> {
     checkBeforeSigning(tx);
     const { signer, signature } = await this.signer.sign({ domain: DomainTag.Transaction, bytes: bytesToHex(encodeTransaction(tx)) });
     const signed = { tx, signature };
     if (signer !== this.from || !verifySignedTx(signed)) {
       throw new CerebralError(
         CerebralErrorCode.SignatureInvalid,
-        'The signer returned a signature that is not of the account that pays. Nothing was stored or sent.',
+        'The signer returned a signature of another account than the one that pays. It was dropped.',
         { details: { reason: 'enclave_signature_invalid' } },
       );
     }
@@ -671,71 +763,71 @@ export class SafeSender {
   }
 
   /**
-   * The last copy that says what `build` makes, its reference aside. A build
-   * that makes another payment than the name stands for is refused, since
-   * neither may be taken for the other.
+   * What a call of `send` wants paid: the payment that the name was made for,
+   * or one that replaced it, whichever `build` makes. The reference is left
+   * aside, which a builder may make anew each time. Any other payment is
+   * refused, since neither may be taken for the other.
    */
-  private copyLike(kept: Kept, build: TransactionBuilder): Copy {
-    const says = (tx: Transaction): string => bytesToHex(encodeTransaction({ ...tx, body: withoutReference(tx.body) }));
-    let wanted: string;
+  private wanted({ payments }: Ledger, kept: Kept, build: TransactionBuilder): Hex {
+    let made: string;
     try {
-      wanted = says(build({ from: this.from, nonce: kept.nonce }));
+      made = asideOf(build({ from: this.from, nonce: kept.nonce }));
     } catch (error) {
-      if (CerebralError.is(error) && error.details?.reason === 'reference_not_made') {
-        return kept.copies.at(-1) as Copy; // a reference that an earlier run of the app made; what is stored is sent as it is
+      // What is stored is sent as it is, so a builder that fails now stands in the way of nothing that may have left. Nor
+      // does one that is given a reference which an earlier run of the app made.
+      if (['open', 'committed'].includes(stateOf(kept)) || (CerebralError.is(error) && error.details?.reason === 'reference_not_made')) {
+        return kept.asked;
       }
       throw error;
     }
-    const copy = kept.copies.filter(({ raw }) => says(readCopy(raw).tx) === wanted).at(-1);
-    if (copy === undefined) {
-      throw misuse('name_in_use', 'The name stands for another payment already. Give each payment a name of its own, or call replace.');
+    const copies = payments.filter(({ name }) => name === kept.name).flatMap((payment) => payment.copies.map(({ raw }) => contentOf(readCopy(raw).tx)));
+    const found = [kept.asked, ...copies].find((content) => asideOf(decodeTransaction(hexToBytes(content))) === made);
+    if (found === undefined) {
+      throw misuse(
+        'name_in_use',
+        'The name stands for another payment already, which may have been made: resume it to see. Give each payment a name of its own, or call replace.',
+      );
     }
-    return copy;
-  }
-
-  private async latest(name: string): Promise<Kept | undefined> {
-    return latestIn(await this.load(), name);
-  }
-
-  /** The payment that a name stands for, unless it is over without having been made. */
-  private async live(name: string): Promise<Kept | undefined> {
-    return liveIn(await this.load(), name);
+    return found;
   }
 
   private async known(name: string): Promise<Kept> {
-    const kept = await this.latest(name);
+    const kept = latestIn(await this.load(), name);
     if (kept === undefined) {
       throw misuse('unknown_name', 'The store holds no payment of that name. If it should, do not pay again before you have read the history of the account.');
     }
     return kept;
   }
 
-  /** Store a new payment as signed and not sent. When the store has one of that name by now, that one stands and nothing is added. */
-  private async keep(name: string, copy: Copy): Promise<{ kept: Kept; added: Hex | undefined }> {
-    let kept: Kept = { name, nonce: Number(readCopy(copy.raw).tx.nonce), copies: [copy] };
-    let added: Hex | undefined = copy.id;
+  /**
+   * Store a new payment as signed and not sent, in place of one of the name
+   * that was never sent. Nothing is added when the store has a live one of that
+   * name by now, or has the transaction under another.
+   */
+  private async keep(kept: Kept, asked: Hex | undefined): Promise<'added' | 'live' | 'taken'> {
+    let stored: 'added' | 'live' | 'taken' = 'added';
     await this.update((ledger) => {
-      const now = liveIn(ledger, name);
-      if (now === undefined) {
-        ledger.payments.push(kept);
+      if (isLive(ledger, kept.name, asked)) {
+        stored = 'live';
+      } else if (isOthers(ledger, kept.name, (kept.copies[0] as Copy).id)) {
+        stored = 'taken';
       } else {
-        kept = now;
-        added = undefined;
+        ledger.payments = [...ledger.payments.filter((payment) => payment.name !== kept.name || stateOf(payment) !== 'signed'), kept];
       }
     });
-    return { kept, added };
+    return stored;
   }
 
   /** Change one payment in the store, and give it as it then is. */
-  private async change(kept: Kept, how: (payment: Kept) => void): Promise<Kept> {
+  private async change(kept: Kept, how: (payment: Kept, ledger: Ledger) => void): Promise<Kept> {
     let changed: Kept | undefined;
-    await this.update(({ payments }) => {
+    await this.update((ledger) => {
       // The last one: an attempt that was refused leaves its nonce to the next of the same name.
-      changed = payments.filter(({ name, nonce }) => name === kept.name && nonce === kept.nonce).at(-1);
+      changed = ledger.payments.filter(({ name, nonce }) => name === kept.name && nonce === kept.nonce).at(-1);
       if (changed === undefined) {
         throw this.unreadable(new Error('the payment is gone'));
       }
-      how(changed);
+      how(changed, ledger);
     });
     return changed as unknown as Kept;
   }
@@ -748,20 +840,6 @@ export class SafeSender {
     const marked = { ...kept };
     mark(marked);
     return this.change(kept, mark).catch(() => marked);
-  }
-
-  /** A block holds `found`, so nothing else that was signed at its nonce can commit. */
-  private async markFound(nonce: number, found: { id: Hex; height: number }): Promise<void> {
-    await this.update((ledger) => {
-      ledger.payments = ledger.payments.map((payment) => (payment.nonce === nonce ? settledAs(payment, found) : payment));
-    });
-  }
-
-  /** Something that is not ours used the nonce, so nothing that was signed at it can commit. */
-  private async markUsed(nonce: number): Promise<void> {
-    await this.update((ledger) => {
-      ledger.payments = ledger.payments.map((payment) => (payment.nonce === nonce && payment.over === undefined ? { ...payment, over: 'cannotCommit' } : payment));
-    });
   }
 
   /** Read the record, change it and write it, with no other change in between. */
@@ -779,7 +857,7 @@ export class SafeSender {
         cause = error;
       }
       if (back !== text) {
-        throw new CerebralError(CerebralErrorCode.InvalidArgument, 'The store did not confirm the record of the payment. Nothing was sent, and nothing will be until you call send again.', {
+        throw new CerebralError(CerebralErrorCode.InvalidArgument, 'The store did not confirm what was written. This call has sent nothing of it, and nothing sends it by itself.', {
           cause,
           details: { reason: 'not_stored' },
         });
@@ -809,14 +887,18 @@ export class SafeSender {
   private unreadable(cause: unknown): CerebralError {
     return new CerebralError(
       CerebralErrorCode.InvalidArgument,
-      `The store's record of what was sent does not read (${this.record}). Do not delete it: it may hold payments that can still commit. Nothing was sent.`,
+      `The store's record of what was sent does not read (${this.record}). Do not delete it: it may hold payments that were made or can still commit. This call has sent nothing.`,
       { cause, details: { reason: 'store_unreadable' } },
     );
   }
 
-  private checkKept({ name, nonce, copies, over }: Kept): void {
+  private checkKept({ name, nonce, asked, copies, over }: Kept): void {
     if (typeof name !== 'string' || !isCount(nonce) || !Array.isArray(copies) || copies.length === 0) {
       throw new Error('a payment is not of its form');
+    }
+    const wants = decodeTransaction(hexToBytes(asked));
+    if (wants.signer !== this.from || wants.chainId !== this.chainId || wants.nonce !== 0n) {
+      throw new Error('what the payment was made for does not read');
     }
     for (const { id, raw, sent, refused } of copies) {
       const { tx } = readCopy(raw);
@@ -833,18 +915,16 @@ export class SafeSender {
     }
   }
 
-  /** Bytes that were damaged in the store would be refused, and the payment stay in doubt. */
-  private checkSignatures({ copies }: Kept): void {
-    if (!copies.every(({ raw }) => verifySignedTx(readCopy(raw)))) {
-      throw this.unreadable(new Error('the signature of a copy does not verify'));
-    }
-  }
-
-  /** Run `work` once all that was asked under the same name before it has ended. */
+  /**
+   * Run `work` once all that was asked under the same name before it has ended:
+   * in this app by a queue, and in every tab of a browser by a lock of the
+   * browser, where it has them.
+   */
   private async exclusive<T>(name: string, work: () => Promise<T>): Promise<T> {
     const queue = `${this.record}:${name}`;
+    const alone = (): Promise<T> => withLock(queue, work);
     const before = QUEUES.get(queue) ?? Promise.resolve();
-    const mine = before.then(work, work);
+    const mine = before.then(alone, alone);
     QUEUES.set(queue, mine);
     try {
       return await mine;
@@ -856,24 +936,74 @@ export class SafeSender {
   }
 }
 
+/** What the sender uses of `navigator.locks`. */
+interface Locks {
+  request<T>(name: string, work: () => Promise<T>): Promise<T>;
+}
+
+/** Run `work` alone among the tabs of a browser. Without locks, and on a page that may not use them, it runs all the same. */
+async function withLock<T>(name: string, work: () => Promise<T>): Promise<T> {
+  const { locks } = (globalThis as { navigator?: { locks?: Locks } }).navigator ?? {};
+  if (typeof locks?.request !== 'function') {
+    return work();
+  }
+  let ran = false;
+  const once = (): Promise<T> => {
+    ran = true;
+    return work();
+  };
+  try {
+    return await locks.request(name, once);
+  } catch (error) {
+    if (ran) {
+      throw error;
+    }
+    return work();
+  }
+}
+
 const latestIn = ({ payments }: Ledger, name: string): Kept | undefined => payments.filter((payment) => payment.name === name).at(-1);
 
-function liveIn(ledger: Ledger, name: string): Kept | undefined {
-  return ledger.payments.filter((payment) => payment.name === name && !['refused', 'cannotCommit'].includes(stateOf(payment))).at(-1);
+/** Whether a name has a payment that is made or may be. One that was signed and never sent gives way when the name was known before (`asked`). */
+function isLive({ payments }: Ledger, name: string, asked: Hex | undefined): boolean {
+  const over = asked === undefined ? ['refused', 'cannotCommit'] : ['refused', 'cannotCommit', 'signed'];
+  return payments.some((payment) => payment.name === name && !over.includes(stateOf(payment)));
 }
+
+/** Whether another name has used the nonce of a payment, or may still use it. */
+function isHeld({ payments }: Ledger, { name, nonce }: Kept): boolean {
+  return payments.some((other) => other.name !== name && other.nonce === nonce && (other.over !== undefined || stateOf(other) === 'open'));
+}
+
+const isOthers = ({ payments }: Ledger, name: string, id: Hex): boolean =>
+  payments.some((payment) => payment.name !== name && payment.copies.some((copy) => copy.id === id));
+
+/** Refuse a replacement that is the very transaction of another name: what committed could not be told apart. */
+function checkOwnId(ledger: Ledger, name: string, id: Hex): void {
+  if (isOthers(ledger, name, id)) {
+    throw misuse('id_in_use', 'Another payment in the store is this very transaction. Replace it by one that differs.');
+  }
+}
+
+/** The lowest nonce from `least` that nothing of ours has used or may still use. One whose payment was refused, or never sent, is free. */
+function freeNonce({ payments, floor }: Ledger, least: number): number {
+  const taken = new Set(payments.filter((payment) => payment.over !== undefined || stateOf(payment) === 'open').map(({ nonce }) => nonce));
+  let free = Math.max(least, floor);
+  while (taken.has(free)) {
+    free += 1;
+  }
+  return free;
+}
+
+/** What a transaction pays, whatever its nonce: its kind, receiver, amount, reference and terms, in one text. */
+const contentOf = (tx: Transaction): Hex => bytesToHex(encodeTransaction({ ...tx, nonce: 0n }));
+/** The same with the reference left aside. */
+const asideOf = (tx: Transaction): Hex => contentOf({ ...tx, body: 'reference' in tx.body ? { ...tx.body, reference: ZERO_REFERENCE } : tx.body });
+const isSound = ({ raw }: Copy): boolean => verifySignedTx(readCopy(raw));
 
 /** The transaction of stored bytes, of either key scheme. Its signature is not checked here. */
 function readCopy(raw: Hex): SignedTx {
   return decodeSignedTx(hexToBytes(raw), { enabledSchemes: [0, 1] });
-}
-
-function withoutReference(body: Transaction['body']): Transaction['body'] {
-  return 'reference' in body ? { ...body, reference: ZERO_REFERENCE } : body;
-}
-
-/** The payment once a block holds `found` at its nonce. */
-function settledAs(kept: Kept, found: { id: Hex; height: number }): Kept {
-  return { ...kept, over: kept.copies.some(({ id }) => id === found.id) ? { committed: found } : 'cannotCommit' };
 }
 
 const told = ({ name, nonce, copies }: Kept): SentPayment => ({ name, nonce, txIds: copies.map(({ id }) => id) });
@@ -886,7 +1016,9 @@ function unknownOf(kept: Kept, how: { waits?: boolean; reason?: string }): SendO
 function outcomeOf(kept: Kept): SendOutcome {
   if (typeof kept.over === 'object') {
     const { id, height } = kept.over.committed;
-    return new SendOutcome({ outcome: 'committed', ...told(kept), txId: id, height });
+    const { tx } = readCopy((kept.copies.find((copy) => copy.id === id) as Copy).raw);
+    const paid = { ...told(kept), txId: id, height };
+    return new SendOutcome(contentOf(tx) === kept.asked ? { outcome: 'committed', ...paid } : { outcome: 'replaced', ...paid, paid: tx.body });
   }
   const refused = kept.copies.at(-1)?.refused;
   if (stateOf(kept) === 'refused' && refused !== undefined) {

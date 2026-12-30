@@ -41,7 +41,7 @@ const TYPES = {
     'GatewayClientOptions', 'GatewayFetch', 'GatewayRequest', 'GatewayResponse', 'IdentityAttestIntent', 'KnownReason',
     'KnownSubmitReason', 'MandateCancelIntent', 'MandateCollectIntent', 'MandateCreateIntent', 'MeasuredSource',
     'NameRegisterIntent', 'Network', 'NoReferenceIntent', 'OutcomeCases', 'PageOptions', 'ProtectedPaymentIntent', 'RefundIntent',
-    'RefusedPayment', 'ReversalAcceptIntent', 'ReversalRefuseIntent', 'ReversalRequestIntent', 'SafeSenderOptions', 'SendOptions',
+    'RefusedPayment', 'ReplacedPayment', 'ReversalAcceptIntent', 'ReversalRefuseIntent', 'ReversalRequestIntent', 'SafeSenderOptions', 'SendOptions',
     'SendOutcome', 'SendStore', 'SentPayment', 'SignerIntent', 'StreamOptions', 'SubmitAnswer', 'TransactionBuilder',
     'TransactionSigner', 'UnknownPayment', 'Validator', 'VerifiedBlock', 'VerifiedBlockResponse',
   ],
