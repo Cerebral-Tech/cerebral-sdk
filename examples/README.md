@@ -8,9 +8,15 @@ Reference apps demonstrating how to consume `@cerebral/sdk`.
 
 A minimal React Native starter showing SDK setup, chain-state reads, the sign and submit flow, and event subscription. It is illustrative code: running it against a device needs a Cerebral enclave on that device plus an app-supplied platform attestation module. See the app's own README for the specifics.
 
+### [`debit-orders/`](./debit-orders/)
+
+A shop that collects from its customers in every period under their mandates: on time, once for each instalment, also when the program is killed in the middle, and again when a customer had no funds. A command line for Node, with a list of what is owed and paid. It needs a test network and no enclave.
+
 ## Running an example
 
-Each example has its own `README.md` with prerequisites and run instructions. Most require:
+Each example has its own `README.md` with prerequisites and run instructions. `debit-orders/` needs Node 22.18 or later, the built SDK and the gateway of a test network.
+
+`fintech-sample-app/` needs:
 
 - Node 20+.
 - A working React Native toolchain (Xcode for iOS, Android SDK + Studio for Android).
@@ -18,4 +24,9 @@ Each example has its own `README.md` with prerequisites and run instructions. Mo
 
 ## Adding an example
 
-Examples live in a folder next to this README and are not part of the SDK build. They reference `@cerebral/sdk` via a relative path or workspace link for local development and via the published package name when standalone.
+Examples live in a folder next to this README and are not part of the SDK build. `shared/` holds what several of them use: a file for an app's records, test keys, a chain in memory for tests, and `readme-steps.ts`, which runs the commands of an example's README. They reference `@cerebral/sdk` via a relative path or workspace link for local development and via the published package name when standalone.
+
+An example that runs against a network has two kinds of test:
+
+- `*.test.ts` needs no network. The SDK's `npm test` runs it, and `npm run typecheck` checks its types.
+- `readme.live.ts` runs the commands of the example's README against a devnet and looks at the chain after each part. `npm run test:examples -- <cerebral-node checkout>` runs that of every example.

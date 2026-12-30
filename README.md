@@ -778,13 +778,15 @@ refresh them.
 
 ## Examples
 
+[`examples/debit-orders/`](./examples/debit-orders/) is a shop that collects debit orders, each instalment once. It runs in Node against a test network, and a test runs the commands of its README.
+
 A React Native starter lives under [`examples/fintech-sample-app/`](./examples/fintech-sample-app/). It shows the client lifecycle end to end: construction, reading chain state, signing and submitting a transfer through the enclave, and subscribing to block events. Running it against a device needs a Cerebral enclave on that device plus an app-supplied platform attestation module.
 
 ## Development
 
 ```bash
 npm run build        # dual CJS + ESM build via tsup
-npm run typecheck    # tsc, over src/ and scripts/
+npm run typecheck    # tsc, over src/, scripts/ and examples/
 npm run test         # vitest, including the golden vectors
 npm run bench        # the time the checks take on this machine
 npm run test:devnet -- <cerebral-node checkout>                  # the built package against a devnet
@@ -793,6 +795,7 @@ scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with 
 scripts/refresh-contract.sh <cerebral-node checkout> [<commit>]  # copy the gateway's contract again, and generate its types
 scripts/record-gateway.sh <cerebral-node checkout>               # record the gateway's answers again
 npm run test:harness -- <cerebral-node checkout>                 # the devnet harness of the built package
+npm run test:examples -- <cerebral-node checkout>                # the README of each example against a devnet
 CHROMIUM=<program> npm run test:tabs -- 300                      # two tabs of a real browser pay at once
 ```
 
