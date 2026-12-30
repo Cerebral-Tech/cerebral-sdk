@@ -794,6 +794,21 @@ describe('the rules that keep a payment from being made twice', () => {
     expect(JSON.parse([...store.kept.values()][0] as string).payments.map((one: any) => typeof one.over)).toEqual(['string', 'object']);
   });
 
+  it('R4: a payment that was seen in a block stays paid, though a node knows nothing of it any more', async () => {
+    const { network, store, start } = setup();
+    let writes = 0;
+    const dies = { getItem: store.getItem, setItem: (name: string, value: string) => { if (++writes > 1) throw new Error('disk'); store.setItem(name, value); } };
+    await start({ store: dies }).send('order 1', pay(5)); // signed and never sent
+    commitAtOnce(network);
+    expect(read(await start().send('order 2', pay(6))).is).toBe('committed');
+    // Order 1 is open again in a record that did not learn of it.
+    const [[key, text]] = [...store.kept] as [[string, string]];
+    store.kept.set(key, text.replace(',"over":"cannotCommit"', ''));
+    network.instead = ({ url }) => (url.includes('/v1/tx/') ? refusal(404, 'tx_not_found') : undefined);
+    expect(read(await start().send('order 1', pay(5))).is).toBe('cannotCommit');
+    expect(read(await start().send('order 2', pay(6))).is).toBe('committed');
+  });
+
   it('R7: a nonce whose payment could not commit is not signed at again, though the node has fallen behind', async () => {
     const { network, sender, start } = setup();
     network.after = ({ url }) => {

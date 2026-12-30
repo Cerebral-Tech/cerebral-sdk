@@ -223,7 +223,7 @@ export async function* followBlocks(gateway: GatewayClient, options: FollowOptio
       await Promise.race([open, next]);
       yield* readUp();
       for (let one = await next; !one.done; one = await next) {
-        if (one.value.type === 'block' && one.value.height > (last as number)) {
+        if (one.value.type === 'block') {
           yield* readUp(one.value.height);
         }
         next = events.next();

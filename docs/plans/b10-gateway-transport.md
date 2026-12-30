@@ -186,7 +186,21 @@ Two lies cost money. One is a payment reported that was not made, so a merchant 
 
 Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `CerebralErrorDetails` and `MeasuredSource` gain members. `CerebralClient.getAccount` also reads a balance that is a decimal string, which it refused before.
 
-@@FAULTS@@
+## Faults planted
+
+After the review the code was tried with 44 faults, one at a time, and the tests catch each.
+
+| Group | Faults |
+|---|---|
+| The review's blockers, which the random runs alone must find | Senders wait by store object with no second look. The node is not asked whether the nonce is used. `insufficient_balance` counts as final, or any unknown reason does |
+| R1 and R2 | Queues by store object. No second look. A copy is sent before it is noted, is stored as sent at once, is noted outside the queue, or is not read back |
+| R4 and R5 | No look back, or at the last attempt alone, or not before a replacement. The proof is read once. The chain is not checked. A failed lookup, or any 404, counts as not found. The content is not checked. Ids are taken from the store alone, or from the payment alone. `markUsed` marks one payment alone, or overwrites a committed one |
+| R6 | A refused payment, or a refused copy, is sent again. One refused copy refuses the payment |
+| R7 and R8 | A used nonce is taken again. The floor is not kept. A broken record reads as empty. `forget` takes an open payment. A replacement drops the first copy. The older record of a name is changed |
+| R9 and the rest | A fault after sending throws. A name is taken for another payment. The signature of the signer is not checked. A refusal by state waits to the end of the time. A signed payment is sent by `resume` |
+| Stream and client | Parents are not compared. No second read once the stream is open. A chain below `after` is silent. The connection is not closed. Streamed blocks are not given. A body has no bound, by its header, as it arrives or once whole |
+
+Six passed at first and got a test: a copy sent before it is noted, the ids of the payment alone, the chain not checked, a committed payment overwritten, no second read of the height, and a block of the stream not given. The random runs found the race of the first blocker from the start, and the double payment behind it only once the two senders of a run had unequal speed.
 
 ## Risks
 

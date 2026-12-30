@@ -162,6 +162,31 @@ describe('following the blocks', () => {
     expect(await follow(gateway, 1, { after: 7 })).toEqual([read]);
   });
 
+  it('gives a block that was made while the stream opened, though the stream then says nothing', async () => {
+    const { gateway } = chain(5, [(at) => ((at.head = 6), streamed([], true))]);
+    expect(heights(await follow(gateway, 1, { after: 5 }))).toEqual([6]);
+  });
+
+  it('gives a block when the stream says that there is one, over the same connection', async () => {
+    let reads = 0;
+    const { gateway, paths } = chain(5, [
+      () => ({
+        ...answer(200, ''),
+        body: {
+          getReader: () => ({
+            read: async () => {
+              await new Promise((done) => setTimeout(done, 15));
+              return (reads += 1) <= 2 ? { done: false, value: new TextEncoder().encode(run(5 + reads)) } : new Promise<never>(() => undefined);
+            },
+            cancel: async () => undefined,
+          }),
+        },
+      }),
+    ]);
+    expect(heights(await follow(gateway, 2, { after: 5 }))).toEqual([6, 7]);
+    expect(paths()).toEqual(['/v1/chain/status', '/v1/events', '/v1/chain/status', '/v1/blocks/6', '/v1/blocks/7']);
+  });
+
   it('starts at the next block when the app names none', async () => {
     expect(heights(await follow(chain(5, [() => streamed([run(6)], true)]).gateway, 1))).toEqual([6]);
   });
