@@ -106,7 +106,7 @@ What stands for each part, in Chromium 145:
 | Part | Evidence |
 |---|---|
 | The locks | `scripts/tabs-check.ts` runs the sender in two tabs, for one name and for two, and closes a tab in the middle of a call. Of 900 names in 600 rounds each was paid once. Without the locks 21 of 90 were paid twice |
-| The number in the database | Those rounds say nothing of it: without it no name was paid twice either, since a read of an old record is rare. The same script counts in the store in two tabs, one step for each lock, through `src/tabs.ts` itself. Of 50,000 steps 2 were lost without the number in one run and 10 in another. With it none was lost in either. In the first of them a tab read an old value 3 times and waited, in the second none came up, so the evidence that it catches one is those 3 |
+| The number in the database | Those rounds say nothing of it: without it no name was paid twice either, since a read of an old record is rare. The same script counts in the store in two tabs, one step for each lock, through `src/tabs.ts` itself. In three runs of 50,000 steps 2, 10 and 34 were lost without the number. With it none was lost, and a tab read an old value 3 times, never and 57 times, and waited each time |
 
 No other browser was tested.
 
@@ -275,15 +275,20 @@ Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `Cer
 
 ## Faults planted
 
-The code was tried with 98 faults, one at a time, and the tests catch each. The groups below hold 73 of them, tried again after the last change of the sender. The other 25 are of what came with that change.
+The code was tried with 119 faults, one at a time, and the tests catch each. The groups below the next table hold 73 of them. The other 46 are of a store that is lost, of how a call ends and of the database.
 
 | New group | Faults |
 |---|---|
-| R12, a lost store | Nothing is settled. Only the next nonce counts, or a node is taken to hold one ahead. How far the lost ones went is not noted. A nonce is used by a payment signed for another. The chain is not read. Payments may be signed meanwhile. A good record is replaced. A new one begins by itself, has no floor, or is not the last. A damaged record is thrown away, or drops all for one bad payment, or what still reads is dropped. One that it calls unsent stays unsent |
+| R12, a lost store | Only the next nonce counts, or one too few, or the call ends one too early. The number in the database, or what the old record shows, is passed over. The count is certain at once, or once the nonce rises, or goes to the database before it is. It is not kept, or not taken up again. A recovery that has not ended counts as done. A nonce is used by a payment signed for another. The chain is not read. Payments may be signed meanwhile. A person's time to approve counts. A good record is replaced. The new one has no floor, or is not the last. A damaged record is thrown away |
+| R13, the lost names | `send` or `resume` takes one, also one that was lost while the call waited. `forget` leaves the mark. No names are kept, or only those of a record that parses, or a quoted one is cut |
+| R2 after a loss | A running call goes on sending. The tabs are not told of a record that its writer did not note. The database goes back to a lower number |
+| What a recovery says | The number of payments is not told. After a payment it says that nothing was sent. A time that ran out reads as ended by the app |
 | How a call ends | A time that ran out is told as ended by the app, and the reverse. A round that was cut short counts. A person is asked for a call that has ended |
 | The database | It reads nothing, or is waited for. Locks and no database are passed over, or Node is refused. An older number does not read. A connection stays open |
 
-The first of them is also found by the random runs alone, as a payment that is made twice. Six passed at first. Five got a test. The sixth was a wait for running calls that nothing needs, so that code went.
+One passed at first, a name that is lost while its call waits to sign, and got a test. Another showed that the chain was read once more than anything goes by, so that code went.
+
+The fifth review found three ways to a second payment of a name that a recovery still knew. With the code as it was then, 700 random runs find them: a corrected payment after a refusal 24 times, a new signature after one that never left 6 times, and a second attempt after `cannotCommit` once, or 8 times with those that the old record held as unknown.
 
 Two faults in the running program are caught by the live check against a devnet: a `settle` that ends after its first round, with a reason and without. An earlier form of that check went on with every unknown payment, and passed with both.
 

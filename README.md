@@ -596,9 +596,9 @@ That no payment is made twice rests on three things which the SDK cannot check:
   `localStorage` even when its turn has come. Two tabs of Chromium 145 were tested, and
   no other browser. Of 900 orders each was paid once there, and without the locks 21
   of 90 were paid twice. The old read is rare, and no order met one. It was counted
-  apart from any payment: in two runs of 50,000 steps a count in the store lost 2 and
-  10 without the number in the database, and none with it. In the first of the runs
-  with it an old read came up 3 times and was caught. In the second none came up.
+  apart from any payment, in three runs of 50,000 steps. Without the number in the
+  database a count in the store lost 2, 10 and 34. With it none was lost: an old read
+  came up 3 times, never and 57 times, and was caught each time.
   Where a browser refuses either, as on a page in a sandbox,
   or has locks and no database, the call fails with `lock_refused`. With
   `withoutLocks` you see to it yourself that one tab pays. A browser that has no
