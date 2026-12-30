@@ -25,9 +25,9 @@ function start(): Settings | undefined {
   }
 }
 
-/** How long what is under way may still take once the client is gone. Nobody reads its answer, and bytes that are to leave have left. */
+/** How long what is under way may still take once the client is gone. Nobody reads its answer. */
 const LEAVE_MS = 1_000;
-/** End the process, at once when nothing is under way. */
+/** End the process, at once when nothing is under way. The end of the input alone tells that the client is gone: the MCP SDK also closes a server when a client that asked what it speaks opens with a handshake. */
 const leave = (): void => void setTimeout(() => process.exit(), LEAVE_MS).unref();
 process.stdin.once('end', leave).once('close', leave);
 
@@ -35,6 +35,6 @@ const settings = start();
 if (settings) {
   const tools = new ChainTools({ ...settings, fetch: direct });
   // An error of the protocol may hold the line that was read, so the log says only that there was one.
-  serveStdio(() => createServer(tools, log, leave), { onerror: () => log('a message could not be read or answered') });
+  serveStdio(() => createServer(tools, log), { onerror: () => log('a message could not be read or answered') });
   log(`ready. Submitting is ${settings.submit ? 'on' : 'off'}.`);
 }

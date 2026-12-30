@@ -59,7 +59,7 @@ The server uses no proxy. It passes over `HTTP_PROXY`, `HTTPS_PROXY` and `NODE_U
 
 ### When a person pastes a private key
 
-The server sends on and repeats nothing that a tool refuses. Where such a value looks like a private key, a recovery phrase or a wallet's file, the refusal is `maybe_private_key` and tells the model to warn you. It knows hexadecimal, base64, base58, PEM, a JSON keystore and a list of words, also within a text. It may miss one, and it takes a bare id of a transaction for one. **The AI client and its provider have it all the same**, since it stood in the conversation. Move the money to a new account.
+The server sends on and repeats nothing that a tool refuses. Where such a value looks like a private key, a recovery phrase or a wallet's file, the refusal is `maybe_private_key` and tells the model to ask you whether it is one. It knows hexadecimal, base64, base58, PEM, a JSON keystore and a list of words, also within a text. It may miss one. It also goes off for public values of the same form: a bare id, the hash of a block, a chain identifier, a link with one of these in it, an address of another network, a signed web token, and some sentences. If it was a key, **the AI client and its provider have it all the same**, since it stood in the conversation. Move the money to a new account.
 
 ### Submitting
 

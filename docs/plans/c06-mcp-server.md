@@ -50,11 +50,11 @@ Version 2 also brings less with it. The server needs three packages beside it at
 
 | Value | What happens |
 |---|---|
-| Hexadecimal of 32 or 64 bytes, joined, in pairs or groups, base64 or base58, PEM, a JSON keystore, twelve words or more, each also within a text or an inner value | Refused as `maybe_private_key`, with what to tell the person |
+| Hexadecimal of 32 or 64 bytes, joined, in pairs or groups, base64 or base58, PEM, a JSON keystore, twelve words or more, each also within a text or an inner value | Refused as `maybe_private_key`, with what to ask the person |
 | Anything else that a field does not take | Refused as `bad_input`, by the name of the field |
 | Bytes that have the length of a transaction | Decoded and their signature checked on this machine. What fails is refused as `bad_transaction` |
 
-`secrets.ts` tells the first row from the second. It words the refusal and decides nothing else. A wrong address, signed bytes over lines and an ordinary sentence do not set it off. A bare id of a transaction does, and so may twelve words in a row of 3 to 8 letters.
+`secrets.ts` tells the first row from the second. It words the refusal and decides nothing else. A mistyped address of this chain, an id with `tx:` in front and signed bytes over lines do not set it off. Public values of the same form do: a bare id, the hash of a block and a chain identifier, both of which this server gives, a link to an explorer, an address of another network and a signed web token. So does an ordinary sentence with twelve words in a row of 3 to 8 letters. The refusal therefore has the model ask the person whether it is a key, and speaks of moving money only for the case that they say so.
 
 None of them is sent to the gateway, repeated in the answer or written to the log. The words for it are fixed, or hold the name of a known field.
 
@@ -107,7 +107,7 @@ The schema of the output is the wall: it has no field for free text but those th
 ## Limits
 
 - Four calls at once, and 200 ms between the start of two. Most calls make two requests, so that keeps to the 10 a second that a gateway takes from one address.
-- When the client closes the input, the process ends at once, or after one second where a request is under way. Bytes that were to leave have left by then.
+- When the client closes the input, the process ends at once, or after one second where a request is under way. A submit whose connection takes longer than that to open may not have left, and nobody is told. The client got no answer, which the description calls a doubt. Only the end of the input ends the process. The MCP SDK also closes its server object when a client asks `server/discover` and then opens with a handshake, so that is no sign that the client is gone.
 - At most 50 items of a history, 20 when no limit is given. A gateway that sends more is refused.
 
 ## What CI runs

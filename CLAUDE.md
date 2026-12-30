@@ -51,7 +51,7 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 1106 tests in 27 files, golden vectors, recorded gateway answers and the tools of `mcp/` included |
+| Tests | `npm test` | pass, 1108 tests in 27 files, golden vectors, recorded gateway answers and the tools of `mcp/` included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |
@@ -59,7 +59,7 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 | Contract | `scripts/refresh-contract.sh --check <cerebral-node checkout>` | pass at the commit in `contract/SOURCE` |
 | Devnet | `npm run test:devnet -- <cerebral-node checkout>` | pass at the same commit |
 | Harness | `npm run test:harness -- <cerebral-node checkout>` | pass, 6 tests |
-| MCP server | in `mcp/`, after the root's build: `npm ci`, `npm run typecheck`, `npm test`, `npm audit` | pass, 11 tests, 0 vulnerabilities. No CI job runs it. It needs `openssl` |
+| MCP server | in `mcp/`, after the root's build: `npm ci`, `npm run typecheck`, `npm test`, `npm audit` | pass, 12 tests, 0 vulnerabilities. No CI job runs it. It needs `openssl` |
 | MCP devnet | in `mcp/`: `npm run test:devnet -- <cerebral-node checkout>` | pass, 4 tests |
 | Tabs | `CHROMIUM=<program> npm run test:tabs -- 600` | pass with Chromium 145, 900 payments and none made twice. It downloads no browser |
 | Measure | `npm run bench` | the time the checks take on the machine it runs on |

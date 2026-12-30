@@ -14,11 +14,10 @@ const INSTRUCTIONS = [
   'While it is not known what became of a transaction, never have another signed in its place.',
 ].join(' ');
 
-/** A server for one connection. `log` gets a line for each call: the tool, how it ended and how long it took, and nothing of what was asked. `closed` is called when the connection is over. */
-export function createServer(tools: ChainTools, log: (line: string) => void, closed: () => void): Server {
+/** A server for one connection. `log` gets a line for each call: the tool, how it ended and how long it took, and nothing of what was asked. */
+export function createServer(tools: ChainTools, log: (line: string) => void): Server {
   const server = new Server({ name: 'cerebral-mcp', version }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
   // Its type is any JSON, and those of `schema.ts` say more than that.
-  server.onclose = closed;
   server.setRequestHandler('tools/list', async () => ({ tools: tools.list as unknown as Tool[] }));
   server.setRequestHandler('tools/call', async ({ params }, { mcpReq }) => {
     if (!tools.list.some(({ name }) => name === params.name)) {

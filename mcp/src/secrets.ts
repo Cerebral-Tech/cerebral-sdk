@@ -3,8 +3,10 @@
  * a wallet's file, so that the person is told. It only words the refusal: what
  * a tool refuses is neither sent nor repeated, whatever this says.
  *
- * It looks for forms that an address, an id with `tx:` in front and signed bytes
- * do not have. A bare id of a transaction does have the form of a key.
+ * It looks for forms that an address of this chain, an id with `tx:` in front and
+ * signed bytes do not have. Other public values do have them, such as a bare id,
+ * the hash of a block or an address of another network, so the refusal has the
+ * model ask the person.
  */
 
 const KEY_HEX = /(?<![0-9a-z])(?<!tx:)(0x)?([0-9a-f]{64}|[0-9a-f]{128})(?![0-9a-z])/i;
@@ -18,7 +20,7 @@ const NAMED_FIELD = /^(private_?key|secret_?key|seed|mnemonic|ciphertext)$/i;
 /** A run of letters and digits as base64 and base58 have it. */
 const RUN = /[A-Za-z0-9+/_-]{32,}/g;
 const HEX_ONLY = /^(0x)?[0-9a-f]+$/i;
-/** A word of a recovery phrase has 3 to 8 letters, and a phrase 12 words or more. Few sentences have that many with no shorter one among them. */
+/** A word of a recovery phrase has 3 to 8 letters, and a phrase 12 words or more. Not many sentences have that many with no shorter one among them. */
 const PHRASE_WORDS = 12;
 
 /** How much of a text and how many values are looked at. A key that was pasted stands near the beginning. */

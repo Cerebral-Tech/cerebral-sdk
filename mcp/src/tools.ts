@@ -193,7 +193,9 @@ export class ChainTools {
       doubt = { ...reasonOf(answer.reason), known: "The gateway's node did not take this copy, for the reason given." };
     } catch (error) {
       const reason = CerebralError.is(error) ? error.details?.reason : undefined;
-      doubt = { ...(reason === undefined ? {} : reasonOf(reason)), known: 'The bytes were sent, and no answer says what became of them.' };
+      // With `bad_answer` the reason is the SDK's own word for its check, and no stranger's.
+      const own = CerebralError.is(error) && error.code === CerebralErrorCode.BadAnswer;
+      doubt = { ...(reason === undefined ? {} : own ? { reason } : reasonOf(reason)), known: 'The bytes were sent, and no answer says what became of them.' };
     }
     try {
       const found = await look(client, id, AbortSignal.timeout(this.callMs / 3));
@@ -287,7 +289,7 @@ function checkInput({ inputSchema }: ToolDefinition, args: unknown): void {
   if (maybeKey(args)) {
     throw new Refusal(
       'maybe_private_key',
-      'A value has the form of a private key or a recovery phrase. It was not sent on and is not repeated here. If it is one, tell the person that this conversation now holds it, and that the money should go to a new account. No tool here needs a key. If it is the id of a transaction, and a wallet, an explorer or this server gave it as one, call get_transaction with tx: in front of it.',
+      'A value has the form of a private key or a recovery phrase. It was not sent on and is not repeated here. Ask the person whether it is one. Only if they say so, tell them that this conversation now holds it and that the money should go to a new account. The id of a transaction, the hash of a block, a chain identifier or an address of another network looks the same. No tool here needs a key. To look up the id of a transaction that a wallet, an explorer or this server gave, call get_transaction with tx: in front of it.',
     );
   }
   throw new Refusal('bad_input', `The input does not hold: ${wrong}.`);
