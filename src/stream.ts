@@ -26,20 +26,24 @@ export interface StreamOptions {
 export interface FollowOptions extends StreamOptions {
   /** The height of the last block the app has dealt with, 0 for none. The first block given is the one after it. The chain's present height when not set. */
   after?: number;
+  /** The hash of the block at `after`, as the app stored it. The first block given must then follow it, which shows a chain that was started afresh. */
+  afterHash?: Hex;
   /** How often to read the height where no body streams, in milliseconds. 2000 when not set. */
   pollMs?: number;
   /** Told of each fault that the following goes on through. */
   onTrouble?: (error: CerebralError) => void;
 }
 
-/** A block as `followBlocks` gives it. */
+/** A block as `followBlocks` gives it, read by its height. */
 export interface ChainBlock {
   height: number;
   hash: Hex;
   /** What the network did by itself at the start of the block, in order. */
   transitions: Gateway.Transition[];
-  /** Its transactions, in order. `kind` is there when the block came from the stream; a block read by height does not name it. */
-  transactions: Array<{ id: Hex; position: number; kind?: Gateway.Kind }>;
+  /** The hash of the block before it, held to the block given before this one. */
+  parent: Hex;
+  /** The ids of its transactions, in order. */
+  txIds: Hex[];
 }
 
 const EVENTS = '/v1/events';
@@ -55,12 +59,17 @@ export async function* readEvents(
   { signal, idleMs = 45_000, onOpen }: StreamOptions,
 ): AsyncGenerator<Gateway.StreamEvent, void, undefined> {
   const connection = new AbortController();
-  const stop = (): void => connection.abort();
+  let close: () => void = () => undefined;
+  /** End the connection at once, also while the app holds the last event. */
+  const stop = (): void => {
+    connection.abort();
+    close();
+    close = () => undefined;
+  };
   if (signal?.aborted) {
     return;
   }
   signal?.addEventListener('abort', stop, { once: true });
-  let close: () => Promise<unknown> = async () => undefined;
   try {
     const { body } = await open(connection.signal);
     if (!body || typeof TextDecoder === 'undefined') {
@@ -70,7 +79,7 @@ export async function* readEvents(
       );
     }
     const reader = body.getReader();
-    close = () => reader.cancel();
+    close = () => void reader.cancel().catch(() => undefined); // one that is broken already cannot be closed
     onOpen?.();
     const decoder = new TextDecoder();
     const lines = new Lines();
@@ -101,8 +110,7 @@ export async function* readEvents(
     }
   } finally {
     signal?.removeEventListener('abort', stop);
-    connection.abort();
-    close().catch(() => undefined); // one that is broken already cannot be closed
+    stop();
   }
 }
 
@@ -164,18 +172,10 @@ function eventOf(data: string): Gateway.StreamEvent {
 export async function* followBlocks(gateway: GatewayClient, options: FollowOptions): AsyncGenerator<ChainBlock, void, undefined> {
   const { signal, pollMs = 2_000, onTrouble } = options;
   let last = options.after;
-  let lastHash: Hex | undefined;
+  let lastHash = options.afterHash;
   let chainId: ChainId | undefined;
   let streams = true;
   let wait = FIRST_WAIT_MS;
-
-  /** Take a block as the next one. */
-  const take = (block: ChainBlock): ChainBlock => {
-    last = block.height;
-    lastHash = block.hash;
-    wait = FIRST_WAIT_MS;
-    return block;
-  };
 
   /** Read the blocks up to the height of the chain, or up to `to`. */
   async function* readUp(to?: number): AsyncGenerator<ChainBlock, void, undefined> {
@@ -187,35 +187,46 @@ export async function* followBlocks(gateway: GatewayClient, options: FollowOptio
       chainId = status.chainId;
       last ??= status.height;
       to = status.height;
+      if (to < last) {
+        throw new CerebralError(CerebralErrorCode.GatewayError, `The chain is at height ${to} and the app has seen ${last}. The node is behind, or the chain was started afresh.`, {
+          details: { reason: 'node_behind' },
+        });
+      }
     }
     while ((last as number) < to) {
       const { height, hash, parent, transitions, txIds } = await gateway.getBlock((last as number) + 1, { signal });
       if (lastHash !== undefined && parent !== lastHash) {
         throw badAnswer(`/v1/blocks/${height}`, 'the block does not follow the one before it', 'parent_mismatch');
       }
-      yield take({ height, hash, transitions, transactions: txIds.map((id, position) => ({ id, position })) });
+      last = height;
+      lastHash = hash;
+      wait = FIRST_WAIT_MS;
+      yield { height, hash, parent, transitions, txIds };
     }
   }
 
-  /** Give the blocks of one connection, and those made while it opened. */
+  /**
+   * Give the blocks of one connection, and those made while it opened. The
+   * stream says only that there is a block: it is read by its height, since an
+   * event does not name its parent and nothing holds a block's events together.
+   */
   async function* stream(): AsyncGenerator<ChainBlock, void, undefined> {
     const connection = new AbortController();
     const stop = (): void => connection.abort();
     signal?.addEventListener('abort', stop, { once: true });
+    let opened: () => void = () => undefined;
+    const open = new Promise<void>((done) => (opened = done));
+    const events = gateway.streamEvents({ idleMs: options.idleMs, signal: connection.signal, onOpen: opened });
     try {
-      let opened: () => void = () => undefined;
-      const open = new Promise<void>((done) => (opened = done));
-      const blocks = wholeBlocks(gateway.streamEvents({ idleMs: options.idleMs, signal: connection.signal, onOpen: opened }));
-      let next = blocks.next();
+      let next = events.next();
       next.catch(() => undefined); // it is awaited below, unless a read by height fails first
       await Promise.race([open, next]);
       yield* readUp();
       for (let one = await next; !one.done; one = await next) {
-        if (one.value.height > (last as number)) {
-          yield* readUp(one.value.height - 1);
-          yield take(one.value);
+        if (one.value.type === 'block' && one.value.height > (last as number)) {
+          yield* readUp(one.value.height);
         }
-        next = blocks.next();
+        next = events.next();
       }
     } finally {
       signal?.removeEventListener('abort', stop);
@@ -255,28 +266,5 @@ export async function* followBlocks(gateway: GatewayClient, options: FollowOptio
 
 /** Whether following goes on after a fault: one that may pass, or a block that a node behind the gateway does not hold yet. */
 function goesOn(error: unknown): error is CerebralError {
-  return mayPass(error) || (CerebralError.is(error) && error.details?.reason === 'block_not_found');
-}
-
-/** Put the events of the stream together into blocks. One whose events the end cuts off is dropped, and read by height later. */
-async function* wholeBlocks(events: AsyncIterable<Gateway.StreamEvent>): AsyncGenerator<ChainBlock, void, undefined> {
-  let block: (ChainBlock & { txCount: number; transitionCount: number }) | undefined;
-  for await (const event of events) {
-    if (event.type === 'block') {
-      const { height, hash, txCount, transitionCount } = event;
-      block = { height, hash, transitions: [], transactions: [], txCount, transitionCount };
-    } else if (block === undefined) {
-      continue;
-    } else if (event.type === 'tx') {
-      const { id, position, kind } = event;
-      block.transactions.push({ id, position, kind });
-    } else {
-      block.transitions.push(event);
-    }
-    const { txCount, transitionCount, ...whole } = block;
-    if (whole.transactions.length === txCount && whole.transitions.length === transitionCount) {
-      yield whole;
-      block = undefined;
-    }
-  }
+  return mayPass(error) || (CerebralError.is(error) && (error.details?.reason === 'block_not_found' || error.details?.reason === 'node_behind'));
 }

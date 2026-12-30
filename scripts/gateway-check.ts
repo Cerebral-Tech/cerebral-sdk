@@ -195,10 +195,10 @@ while ((seen.at(-1)?.height ?? 0) < last) await new Promise((done) => setTimeout
 stop.abort();
 await following;
 deepEqual(seen.map(({ height }) => height), seen.map((_, i) => from + 1 + i));
-const inBlocks = seen.flatMap(({ transactions }) => transactions.map(({ id }) => id));
+const inBlocks = seen.flatMap(({ txIds }) => txIds);
 for (const { txId, height } of committed) {
   equal(inBlocks.filter((id) => id === txId).length, 1);
-  ok(seen.find((block) => block.height === height)?.transactions.some(({ id }) => id === txId));
+  ok(seen.find((block) => block.height === height)?.txIds.includes(txId));
 }
 const history: string[] = [];
 for await (const { items } of gateway.pages((cursor) => gateway.getAccountHistory(phone.address, { limit: 3, cursor }))) {

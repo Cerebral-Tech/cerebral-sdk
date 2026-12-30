@@ -37,7 +37,7 @@ export interface GatewayResponse {
   readonly status: number;
   readonly headers: { get(name: string): string | null };
   text(): Promise<string>;
-  /** The body as it arrives. React Native's own `fetch` has none, and then the event stream cannot be read. */
+  /** The body as it arrives. React Native's own `fetch` has none: the event stream cannot be read then, and an answer is measured only once it is whole. */
   readonly body?: {
     getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array | undefined }>; cancel(): Promise<unknown> };
   } | null;
@@ -116,6 +116,8 @@ export type SubmitAnswer =
 const MAX_WAIT_MS = 30_000;
 /** Longer than the gateway waits for its faucet, 30 s. */
 const FAUCET_TIMEOUT_MS = 35_000;
+/** The longest body that is read, in bytes. The longest that the contract allows is a page of 200 items, some 100 KB. */
+const MAX_ANSWER_BYTES = 4_000_000;
 const RETRIED = new Set([408, 429, 502, 503, 504]);
 const KNOWN_REASONS: ReadonlySet<unknown> = new Set(REASONS);
 
@@ -362,15 +364,15 @@ export class GatewayClient {
 
   /**
    * Every block after a height, in order, with no gap and no double: read by
-   * height up to now, then from the stream, and by height again across a
-   * connection that ended. Where no body streams it reads by height alone.
+   * height up to now, and then as the stream says that there is one. Where no
+   * body streams it asks for the height now and then.
    *
-   * Store the height of each block once you have dealt with it, and pass the
-   * last one as `after` at the next start. It goes on through faults that may
+   * Store the height and the hash of each block once you have dealt with it, and
+   * pass the last as `after` and `afterHash` at the next start. It goes on through faults that may
    * pass and gives each to `onTrouble`. It ends at the `signal` with no error,
    * or when the loop is left.
    *
-   * @throws {CerebralError} `bad_answer` when a block does not follow the one before it (`parent_mismatch`) or the chain is another (`wrong_chain`).
+   * @throws {CerebralError} `bad_answer` when a block does not follow the one before it (`parent_mismatch`), or the chain is another (`wrong_chain`).
    */
   followBlocks(options: FollowOptions = {}): AsyncGenerator<ChainBlock, void, undefined> {
     if (options.after !== undefined) {
@@ -442,7 +444,7 @@ export class GatewayClient {
   ): Promise<{ status: number; text: string; retryAfterMs: number | undefined }> {
     return within(path, timeoutMs, signal, async (inner) => {
       const answer = await this.fetch(`${this.baseUrl}${path}`, requestOf(method, inner, body));
-      return { status: answer.status, text: await answer.text(), retryAfterMs: retryAfter(answer) };
+      return { status: answer.status, text: await textOf(answer, path), retryAfterMs: retryAfter(answer) };
     });
   }
 
@@ -452,7 +454,7 @@ export class GatewayClient {
       this.fetch(`${this.baseUrl}${path}`, { ...requestOf('GET', signal), headers: { accept: 'text/event-stream' } }),
     );
     if (answer.status !== 200) {
-      const text = await within(path, this.timeoutMs, signal, () => answer.text());
+      const text = await within(path, this.timeoutMs, signal, () => textOf(answer, path));
       throw gatewayError(path, answer.status, text, retryAfter(answer));
     }
     return answer;
@@ -549,6 +551,36 @@ async function within<T>(path: string, ms: number, signal: AbortSignal | undefin
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', end);
+  }
+}
+
+/** The text of a body, up to the longest that is read. Where the body does not stream, it is measured once it is there. */
+async function textOf(answer: GatewayResponse, path: string): Promise<string> {
+  const tooLarge = (): CerebralError => badAnswer(path, `it is longer than ${MAX_ANSWER_BYTES} bytes`, 'answer_too_large');
+  if (Number(answer.headers.get('content-length') ?? 0) > MAX_ANSWER_BYTES) {
+    throw tooLarge();
+  }
+  if (!answer.body || typeof TextDecoder === 'undefined') {
+    const text = await answer.text();
+    if (text.length > MAX_ANSWER_BYTES) {
+      throw tooLarge();
+    }
+    return text;
+  }
+  const reader = answer.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  for (let bytes = 0; ; ) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return text + decoder.decode();
+    }
+    bytes += value?.length ?? 0;
+    if (bytes > MAX_ANSWER_BYTES) {
+      reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    text += decoder.decode(value, { stream: true });
   }
 }
 

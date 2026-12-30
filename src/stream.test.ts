@@ -17,7 +17,10 @@ const block = (height: number) => ({
   tx_ids: Array.from({ length: txCount(height) }, (_, i) => txOf(height, i)), transitions: transitions(height),
 });
 const event = (data: { type: string; [field: string]: unknown }): string => `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`;
-const run = (height: number): string =>
+/** The highest block that a stream has named: a gateway serves it from then on. */
+let named = 0;
+const run = (height: number): string => (named = Math.max(named, height), runOf(height));
+const runOf = (height: number): string =>
   [
     { type: 'block', height, hash: hashOf(height), tx_count: txCount(height), transition_count: transitions(height).length },
     ...(transitions(height) as Array<{ type: string }>),
@@ -29,6 +32,7 @@ const run = (height: number): string =>
 /** A gateway at `head` whose every connection to the stream gives the next of `streams`. */
 function chain(head: number, streams: Array<(at: { head: number }) => GatewayResponse>, instead: (path: string) => GatewayResponse | undefined = () => undefined) {
   const at = { head };
+  named = 0;
   const { fetch, asked } = gatewayFetch(({ url }) => {
     const path = new URL(url).pathname;
     const other = instead(path);
@@ -36,11 +40,11 @@ function chain(head: number, streams: Array<(at: { head: number }) => GatewayRes
     if (path === '/v1/events') return (streams.shift() ?? (() => refusal(503, 'busy')))(at);
     if (path === '/v1/chain/status') {
       return answer(200, {
-        protocol_version: 5, chain_id: CHAIN, height: at.head, head_hash: hashOf(at.head), root_hash: hashOf(9), mempool_size: 0, fee_refusals: 0,
+        protocol_version: 5, chain_id: CHAIN, height: Math.max(at.head, named), head_hash: hashOf(at.head), root_hash: hashOf(9), mempool_size: 0, fee_refusals: 0,
       });
     }
     const height = Number(path.split('/').at(-1));
-    return height <= at.head ? answer(200, block(height)) : refusal(404, 'block_not_found');
+    return height <= Math.max(at.head, named) ? answer(200, block(height)) : refusal(404, 'block_not_found');
   });
   const gateway = new GatewayClient({ baseUrl: 'https://gateway.example', fetch, retryBaseMs: 1, readRetries: 0 });
   return { gateway, at, paths: () => asked.map(({ url }) => new URL(url).pathname) };
@@ -144,17 +148,18 @@ describe('following the blocks', () => {
     ]);
     const blocks = await follow(gateway, 7, { after: 2 });
     expect(heights(blocks)).toEqual([3, 4, 5, 6, 7, 8, 9]);
-    expect(paths().filter((path) => path.startsWith('/v1/blocks/'))).toEqual([3, 4, 5, 6, 7].map((height) => `/v1/blocks/${height}`));
+    expect(paths().filter((path) => path.startsWith('/v1/blocks/'))).toEqual([3, 4, 5, 6, 7, 8, 9].map((height) => `/v1/blocks/${height}`));
   });
 
-  it('gives a block the same content by either way, but for the kinds', async () => {
+  it('gives a block whole, whichever of its events have come', async () => {
     const [read] = await follow(chain(8, []).gateway, 1, { after: 7 });
-    const [streamedOne] = await follow(chain(7, [() => streamed([run(8)], true)]).gateway, 1, { after: 7 });
     expect(read).toEqual({
-      height: 8, hash: hashOf(8), transactions: [0, 1].map((position) => ({ id: txOf(8, position), position })),
+      height: 8, hash: hashOf(8), parent: hashOf(7), txIds: [txOf(8, 0), txOf(8, 1)],
       transitions: [expect.objectContaining({ type: 'payment_settled', paymentId: hashOf(8) })],
     });
-    expect(streamedOne).toEqual({ ...read, transactions: read?.transactions.map((one) => ({ ...one, kind: 'refund' })) });
+    const first = run(8).slice(0, run(8).indexOf('\n\n') + 2);
+    const { gateway } = chain(7, [(at) => ((at.head = 8), streamed([first], true))]);
+    expect(await follow(gateway, 1, { after: 7 })).toEqual([read]);
   });
 
   it('starts at the next block when the app names none', async () => {
