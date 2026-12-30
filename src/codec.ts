@@ -9,8 +9,11 @@
  * - A byte string is its `u64` length, then its bytes; a list is its `u64`
  *   count, then its items.
  * - A public key or a signature is a one-byte scheme, then the key or the
- *   64 signature bytes. Scheme 0 is Ed25519. Scheme 1 (ECDSA P-256) is
- *   assigned and refused, and every other scheme value is unknown and refused.
+ *   64 signature bytes. Scheme 0 is Ed25519, with a 32-byte key. Scheme 1 is
+ *   ECDSA P-256, with a 33-byte compressed key: the account of a transaction
+ *   holds one where the network's genesis file enables scheme 1. Validator ids
+ *   and certificate signatures are scheme 0, and every other scheme value is
+ *   unknown and refused.
  *
  * The {@link Reader} is strict: it never reads past the end of its input and
  * names the field it was reading when it fails. Callers that decode a whole
@@ -20,19 +23,14 @@
  */
 
 import { CerebralError } from './errors.js';
+import { ACCOUNT_BYTES, ACCOUNT_BYTES_SCHEME_1 } from './node.generated.js';
 import type { Hex } from './types.js';
 
 /** Scheme byte of an Ed25519 key or signature. */
 export const SCHEME_ED25519 = 0;
-/**
- * Scheme byte of an ECDSA P-256 key or signature. Assigned, and refused before
- * every key and signature this SDK reads, as cerebral-node refuses it in every
- * account field at the commit `node.generated.ts` names, whether or not its
- * genesis file enables it.
- */
+/** Scheme byte of an ECDSA P-256 key or signature, the keys that the keystore of a phone holds. */
 export const SCHEME_P256 = 1;
-/** Bytes of an encoded Ed25519 account: the scheme byte then the 32-byte public key. */
-export const ACCOUNT_BYTES = 33;
+export { ACCOUNT_BYTES, ACCOUNT_BYTES_SCHEME_1 };
 /** Bytes of an encoded Ed25519 signature: the scheme byte then 64 bytes. */
 export const SIGNATURE_BYTES = 65;
 
@@ -115,17 +113,34 @@ export function fixedBytes(hex: Hex, length: number, label: string): Uint8Array 
 }
 
 /**
- * Decode a hex address and assert it is exactly 32 bytes.
- *
- * An address is the Ed25519 public key of the account. On the wire it is
- * preceded by its scheme byte, which the encoder adds.
+ * Decode an address: an encoded account, its scheme byte then its key. A
+ * scheme 0 account is 33 bytes (`00`, then an Ed25519 key) and a scheme 1
+ * account 34 (`01`, then a compressed P-256 key). It checks the form alone,
+ * not that the key is a point of its curve.
  *
  * @param hex   The address hex.
  * @param label Field name used in error messages.
- * @throws {CerebralError} `invalid_argument` if the address is not 32 bytes.
+ * @returns The encoded account.
+ * @throws {CerebralError} `invalid_argument` if the value is not an encoded account.
  */
 export function decodeAddress(hex: Hex, label: string): Uint8Array {
-  return fixedBytes(hex, KEY_BYTES, label);
+  const bytes = hexToBytes(hex, label);
+  if (bytes.length === KEY_BYTES) {
+    throw CerebralError.invalidArgument(
+      `${label} is a bare 32-byte key. An account is written as its scheme byte then its key: put 00 in front of an Ed25519 key.`,
+    );
+  }
+  const scheme = bytes[0];
+  const sized = bytes.length === ACCOUNT_BYTES || bytes.length === ACCOUNT_BYTES_SCHEME_1;
+  if (sized && scheme !== SCHEME_ED25519 && scheme !== SCHEME_P256) {
+    throw CerebralError.invalidArgument(`${label} has account scheme ${scheme}, which is not assigned.`);
+  }
+  if (bytes.length !== (scheme === SCHEME_P256 ? ACCOUNT_BYTES_SCHEME_1 : ACCOUNT_BYTES)) {
+    throw CerebralError.invalidArgument(
+      `${label} must be an account in hex: 00 then a 32-byte Ed25519 key (66 characters), or 01 then a 33-byte P-256 key (68 characters); got ${bytes.length} ${bytes.length === 1 ? 'byte' : 'bytes'}.`,
+    );
+  }
+  return bytes;
 }
 
 /**
@@ -342,6 +357,19 @@ export class Reader {
   ed25519Signature(what: string): Uint8Array {
     this.scheme(what);
     return this.take(RAW_SIGNATURE_BYTES, what);
+  }
+
+  /**
+   * An account: its scheme byte, then the key of that scheme, returned with the
+   * byte. Scheme 1 is refused as disabled unless `p256` is set.
+   */
+  account(what: string, p256: boolean): Uint8Array {
+    const [scheme] = this.peek(1);
+    if (scheme === SCHEME_P256 && p256) {
+      return this.take(ACCOUNT_BYTES_SCHEME_1, what);
+    }
+    const key = this.ed25519Key(what);
+    return Uint8Array.from([SCHEME_ED25519, ...key]);
   }
 
   /** Refuse trailing bytes. */

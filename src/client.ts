@@ -18,7 +18,7 @@ import { bytesToHex, hexToBytes, normaliseHex } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { EventsTransport, type EventHandler } from './events.js';
 import { HandshakeManager, UnconfiguredAttestationProvider } from './handshake.js';
-import { ZERO_CHAIN_ID, checkChainId, parseHex32 } from './intent.js';
+import { ZERO_CHAIN_ID, checkChainId, parseAccount } from './intent.js';
 import { measure, measured, outcomeOf } from './measure.js';
 import { NODE_REASONS } from './node.generated.js';
 import { RpcTransport } from './rpc.js';
@@ -117,19 +117,19 @@ export class CerebralClient {
   /**
    * Read an account's balance, nonce, and existence.
    *
-   * @param address The 32-byte account address, hex-encoded.
+   * @param address The account, see {@link Address}.
    * @returns The account view. Unknown accounts return zeroed fields with `exists: false`.
    * @throws {CerebralError} `invalid_argument` if the address is malformed, or on transport failure.
    */
   async getAccount(address: Address): Promise<AccountView> {
-    const normalised = parseHex32(address, 'address');
+    const normalised = parseAccount(address, 'address');
     return this.rpc.getAccount(normalised);
   }
 
   /**
    * Read an account balance. Convenience over {@link getAccount}.
    *
-   * @param address The 32-byte account address, hex-encoded.
+   * @param address The account, see {@link Address}.
    * @returns The balance in the smallest unit, as a decimal string.
    * @throws {CerebralError} `invalid_argument` if the address is malformed, or on transport failure.
    */
@@ -276,13 +276,13 @@ export class CerebralClient {
       );
     }
 
-    // The enclave contract of SignPayload: pure Ed25519 by `from` over the
-    // transaction id. Anything else is refused before it can be submitted.
+    // The enclave contract of SignPayload: a signature by `from`, under the
+    // scheme of its account, over the transaction id. Anything else is refused before it can be submitted.
     const signedTx: SignedTx = { tx, signature: signed.signature };
     if (!verifySignedTx(signedTx)) {
       throw new CerebralError(
         CerebralErrorCode.SignatureInvalid,
-        `The enclave returned a signature that does not verify for ${from} over the transaction id. The enclave must sign SHA-256(tag || 0x00 || bytes) with pure Ed25519 (not Ed25519ph, not the raw bytes); the transaction was not submitted.`,
+        `The enclave returned a signature that does not verify for ${from} over the transaction id. The enclave must sign D = SHA-256(tag || 0x00 || bytes), not the raw bytes: for a 00 account with pure Ed25519 (not Ed25519ph), for a 01 account with ECDSA P-256 over SHA-256(D) with a low s; the transaction was not submitted.`,
         { details: { reason: 'enclave_signature_invalid' } },
       );
     }

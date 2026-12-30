@@ -39,7 +39,10 @@ const validators = [0x11, 0x12, 0x13, 0x14]
   .map((seed) => ({ seed, id: bytesToHex(ed25519PublicKey(seed)) }))
   .sort((a, b) => (a.id < b.id ? -1 : 1));
 const payment = decodeSignedTx(hexToBytes(vector('transactions.json', 'tx_instant_payment')['bytes_hex'] as string));
-const [payer, payee] = [validators[0]?.id as string, validators[1]?.id as string];
+const [payer, payee] = [`00${validators[0]?.id}`, `00${validators[1]?.id}`];
+const scheme1 = decodeSignedTx(hexToBytes(vector('transactions_p256.json', 'tx_instant_payment_scheme_1')['bytes_hex'] as string), {
+  enabledSchemes: [0, 1],
+});
 const intent = { from: payer, to: payee, amount: '250', nonce: 3, reference: randomReference() };
 const unsigned = encodeTransaction(buildInstantPayment(chainId, intent));
 
@@ -74,6 +77,7 @@ console.log('| Work | Median of one | Runs |\n|---|---|---|');
 time('A payment built from an intent', () => buildInstantPayment(chainId, intent));
 time('The check before the enclave signs', () => checkBeforeSigning(decodeTransaction(unsigned)));
 time('One signature verified', () => verifySignedTx(payment));
+time('One scheme 1 signature verified', () => verifySignedTx(scheme1));
 const [one, full] = [blockOf(1), blockOf(256)];
 time('A block of one payment read and verified', () => decodeCommittedBlock(one, network));
 time('A block of 256 payments read and verified', () => decodeCommittedBlock(full, network));
