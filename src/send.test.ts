@@ -364,6 +364,27 @@ describe('what the fourth review found', () => {
       expect(signer.signed).toHaveLength(2); // and nobody was asked to approve it
     }), 30_000);
 
+  it('refuses a name that was lost while its call waited for its turn', () =>
+    withTabs(async () => {
+      const { network, store, signer, sender, start } = setup({ staleMs: 200 });
+      commitAtOnce(network);
+      await sender.send('order A', pay(5));
+      const [[key, old]] = [...store.kept] as [[string, string]];
+      let no: (error: Error) => void = () => undefined;
+      const first = expect(start({ signer: { sign: () => new Promise((_, fail) => (no = fail)) } }).send('order B', pay(6))).rejects.toThrow('the user said no');
+      await new Promise((done) => setTimeout(done, 10));
+      const recovering = start().recover({ settle });
+      await new Promise((done) => setTimeout(done, 10));
+      const late = failure(start().send('order C', pay(8))); // it finds no such name yet, and waits to sign
+      await new Promise((done) => setTimeout(done, 10));
+      store.kept.set(key, JSON.stringify({ ...JSON.parse(old), rev: 1 }).replaceAll('order A', 'order C'));
+      no(new Error('the user said no'));
+      await first;
+      expect(await recovering).toEqual({ settledBelow: 1, lost: ['order C'] });
+      expect((await late).details?.reason).toBe('name_lost');
+      expect(signer.signed).toHaveLength(1);
+    }), 30_000);
+
   it('begins a record that is newer than the lost one, and never goes back to a nonce of that', () =>
     withTabs(async (tabs) => {
       const { network, store, sender, start } = setup();
