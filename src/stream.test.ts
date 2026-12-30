@@ -172,6 +172,15 @@ describe('what following costs', () => {
     }
   });
 
+  it('waits for every event of a block, its transitions as well', async () => {
+    // Block 6 has a settlement and no transaction.
+    const [read] = await follow(chain(6, []).gateway, 1, { after: 5 });
+    expect(read?.transitions).toHaveLength(1);
+    const { gateway, paths } = chain(5, [() => streamed([later(() => withParent(6))], true)]);
+    expect(await follow(gateway, 1, { after: 5 })).toEqual([read]);
+    expect(paths()).not.toContain('/v1/blocks/6');
+  });
+
   it('passes over a block that a stream gives twice, and reads one that names more events than it waits for', async () => {
     const twice = chain(7, [() => streamed([later(() => withParent(8) + withParent(8) + withParent(9))], true)]);
     expect(heights(await follow(twice.gateway, 2, { after: 7 }))).toEqual([8, 9]);
