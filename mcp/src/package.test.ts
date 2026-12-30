@@ -13,7 +13,7 @@ describe('the code of the server', () => {
       [...read(name).matchAll(/import (?:type )?\{([^}]*)\} from '@cerebral\/sdk'/g)].flatMap(([, list = '']) => list.split(',').map((one) => one.trim()).filter(Boolean)),
     );
     expect([...new Set(names)].sort()).toEqual([
-      'CerebralError', 'CerebralErrorCode', 'Gateway', 'GatewayClient', 'GatewayFetch', 'MAX_TX_BYTES', 'MIN_TX_BYTES', 'SignedTx', 'decodeSignedTx', 'hexToBytes',
+      'CerebralError', 'CerebralErrorCode', 'Gateway', 'GatewayClient', 'GatewayFetch', 'GatewayResponse', 'MAX_TX_BYTES', 'MIN_TX_BYTES', 'SignedTx', 'decodeSignedTx', 'hexToBytes',
       'isKnownReason', 'transactionId', 'verifySignedTx',
     ]);
   });

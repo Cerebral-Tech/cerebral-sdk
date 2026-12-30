@@ -30,6 +30,7 @@ describe('a value that may be a private key', () => {
     ['an address with a wrong letter', `${accounts.ann.slice(0, -1)}O`], ['an address of a phone', `0102${KEY}`], ['an address in words', `the account ${accounts.ann}`],
     ['an id with tx:', `tx:${payment.id}`], ['an id with tx: in words', `look up tx:${payment.id} please`], ['an id that is cut', payment.id.slice(0, 20)],
     ['signed bytes', payment.raw], ['signed bytes with 0x', `0x${payment.raw}`], ['signed bytes with a digit too few', payment.raw.slice(1)],
+    ['signed bytes on lines', payment.raw.match(/.{1,64}/g).join('\n')], ['signed bytes in pairs', payment.raw.match(/../g).join(' ')],
     ['an address of the web', 'https://explorer.example/account/latest?page=2'],
     ['a sentence', 'Please look up the balance of the account that I told you about in the last message, it is mine.'],
     ['an uuid', '3f2504e0-4f89-11d3-9a0c-0305e82c3301'], ['an amount', '1000000'], ['a date', '2026-12-30T19:07:00Z'],

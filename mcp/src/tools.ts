@@ -10,8 +10,9 @@
 
 import { CerebralError, CerebralErrorCode, GatewayClient, decodeSignedTx, hexToBytes, isKnownReason, transactionId, verifySignedTx } from '@cerebral/sdk';
 import type { Gateway, GatewayFetch, SignedTx } from '@cerebral/sdk';
-import { DEFAULT_ITEMS, INTERFACE_VERSION, KINDS, MAX_STRANGE_BYTES, NOTICE, definitions, type ToolDefinition } from './definitions.js';
+import { DEFAULT_ITEMS, FINAL_REASONS, INTERFACE_VERSION, KINDS, MAX_STRANGE_BYTES, NOTICE, SUBMIT_TOOL, definitions, type ToolDefinition } from './definitions.js';
 import { fault } from './schema.js';
+import { maybeKey } from './secrets.js';
 import type { Settings } from './settings.js';
 import { Turns } from './turns.js';
 
@@ -54,10 +55,17 @@ interface Chain {
   status: Gateway.ChainStatus;
 }
 
-const SENT_NOTHING = 'This call sent nothing. It says nothing of an earlier call with the same bytes, which may still go through.';
+/** Ends every error of the submit tool. Such an error is of this call alone, and a model that takes it for the fate of the payment has it signed again. */
+const EARLIER =
+  'An earlier call may have sent the payment, and it may still go through or be paid already. Look it up by its id with get_transaction, at a gateway of its chain, and have nothing new signed.';
 const NOT_FAILED = 'Whether it goes through, now or later. This does not mean that it failed: a node may hold a copy of it.';
-const LOOK_AGAIN =
-  'Look it up with get_transaction, or call this tool again with the same bytes. Never have another transaction signed in its place while this is open: both could be paid. If it stays open, tell the person, who can settle it with the wallet that signed it.';
+const NOTHING_ELSE = 'Never have another transaction signed in its place while this is open: both could be paid.';
+const LOOK_AGAIN = `Look it up with get_transaction, or call this tool again with the same bytes. ${NOTHING_ELSE} If it stays open, tell the person, who can settle it with the wallet that signed it.`;
+const NO_USE = `To send it again will not help, since the reason lies in the bytes themselves. Tell the person now, who can settle it with the wallet that signed it. ${NOTHING_ELSE}`;
+const OTHER_CHAIN = `Do not send it again: the node says that it is of another chain, so this gateway can say nothing of the transaction. Tell the person now, who can look it up at a gateway of its chain. ${NOTHING_ELSE}`;
+
+/** What to do after a refusal for this reason, by the steps of the contract. */
+const nextAfter = (reason: unknown): string => (reason === 'wrong_chain' ? OTHER_CHAIN : FINAL_REASONS.includes(String(reason)) ? NO_USE : LOOK_AGAIN);
 
 export class ChainTools {
   readonly list: readonly ToolDefinition[];
@@ -66,7 +74,7 @@ export class ChainTools {
     get_account: (args, signal) => this.account(args, signal),
     get_transaction: (args, signal) => this.transaction(args, signal),
     get_account_history: (args, signal) => this.history(args, signal),
-    submit_signed_transaction: (args, signal) => this.submit(args, signal),
+    [SUBMIT_TOOL]: (args, signal) => this.submit(args, signal),
   };
   private readonly callMs: number;
   private readonly turns: Turns;
@@ -84,21 +92,26 @@ export class ChainTools {
     if (!tool || !run) {
       return refused(new Refusal('no_such_tool', `There is no such tool. The tools are: ${this.list.map((one) => one.name).join(', ')}.`));
     }
-    const late = AbortSignal.timeout(this.callMs);
+    const submits = name === SUBMIT_TOOL;
+    // Until a submit sends it has a third of the time. The sending and the look after it have a third each.
+    const late = AbortSignal.timeout(submits ? this.callMs / 3 : this.callMs);
     const signal = ended ? AbortSignal.any([ended, late]) : late;
+    let answered = false;
     try {
       checkInput(tool, args);
-      if (name === 'submit_signed_transaction' && !this.options.submit) {
-        throw new Refusal('submit_off', 'The operator of this server has not turned submitting on, and nothing was sent. The operator can set CEREBRAL_MCP_SUBMIT=on and start the server again.');
+      if (submits && !this.options.submit) {
+        throw new Refusal('submit_off', 'The operator of this server has not turned submitting on. The operator can set CEREBRAL_MCP_SUBMIT=on and start the server again.');
       }
       const found: Fields = { notice: NOTICE, ...(await this.turns.take(signal, () => run(args, signal))) };
+      answered = true;
       const wrong = fault(tool.outputSchema, found);
       if (wrong !== undefined) {
         throw new Refusal('bad_answer', `The gateway's answer does not have the form that it must have: ${wrong}. Do not act on it.`);
       }
       return { outcome: typeof found['state'] === 'string' ? found['state'] : 'ok', content: [{ type: 'text', text: JSON.stringify(found) }], structuredContent: found };
     } catch (error) {
-      return refused(explain(error, late.aborted));
+      const why = explain(error, signal);
+      return refused(submits ? new Refusal(why.code, `${why.message} ${answered ? '' : 'This call sent nothing. '}${EARLIER}`, why.more) : why);
     }
   }
 
@@ -141,7 +154,7 @@ export class ChainTools {
       ? { chainId: status.chainId, id: `tx:${id}`, state: 'in_block', meaning: 'A block holds it, by the word of the gateway. That is final.', transaction: describe(found) }
       : {
           chainId: status.chainId, id: `tx:${id}`, state: 'not_in_a_block',
-          meaning: 'The gateway knows of no block that holds it. This does not mean that it failed: it may wait at a node and go through later, or the id may be wrong.',
+          meaning: `The gateway knows of no block of the chain ${status.chainId} that holds it, and says nothing of any other chain. This does not mean that it failed: it may wait at a node and go through later, or the id may be wrong. Have nothing signed in its place.`,
         };
   }
 
@@ -158,7 +171,8 @@ export class ChainTools {
   /**
    * The steps of the contract's `x-send-safely` that a server without a key can
    * take: hold the bytes to the chain, send them once, and look when in doubt.
-   * From the sending on it answers in every case, and never as an error.
+   * From the sending on it answers in every case, and never as an error. So an
+   * error means that this call sent nothing.
    */
   private async submit(args: { signedTransaction: string }, ended: AbortSignal): Promise<Fields> {
     const { signed, id, kind } = readSigned(args.signedTransaction);
@@ -193,23 +207,16 @@ export class ChainTools {
     } catch {
       doubt['known'] += ' It could not be looked up.';
     }
-    return { ...about, state: 'unknown', ...doubt, notKnown: NOT_FAILED, next: LOOK_AGAIN };
+    return { ...about, state: 'unknown', ...doubt, notKnown: NOT_FAILED, next: nextAfter(doubt['reason']) };
   }
 
-  /** A client of the chain that the bytes are for. Nothing is sent when the gateway serves another, or does not say. */
-  private async clientFor(chainId: string, ended: AbortSignal): Promise<GatewayClient> {
-    const late = AbortSignal.timeout(this.callMs / 3);
-    const signal = AbortSignal.any([ended, late]);
-    try {
-      const { client, status } = await this.chain(signal);
-      if (status.chainId !== chainId) {
-        throw new Refusal('wrong_chain', `The transaction is signed for the chain ${chainId}, and the gateway serves the chain ${status.chainId}.`);
-      }
-      return client;
-    } catch (error) {
-      const { code, message, more } = explain(error, late.aborted);
-      throw new Refusal(code, `${message} ${SENT_NOTHING}`, more);
+  /** A client of the chain that the bytes are for. */
+  private async clientFor(chainId: string, signal: AbortSignal): Promise<GatewayClient> {
+    const { client, status } = await this.chain(signal);
+    if (status.chainId !== chainId) {
+      throw new Refusal('wrong_chain', `The transaction is signed for the chain ${chainId}, and the gateway serves the chain ${status.chainId}.`);
     }
+    return client;
   }
 }
 
@@ -227,7 +234,7 @@ async function look(client: GatewayClient, id: string, signal: AbortSignal): Pro
 
 /** Read signed bytes, and check all that needs no chain. What is not a signed transaction leaves this machine in no case. */
 function readSigned(raw: string): { signed: SignedTx; id: string; kind: string } {
-  const bad = (why: string): Refusal => new Refusal('bad_transaction', `${why} Nothing was sent. Do not change the bytes: ask for them again from the wallet that signed them.`);
+  const bad = (why: string): Refusal => new Refusal('bad_transaction', `${why} Copy the same bytes again exactly as the wallet gave them, and call this tool with those.`);
   let signed: SignedTx;
   let holds: boolean;
   try {
@@ -272,16 +279,12 @@ function describeItem(item: Gateway.HistoryItem): Fields {
   return { ...withIds(item), ...(item.type === 'tx' ? kindOf(item.kind) : {}) };
 }
 
-/** 32 or 64 bytes of hexadecimal, a PEM block, or twelve words and more. No address, id or signed transaction has one of these forms here. */
-const MAYBE_KEY = /^\s*(0x)?([0-9a-f]{64}|[0-9a-f]{128})\s*$|PRIVATE KEY|^\s*([a-z]+\s+){11,}[a-z]+\s*$/i;
-
 function checkInput({ inputSchema }: ToolDefinition, args: unknown): void {
   const wrong = fault(inputSchema, args);
   if (wrong === undefined) {
     return;
   }
-  const values = args !== null && typeof args === 'object' ? Object.values(args) : [args];
-  if (values.some((value) => typeof value === 'string' && MAYBE_KEY.test(value))) {
+  if (maybeKey(args)) {
     throw new Refusal(
       'maybe_private_key',
       'A value has the form of a private key or a recovery phrase. It was not sent on and is not repeated here. If it is one, tell the person that this conversation now holds it, and that the money should go to a new account. No tool here needs a key. If it is the id of a transaction, and a wallet, an explorer or this server gave it as one, call get_transaction with tx: in front of it.',
@@ -291,11 +294,11 @@ function checkInput({ inputSchema }: ToolDefinition, args: unknown): void {
 }
 
 /** Any error in words of this server. Of what the gateway said, it holds a reason of the contract and nothing else. */
-function explain(error: unknown, late: boolean): Refusal {
+function explain(error: unknown, signal: AbortSignal): Refusal {
   if (error instanceof Refusal) {
     return error;
   }
-  if (late) {
+  if (signal.aborted && signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError') {
     return new Refusal('timeout', 'The gateway did not answer in time.');
   }
   if (!CerebralError.is(error)) {
@@ -319,7 +322,7 @@ function explain(error: unknown, late: boolean): Refusal {
         ? new Refusal('wrong_chain', 'The gateway serves another chain than the one that the operator named in CEREBRAL_CHAIN_ID.')
         : new Refusal('bad_answer', "The gateway's answer does not hold. Do not act on it.");
     default:
-      return new Refusal('bad_input', 'The input does not hold. Nothing was sent.');
+      return new Refusal('bad_input', 'The input does not hold.');
   }
 }
 
