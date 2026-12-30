@@ -1,30 +1,36 @@
 /**
  * Sending without paying twice.
  *
- * An answer can get lost, and a refusal speaks only of the copy it answers. A
- * program that takes either for a failure signs the payment again at the next
+ * An answer can get lost, and a refusal speaks only of the node that gives it.
+ * A program that takes either for a failure signs the payment again at the next
  * nonce, and both go through. `SafeSender` does the steps of `x-send-safely` in
- * the gateway's contract instead. What it rests on:
+ * the gateway's contract instead. It rests on two properties of the network:
+ * the id of a transaction is known before it is sent, and the chain takes one
+ * transaction for each nonce of an account.
  *
- * - The id of a transaction is known before it is sent, so what became of it can always be asked.
- * - The network takes one transaction for each nonce of an account.
+ * These rules together make a second payment for one name impossible. Each has
+ * its test in `send.test.ts`, by its number, and every change here must keep them:
  *
- * Its rules, which every change here must keep:
+ * R1. A name has one live payment. It is looked up again where a nonce is taken and where the record is written.
+ * R2. Bytes leave only once the record says that they do, read back from the store. Until then nothing sends them by itself.
+ * R3. All copies of a payment are signed at one nonce, so that one of them at most can commit.
+ * R4. A name is signed for at another nonce only when no earlier copy can commit: each was refused as no node ever
+ *     takes it, or its nonce is proven used by something else, and that proof is taken again just before.
+ * R5. A nonce is proven used by one node, which says so itself and then knows none of the ids signed at it. Any other
+ *     answer, and none, proves nothing.
+ * R6. Only a reason that follows from the bytes and the genesis file calls a copy refused.
+ * R7. A nonce that was used is not signed at again, also when its payment was forgotten.
+ * R8. A record that does not read is an error and never an empty one.
+ * R9. Once bytes may have left, a call ends with an outcome, and never with an error that reads like a failure.
  *
- * 1. Bytes are in the app's store, and read back from it, before they are sent.
- * 2. For one payment, a new nonce is signed at only after a node has said that
- *    the old nonce is used and every id that was signed at it has answered
- *    `tx_not_found` after that.
- * 3. Nothing is called over that can still commit. A fault, an answer that is
- *    not understood and an answer that never comes all leave it unknown.
- * 4. Once bytes may have left, a call ends with an outcome and never throws.
+ * What they rest on: the store keeps what it has read back, one running app
+ * uses it at a time, and the gateway is one node and does not lie.
  */
 
 import { checkBeforeSigning } from './build.js';
 import { bytesToHex, hexToBytes } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import type * as Gateway from './gateway.generated.js';
-import { SUBMIT_REASONS } from './gateway.generated.js';
 import {
   aborted,
   checkContent,
@@ -38,6 +44,7 @@ import { checkChainId, parseAccount } from './intent.js';
 import { measure } from './measure.js';
 import { decodeSignedTx, encodeSignedTx, encodeTransaction, transactionId, verifySignedTx, ZERO_REFERENCE, type SignedTx, type Transaction } from './tx.js';
 import { DomainTag, type Address, type ChainId, type Hex, type SignPayload, type SignedPayload } from './types.js';
+import { verdictOf } from './verdicts.js';
 
 /** What holds the account's key and signs with it. A `CerebralClient` is one, which asks the device's enclave. */
 export interface TransactionSigner {
@@ -105,7 +112,7 @@ export interface UnknownPayment extends SentPayment {
   reason?: KnownReason | Gateway.OtherText;
 }
 
-/** The node refused the payment each time it was sent, so no node took it. */
+/** No node of the network can ever take the payment as it was signed. */
 export interface RefusedPayment extends SentPayment {
   reason: KnownReason | Gateway.OtherText;
   detail: string;
@@ -115,11 +122,11 @@ export interface RefusedPayment extends SentPayment {
 export interface OutcomeCases<T> {
   /** It is paid. */
   committed(payment: CommittedPayment): T;
-  /** It may still be paid. Show it as pending and call `resume`. Never pay it in another way. */
+  /** It may still be paid. Show it as pending, with the `reason` if there is one, and call `resume`. Never pay it in another way. The way out of one that does not go through is `replace`. */
   unknown(payment: UnknownPayment): T;
-  /** It was not taken. Mend the cause and call `send` again with the same name, or leave it. */
+  /** It is not paid and never will be as it is. Call `replace` with one that the network takes. */
   refused(payment: RefusedPayment): T;
-  /** Another transaction used its nonce. Call `send` again with the same name, which signs it at a new one, or leave it. */
+  /** It is not paid: another transaction used its nonce. Call `send` again with the same name to sign it at a new one. */
   cannotCommit(payment: SentPayment): T;
 }
 
@@ -168,6 +175,10 @@ export class SendOutcome {
 interface Copy {
   id: Hex;
   raw: Hex;
+  /** Whether it may have left the device. It is stored so before it leaves. */
+  sent: boolean;
+  /** Why no node can ever take it. */
+  refused?: { reason: string; detail: string };
 }
 
 /** What the store holds of a payment at one nonce. */
@@ -175,14 +186,8 @@ interface Kept {
   name: string;
   nonce: number;
   copies: Copy[];
-  /** `open`: a node may hold a copy. The others are those of the outcome. */
-  state: 'open' | 'refused' | 'committed' | 'cannotCommit';
-  /** Of a committed one. */
-  txId?: Hex;
-  height?: number;
-  /** Of a refused one. */
-  reason?: string;
-  detail?: string;
+  /** Set once the nonce is used: a block holds one of the copies, or holds something else. */
+  over?: { committed: { id: Hex; height: number } } | 'cannotCommit';
 }
 
 /** The record of an account on a chain. */
@@ -190,11 +195,30 @@ interface Ledger {
   v: 1;
   chainId: ChainId;
   from: Address;
+  /** No nonce below this one is signed at again: each was used by a payment that the app has made the sender forget. */
+  floor: number;
   payments: Kept[];
+}
+
+/** Where a payment stands. `signed`: no copy has left, or each that did is refused for good. `open`: a node may hold a copy. */
+type State = 'signed' | 'open' | 'refused' | 'committed' | 'cannotCommit';
+
+function stateOf({ over, copies }: Kept): State {
+  if (typeof over === 'object') {
+    return 'committed';
+  }
+  if (copies.every(({ refused }) => refused !== undefined)) {
+    return 'refused';
+  }
+  if (over !== undefined) {
+    return over;
+  }
+  return copies.some(({ sent, refused }) => sent && refused === undefined) ? 'open' : 'signed';
 }
 
 /** What the lookup of every id at a nonce gives. */
 type Look = { found: { id: Hex; height: number } } | 'none' | { doubt: string };
+const isFound = (look: Look): look is { found: { id: Hex; height: number } } => typeof look === 'object' && 'found' in look;
 
 /** One call. */
 interface Run {
@@ -204,11 +228,14 @@ interface Run {
   startClock: () => void;
 }
 
-const KNOWN_SUBMIT_REASONS: ReadonlySet<string> = new Set(SUBMIT_REASONS);
 const POLL_GROWTH = 1.5;
 
-/** The queues of each store, by the store itself, so that two senders over one store share them. */
-const QUEUES = new WeakMap<object, Map<string, Promise<unknown>>>();
+/**
+ * What waits for what, by the name of the record and what is done to it. One
+ * map for the whole app, also when it loads both builds of the package, since
+ * two senders may reach one store through two objects.
+ */
+const QUEUES: Map<string, Promise<unknown>> = ((globalThis as Record<symbol, unknown>)[Symbol.for('@cerebral/sdk sends')] ??= new Map()) as never;
 
 /**
  * Pays from one account through a gateway, and never twice.
@@ -273,92 +300,83 @@ export class SafeSender {
    *   payment (`name_in_use`).
    */
   async send(name: string, build: TransactionBuilder, options: SendOptions = {}): Promise<SendOutcome> {
-    return this.run(name, options, async (run) => {
-      const kept = await this.latest(name);
-      if (kept !== undefined) {
-        this.checkSame(kept, build);
-        if (kept.state !== 'cannotCommit') {
-          return this.goOn(kept, run, true);
-        }
-        // What was proven once is asked again before anything is signed.
-        const before = await this.lookBack(name, run);
-        if (before !== undefined) {
-          return before;
-        }
-      }
-      const made = await this.exclusive('signing', async () => {
-        await this.checkChain(run);
-        const nonce = await this.freeNonce(run);
-        const copy = await this.sign(build, nonce, run);
-        return this.keep(name, nonce, copy);
-      });
-      return this.settle(made, run, true);
-    });
+    return this.run(name, options, (run) => this.pay(name, build, run));
   }
 
   /**
-   * Go on with a payment without signing anything, for example after a restart.
+   * Go on with a payment that was sent, without signing anything, for example after a restart.
    *
-   * @throws {CerebralError} `invalid_argument` with the reason `unknown_name` when the store holds no such payment.
+   * @throws {CerebralError} `invalid_argument` with the reason `unknown_name` when the store holds no such payment, and
+   *   `not_sent` for one that was signed and never sent, which only `send` or `replace` sends.
    */
   async resume(name: string, options: SendOptions = {}): Promise<SendOutcome> {
-    return this.run(name, options, async (run) => this.goOn(await this.known(name), run, false));
+    return this.run(name, options, async (run) => this.goOn(await this.known(name), run));
   }
 
   /**
-   * Sign another transaction in place of a payment that is not over, at the
-   * same nonce, so that only one of the two can commit. It may still be the
-   * first: read `txId` of the outcome. While a node holds the first it refuses
-   * the second, so this helps once the first has been dropped or never arrived.
+   * Sign another transaction in place of one that stays unknown, at the same
+   * nonce, so that only one of the two can commit. This is the way out of a
+   * payment that does not go through: replace it by one that can, and wait
+   * until either is in a block. It may still be the first: read `txId` of the
+   * outcome. While a node holds the first it refuses the second as
+   * `duplicate_slot`, and drops the first after some minutes.
+   *
+   * One that was refused or cannot commit is replaced at a new nonce, once that is proven again.
    *
    * @throws {CerebralError} as {@link send} does.
    */
   async replace(name: string, build: TransactionBuilder, options: SendOptions = {}): Promise<SendOutcome> {
     return this.run(name, options, async (run) => {
-      const kept = await this.known(name);
-      const look = await this.look(kept.nonce, run);
-      if (typeof look === 'object' && 'found' in look) {
+      let kept = await this.known(name);
+      const look = await this.look(kept, run);
+      if (isFound(look)) {
         await this.markFound(kept.nonce, look.found).catch(() => undefined);
+        kept = settledAs(kept, look.found);
       }
-      const now = await this.known(name);
-      if (now.state === 'committed' || now.state === 'cannotCommit') {
-        return outcomeOf(now);
+      const state = stateOf(kept);
+      if (state === 'committed') {
+        return outcomeOf(kept);
       }
-      if (await this.isBlocked(now)) {
-        return outcomeOf({ ...now, ...BLOCKED });
+      if (state === 'refused' || state === 'cannotCommit') {
+        return (await this.lookBack(name, run)) ?? this.signNew(name, build, run);
       }
-      const wasRefused = now.state === 'refused';
       const made = await this.exclusive('signing', async () => {
         await this.checkChain(run);
-        const copy = await this.sign(build, now.nonce, run);
-        return this.change(now, (payment) => {
-          payment.state = 'open';
-          if (!payment.copies.some(({ id }) => id === copy.id)) {
+        const copy = await this.sign(build, kept.nonce, run);
+        const changed = await this.change(kept, (payment) => {
+          if (payment.over === undefined && !payment.copies.some(({ id }) => id === copy.id)) {
             payment.copies.push(copy);
           }
         });
+        return { changed, id: copy.id };
       });
-      return this.settle(made, run, wasRefused);
+      return made.changed.over === undefined ? this.dispatch(made.changed, await this.note(made.changed, made.id), run, false) : outcomeOf(made.changed);
     });
   }
 
-  /** The names of the payments that may still commit. Call {@link resume} with each when the app starts. */
+  /**
+   * The names of the payments that were sent and may still commit. Call
+   * {@link resume} with each when the app starts. One that was signed and never
+   * sent is not among them: call {@link send} again for an order that has no outcome.
+   */
   async unfinished(): Promise<string[]> {
-    const { payments } = await this.load();
-    return payments.filter(({ state }) => state === 'open').map(({ name }) => name);
+    return (await this.load()).payments.filter((payment) => stateOf(payment) === 'open').map(({ name }) => name);
   }
 
   /**
-   * Remove a payment that is over from the store. `send` then takes its name for a new payment.
+   * Remove a payment that is over, or was never sent, from the store. `send` then takes its name for a new payment.
    *
    * @throws {CerebralError} `invalid_argument` with the reason `not_over` for one that may still commit.
    */
   async forget(name: string): Promise<void> {
     await this.exclusive(`name:${name}`, () =>
       this.update((ledger) => {
-        if (ledger.payments.some((payment) => payment.name === name && payment.state === 'open')) {
+        const its = ledger.payments.filter((payment) => payment.name === name);
+        if (its.some((payment) => stateOf(payment) === 'open')) {
           throw misuse('not_over', 'The payment may still commit. Resume it until it is over, or it could be made a second time.');
         }
+        const used = its.filter(({ over }) => over !== undefined).map(({ nonce }) => nonce + 1);
+        ledger.floor = Math.max(ledger.floor, ...used);
         ledger.payments = ledger.payments.filter((payment) => payment.name !== name);
       }),
     );
@@ -389,129 +407,177 @@ export class SafeSender {
     });
   }
 
-  /** Go on with a payment by what the store says of it. `again` is whether one that was refused is sent again. */
-  private async goOn(kept: Kept, run: Run, again: boolean): Promise<SendOutcome> {
-    if (kept.state === 'committed') {
+  /** What {@link send} does, by what the store holds of the name. */
+  private async pay(name: string, build: TransactionBuilder, run: Run): Promise<SendOutcome> {
+    const kept = await this.latest(name);
+    if (kept === undefined) {
+      return this.signNew(name, build, run);
+    }
+    const { id } = this.copyLike(kept, build);
+    const state = stateOf(kept);
+    if (state === 'signed') {
+      return this.dispatch(kept, await this.note(kept, id), run, false);
+    }
+    return state === 'cannotCommit' ? ((await this.lookBack(name, run)) ?? this.signNew(name, build, run)) : this.goOn(kept, run);
+  }
+
+  /** Go on with a payment by what the store says of it. */
+  private async goOn(kept: Kept, run: Run): Promise<SendOutcome> {
+    const state = stateOf(kept);
+    if (state === 'committed' || state === 'refused') {
       return outcomeOf(kept);
     }
-    // Bytes that were damaged in the store would be refused for ever, and the payment stay in doubt.
-    if (kept.state !== 'cannotCommit' && !kept.copies.every(({ raw }) => verifySignedTx(readCopy(raw)))) {
-      throw this.unreadable(new Error('the signature of a copy does not verify'));
-    }
-    if (kept.state === 'open') {
+    if (state === 'open') {
       return this.settle(kept, run, false);
     }
-    // Another payment may have used the nonce since, and a refused one is then over.
-    const look = await this.look(kept.nonce, run);
-    if (typeof look === 'object' && 'found' in look) {
-      await this.markFound(kept.nonce, look.found).catch(() => undefined);
-      return outcomeOf(settledAs(kept, look.found));
+    const done = await this.take(kept, await this.look(kept, run));
+    if (done === undefined && state === 'signed') {
+      throw misuse('not_sent', 'The payment was signed and never sent. Call send with its name to send it, or forget to drop it.');
     }
-    if (kept.state === 'cannotCommit' || !again) {
-      return outcomeOf(kept);
-    }
-    if (await this.isBlocked(kept)) {
-      return outcomeOf({ ...kept, ...BLOCKED });
-    }
-    const open = await this.change(kept, (payment) => {
-      payment.state = 'open';
+    return done ?? outcomeOf(kept);
+  }
+
+  /** Sign a payment at a nonce that is free, store it and send it. */
+  private async signNew(name: string, build: TransactionBuilder, run: Run): Promise<SendOutcome> {
+    const made = await this.exclusive('signing', async () => {
+      const now = await this.live(name);
+      if (now !== undefined) {
+        return { kept: now, added: undefined }; // it was added since the call began
+      }
+      await this.checkChain(run);
+      const copy = await this.sign(build, await this.freeNonce(run), run);
+      const { kept, added } = await this.keep(name, copy);
+      // It holds its nonce once it is noted as sent, so that is done before the next payment takes one.
+      return { kept, added: added === undefined ? undefined : await this.note(kept, added) };
     });
-    return this.settle(open, run, true);
+    return made.added === undefined ? this.pay(name, build, run) : this.dispatch(made.kept, made.added, run, true);
+  }
+
+  /** Note in the store that a copy leaves: the payment as it then stands, or why the store did not take the note. */
+  private async note(kept: Kept, id: Hex): Promise<Kept | { failed: string }> {
+    this.checkSignatures(kept);
+    try {
+      return await this.change(kept, (payment) => {
+        const copy = payment.copies.find((one) => one.id === id) as Copy;
+        copy.sent = true;
+        // The one that is wanted now is the one that goes on being sent.
+        payment.copies = [...payment.copies.filter((one) => one !== copy), copy];
+      });
+    } catch (error) {
+      return { failed: codeOf(error) };
+    }
+  }
+
+  /** Send what was noted, and nothing else. */
+  private async dispatch(kept: Kept, noted: Kept | { failed: string }, run: Run, isNew: boolean): Promise<SendOutcome> {
+    // The store may hold a note that it did not confirm, and then the next `resume` sends it. So this is not certain either.
+    return 'failed' in noted ? unknownOf(kept, { reason: noted.failed }) : this.settle(noted, run, isNew);
   }
 
   /**
-   * Send the last copy and look for every copy, over and over, until the payment is over or the time is up.
+   * Send the last copy that a node could take and look for every copy, over and over, until the payment is over, the
+   * time is up, or a node refuses it twice for what will not pass by itself.
    *
-   * @param clean Whether every copy that was ever sent was refused each time, or none was sent. Then a refusal
-   *   means that no node holds it. Any other answer, and none, ends that for good.
+   * @param isNew Whether nothing of it was ever sent, so that there is nothing to look for yet.
    */
-  private async settle(kept: Kept, run: Run, clean: boolean): Promise<SendOutcome> {
-    const last = kept.copies.at(-1) as Copy;
+  private async settle(kept: Kept, run: Run, isNew: boolean): Promise<SendOutcome> {
     let waits = false;
     let reason: string | undefined;
-    const unknown = (): SendOutcome =>
-      new SendOutcome({ outcome: 'unknown', ...told(kept), waits, ...(reason === undefined ? {} : { reason }) });
-    /** Take what a lookup found, or note what stood in the way. */
-    const take = async (look: Look): Promise<SendOutcome | undefined> => {
-      if (typeof look === 'object' && 'found' in look) {
-        // It is true whether or not the store takes it. If not, the next call finds it again.
-        await this.markFound(kept.nonce, look.found).catch(() => undefined);
-        return outcomeOf(settledAs(kept, look.found));
-      }
-      if (typeof look === 'object') {
-        reason = look.doubt;
-      }
-      return undefined;
-    };
+    let before: string | undefined;
+    this.checkSignatures(kept);
     run.startClock();
     try {
-      for (let wait = this.pollMs; !run.signal.aborted; wait = Math.min(wait * POLL_GROWTH, this.pollMs * 5)) {
+      for (let wait = this.pollMs, first = isNew; !run.signal.aborted; wait = Math.min(wait * POLL_GROWTH, this.pollMs * 5), first = false) {
         reason = undefined;
-        if (!clean) {
-          const done = await take(await this.look(kept.nonce, run));
+        if (!first) {
+          const look = await this.look(kept, run);
+          const done = await this.take(kept, look);
           if (done !== undefined) {
             return done;
           }
+          reason = doubtOf(look);
         }
-        const said = await this.submit(last.raw, run);
+        const copy = kept.copies.filter(({ sent, refused }) => sent && refused === undefined).at(-1) as Copy;
+        const said = await this.submit(copy.raw, run);
         waits = said === 'waits';
         if (said !== 'waits') {
           reason = said.reason;
-          if (said.refused && clean && said.reason !== 'nonce_too_low') {
-            const { reason: why, detail } = said;
-            await this.change(kept, (payment) => Object.assign(payment, { state: 'refused', reason: why, detail })).catch(() => undefined);
-            return outcomeOf({ ...kept, state: 'refused', reason: why, detail });
-          }
-          if (said.refused && said.reason === 'nonce_too_low') {
-            clean = false;
-            const proof = await this.prove(kept.nonce, run);
-            const done = await take(proof);
+          if (said.refused && verdictOf(said.reason) === 'final') {
+            kept = await this.markRefused(kept, copy.id, { reason: said.reason, detail: said.detail });
+            if (stateOf(kept) !== 'open') {
+              return outcomeOf(kept);
+            }
+          } else if (said.refused && said.reason === 'nonce_too_low') {
+            const proof = await this.prove(kept, run, 2);
+            const done = await this.take(kept, proof);
             if (done !== undefined) {
               return done;
             }
             if (proof === 'none') {
               await this.markUsed(kept.nonce).catch(() => undefined);
-              return outcomeOf({ ...kept, state: 'cannotCommit' });
+              return outcomeOf({ ...kept, over: 'cannotCommit' });
             }
+            reason = doubtOf(proof);
+          } else if (said.refused && verdictOf(said.reason) === 'state' && said.reason === before) {
+            break; // the app has to act, and need not wait to hear why
           }
+          before = said.refused ? said.reason : undefined;
         }
-        clean = false;
         await pause(wait, run.signal);
       }
     } catch (error) {
-      // The time is up, or the store failed. Bytes may have left, so this is no failure of the payment.
+      // The time is up. Bytes may have left, so this is no failure of the payment.
       reason ??= run.signal.aborted ? undefined : codeOf(error);
     }
-    return unknown();
+    return unknownOf(kept, { waits, ...(reason === undefined ? {} : { reason }) });
   }
 
-  /** After `nonce_too_low`: whether any of ours is what used the nonce. `none` is the proof that none can commit. */
-  private async prove(nonce: number, run: Run): Promise<Look> {
+  /** The outcome when a lookup found what used the nonce. It is true whether or not the store takes it: if not, the next call finds it again. */
+  private async take(kept: Kept, look: Look): Promise<SendOutcome | undefined> {
+    if (!isFound(look)) {
+      return undefined;
+    }
+    await this.markFound(kept.nonce, look.found).catch(() => undefined);
+    return outcomeOf(settledAs(kept, look.found));
+  }
+
+  /**
+   * Whether anything of ours used a nonce, by one node: that node must say
+   * first that the nonce is used, and then that it knows none of the ids. A
+   * node that is behind says that it is not, and proves nothing. `none` is the
+   * proof that nothing signed at the nonce can commit.
+   */
+  private async prove(kept: Kept, run: Run, times: 1 | 2): Promise<Look> {
     for (let time = 1; ; time += 1) {
       try {
         // The gateway may have changed its network, on which no id of ours is found.
         await this.checkChain(run);
+        const account = await this.gateway.getAccount(this.from, { signal: run.signal });
+        if (account.nonce <= kept.nonce) {
+          return { doubt: 'node_behind' };
+        }
       } catch (error) {
         return { doubt: codeOf(error) };
       }
-      const look = await this.look(nonce, run);
-      if (look !== 'none' || time === 2) {
+      const look = await this.look(kept, run);
+      if (look !== 'none' || time === times) {
         return look;
       }
       await pause(this.settleMs, run.signal);
     }
   }
 
-  /** Look for every id that was signed at a nonce, whichever payment it was for. */
-  private async look(nonce: number, run: Run): Promise<Look> {
-    let copies: Copy[];
+  /** Look for every id of a payment, and for every other that the store holds of its nonce, whichever payment it was for. */
+  private async look(kept: Kept, run: Run): Promise<Look> {
+    const ids = new Set(kept.copies.map(({ id }) => id));
     try {
-      copies = (await this.load()).payments.filter((payment) => payment.nonce === nonce).flatMap((payment) => payment.copies);
+      const { payments } = await this.load();
+      payments.filter(({ nonce }) => nonce === kept.nonce).forEach(({ copies }) => copies.forEach(({ id }) => ids.add(id)));
     } catch (error) {
       return { doubt: codeOf(error) };
     }
     let doubt: string | undefined;
-    for (const { id } of copies) {
+    for (const id of ids) {
       try {
         const tx = await this.gateway.getTransaction(id, { signal: run.signal });
         if (tx.kind === 'unknown') {
@@ -531,27 +597,30 @@ export class SafeSender {
     return doubt === undefined ? 'none' : { doubt };
   }
 
-  /** Before a name that could not commit is signed for again: an outcome when any of its copies is on the chain after all, or that cannot be told. */
+  /**
+   * Before a name is signed for at a new nonce: prove again, of every earlier
+   * attempt, that none of its copies can commit. An outcome when one did, or
+   * when that cannot be told now.
+   */
   private async lookBack(name: string, run: Run): Promise<SendOutcome | undefined> {
-    const attempts = (await this.load()).payments.filter((payment) => payment.name === name);
-    for (const kept of attempts) {
-      const look = await this.look(kept.nonce, run);
-      if (typeof look === 'object' && 'found' in look && kept.copies.some(({ id }) => id === look.found.id)) {
-        await this.markFound(kept.nonce, look.found).catch(() => undefined);
-        return outcomeOf(settledAs(kept, look.found));
-      }
-      if (typeof look === 'object' && 'doubt' in look) {
-        return new SendOutcome({ outcome: 'unknown', ...told(kept), waits: false, reason: look.doubt });
+    for (const kept of (await this.load()).payments.filter((payment) => payment.name === name && stateOf(payment) !== 'refused')) {
+      const proof = await this.prove(kept, run, 1);
+      if (isFound(proof)) {
+        if (kept.copies.some(({ id }) => id === proof.found.id)) {
+          return this.take(kept, proof);
+        }
+      } else if (proof !== 'none') {
+        return unknownOf(kept, { reason: proof.doubt });
       }
     }
     return undefined;
   }
 
-  /** Send bytes once. `refused` only for a refusal that this SDK knows: the node judged this copy and did not take it. */
+  /** Send bytes once. `refused` when the node judged this copy and did not take it. */
   private async submit(raw: Hex, run: Run): Promise<'waits' | { refused: boolean; reason: string; detail: string }> {
     try {
       const said = await this.gateway.submitTransaction(raw, { signal: run.signal });
-      return said.waits ? 'waits' : { refused: KNOWN_SUBMIT_REASONS.has(said.reason), reason: said.reason, detail: said.detail };
+      return said.waits ? 'waits' : { refused: true, reason: said.reason, detail: said.detail };
     } catch (error) {
       return { refused: false, reason: codeOf(error), detail: '' };
     }
@@ -567,21 +636,16 @@ export class SafeSender {
     checkInterface(status);
   }
 
-  /** The lowest nonce that no payment of ours has used or may still use. One whose payment was refused is free. */
+  /** The lowest nonce that nothing of ours has used or may still use. One whose payment was refused, or never sent, is free. */
   private async freeNonce(run: Run): Promise<number> {
-    const [{ nonce }, { payments }] = [await this.gateway.getAccount(this.from, { signal: run.signal }), await this.load()];
-    const taken = new Set(payments.filter(({ state }) => state !== 'refused').map((payment) => payment.nonce));
-    let free = nonce;
+    const account = await this.gateway.getAccount(this.from, { signal: run.signal });
+    const { payments, floor } = await this.load();
+    const taken = new Set(payments.filter((payment) => payment.over !== undefined || stateOf(payment) === 'open').map(({ nonce }) => nonce));
+    let free = Math.max(account.nonce, floor);
     while (taken.has(free)) {
       free += 1;
     }
     return free;
-  }
-
-  /** Whether another payment of ours may still use the nonce of this one. */
-  private async isBlocked(kept: Kept): Promise<boolean> {
-    const { payments } = await this.load();
-    return payments.some(({ name, nonce, state }) => name !== kept.name && nonce === kept.nonce && state === 'open');
   }
 
   /** Have the transaction built and signed, each checked: what comes back is what will be sent. */
@@ -603,28 +667,39 @@ export class SafeSender {
     if (run.signal.aborted) {
       throw aborted(); // nothing is stored, so nothing will be sent
     }
-    return { id: transactionId(tx), raw: bytesToHex(encodeSignedTx(signed)) };
+    return { id: transactionId(tx), raw: bytesToHex(encodeSignedTx(signed)), sent: false };
   }
 
-  /** Refuse a build that makes another payment than the name stands for: neither may be taken for the other. */
-  private checkSame(kept: Kept, build: TransactionBuilder): void {
-    let made: Transaction;
+  /**
+   * The last copy that says what `build` makes, its reference aside. A build
+   * that makes another payment than the name stands for is refused, since
+   * neither may be taken for the other.
+   */
+  private copyLike(kept: Kept, build: TransactionBuilder): Copy {
+    const says = (tx: Transaction): string => bytesToHex(encodeTransaction({ ...tx, body: withoutReference(tx.body) }));
+    let wanted: string;
     try {
-      made = build({ from: this.from, nonce: kept.nonce });
+      wanted = says(build({ from: this.from, nonce: kept.nonce }));
     } catch (error) {
       if (CerebralError.is(error) && error.details?.reason === 'reference_not_made') {
-        return; // a reference that an earlier run of the app made; what is stored is sent as it is
+        return kept.copies.at(-1) as Copy; // a reference that an earlier run of the app made; what is stored is sent as it is
       }
       throw error;
     }
-    const says = (tx: Transaction): string => bytesToHex(encodeTransaction({ ...tx, body: withoutReference(tx.body) }));
-    if (!kept.copies.some(({ raw }) => says(readCopy(raw).tx) === says(made))) {
+    const copy = kept.copies.filter(({ raw }) => says(readCopy(raw).tx) === wanted).at(-1);
+    if (copy === undefined) {
       throw misuse('name_in_use', 'The name stands for another payment already. Give each payment a name of its own, or call replace.');
     }
+    return copy;
   }
 
   private async latest(name: string): Promise<Kept | undefined> {
-    return (await this.load()).payments.filter((payment) => payment.name === name).at(-1);
+    return latestIn(await this.load(), name);
+  }
+
+  /** The payment that a name stands for, unless it is over without having been made. */
+  private async live(name: string): Promise<Kept | undefined> {
+    return liveIn(await this.load(), name);
   }
 
   private async known(name: string): Promise<Kept> {
@@ -635,38 +710,57 @@ export class SafeSender {
     return kept;
   }
 
-  /** Store a new payment. It counts as open from here on, since the app may end before it knows what became of it. */
-  private async keep(name: string, nonce: number, copy: Copy): Promise<Kept> {
-    const kept: Kept = { name, nonce, copies: [copy], state: 'open' };
-    await this.update((ledger) => void ledger.payments.push(kept));
-    return kept;
+  /** Store a new payment as signed and not sent. When the store has one of that name by now, that one stands and nothing is added. */
+  private async keep(name: string, copy: Copy): Promise<{ kept: Kept; added: Hex | undefined }> {
+    let kept: Kept = { name, nonce: Number(readCopy(copy.raw).tx.nonce), copies: [copy] };
+    let added: Hex | undefined = copy.id;
+    await this.update((ledger) => {
+      const now = liveIn(ledger, name);
+      if (now === undefined) {
+        ledger.payments.push(kept);
+      } else {
+        kept = now;
+        added = undefined;
+      }
+    });
+    return { kept, added };
   }
 
   /** Change one payment in the store, and give it as it then is. */
   private async change(kept: Kept, how: (payment: Kept) => void): Promise<Kept> {
-    let changed = kept;
+    let changed: Kept | undefined;
     await this.update(({ payments }) => {
-      changed = payments.find(({ name, nonce }) => name === kept.name && nonce === kept.nonce) as Kept;
+      // The last one: an attempt that was refused leaves its nonce to the next of the same name.
+      changed = payments.filter(({ name, nonce }) => name === kept.name && nonce === kept.nonce).at(-1);
+      if (changed === undefined) {
+        throw this.unreadable(new Error('the payment is gone'));
+      }
       how(changed);
     });
-    return changed;
+    return changed as unknown as Kept;
+  }
+
+  /** No node can ever take this copy. True whether or not the store takes it. */
+  private async markRefused(kept: Kept, id: Hex, refused: { reason: string; detail: string }): Promise<Kept> {
+    const mark = (payment: Kept): void => {
+      payment.copies = payment.copies.map((copy) => (copy.id === id ? { ...copy, refused } : copy));
+    };
+    const marked = { ...kept };
+    mark(marked);
+    return this.change(kept, mark).catch(() => marked);
   }
 
   /** A block holds `found`, so nothing else that was signed at its nonce can commit. */
   private async markFound(nonce: number, found: { id: Hex; height: number }): Promise<void> {
-    await this.update(({ payments }) => {
-      for (const payment of payments.filter((one) => one.nonce === nonce)) {
-        Object.assign(payment, settledAs(payment, found));
-      }
+    await this.update((ledger) => {
+      ledger.payments = ledger.payments.map((payment) => (payment.nonce === nonce ? settledAs(payment, found) : payment));
     });
   }
 
   /** Something that is not ours used the nonce, so nothing that was signed at it can commit. */
   private async markUsed(nonce: number): Promise<void> {
-    await this.update(({ payments }) => {
-      for (const payment of payments.filter((one) => one.nonce === nonce)) {
-        payment.state = 'cannotCommit';
-      }
+    await this.update((ledger) => {
+      ledger.payments = ledger.payments.map((payment) => (payment.nonce === nonce && payment.over === undefined ? { ...payment, over: 'cannotCommit' } : payment));
     });
   }
 
@@ -685,7 +779,7 @@ export class SafeSender {
         cause = error;
       }
       if (back !== text) {
-        throw new CerebralError(CerebralErrorCode.InvalidArgument, 'The store did not keep the record of the payment. Nothing was sent.', {
+        throw new CerebralError(CerebralErrorCode.InvalidArgument, 'The store did not confirm the record of the payment. Nothing was sent, and nothing will be until you call send again.', {
           cause,
           details: { reason: 'not_stored' },
         });
@@ -699,10 +793,10 @@ export class SafeSender {
     try {
       text = await this.store.getItem(this.record);
       if (text === null || text === undefined) {
-        return { v: 1, chainId: this.chainId, from: this.from, payments: [] };
+        return { v: 1, chainId: this.chainId, from: this.from, floor: 0, payments: [] };
       }
       const ledger = JSON.parse(text) as Ledger;
-      if (ledger.v !== 1 || ledger.chainId !== this.chainId || ledger.from !== this.from || !Array.isArray(ledger.payments)) {
+      if (ledger.v !== 1 || ledger.chainId !== this.chainId || ledger.from !== this.from || !isCount(ledger.floor) || !Array.isArray(ledger.payments)) {
         throw new Error('it is of another version, chain or account');
       }
       ledger.payments.forEach((payment) => this.checkKept(payment));
@@ -720,45 +814,53 @@ export class SafeSender {
     );
   }
 
-  private checkKept({ name, nonce, copies, state, txId, height }: Kept): void {
-    const states = ['open', 'refused', 'committed', 'cannotCommit'];
-    if (typeof name !== 'string' || !states.includes(state) || !Array.isArray(copies) || copies.length === 0) {
+  private checkKept({ name, nonce, copies, over }: Kept): void {
+    if (typeof name !== 'string' || !isCount(nonce) || !Array.isArray(copies) || copies.length === 0) {
       throw new Error('a payment is not of its form');
     }
-    if (state === 'committed' && !(copies.some(({ id }) => id === txId) && Number.isSafeInteger(height))) {
-      throw new Error('a committed payment names no copy');
-    }
-    for (const { id, raw } of copies) {
+    for (const { id, raw, sent, refused } of copies) {
       const { tx } = readCopy(raw);
       if (transactionId(tx) !== id || tx.nonce !== BigInt(nonce) || tx.signer !== this.from || tx.chainId !== this.chainId) {
         throw new Error('a copy is not what the record says');
       }
+      if (typeof sent !== 'boolean' || (refused !== undefined && typeof refused?.reason !== 'string')) {
+        throw new Error('what became of a copy does not read');
+      }
+    }
+    const committed = typeof over === 'object' ? over?.committed : undefined;
+    if (over !== undefined && over !== 'cannotCommit' && !(copies.some(({ id }) => id === committed?.id) && isCount(committed?.height))) {
+      throw new Error('how the payment ended does not read');
+    }
+  }
+
+  /** Bytes that were damaged in the store would be refused, and the payment stay in doubt. */
+  private checkSignatures({ copies }: Kept): void {
+    if (!copies.every(({ raw }) => verifySignedTx(readCopy(raw)))) {
+      throw this.unreadable(new Error('the signature of a copy does not verify'));
     }
   }
 
   /** Run `work` once all that was asked under the same name before it has ended. */
   private async exclusive<T>(name: string, work: () => Promise<T>): Promise<T> {
-    let queues = QUEUES.get(this.store);
-    if (queues === undefined) {
-      queues = new Map();
-      QUEUES.set(this.store, queues);
-    }
     const queue = `${this.record}:${name}`;
-    const before = queues.get(queue) ?? Promise.resolve();
+    const before = QUEUES.get(queue) ?? Promise.resolve();
     const mine = before.then(work, work);
-    queues.set(queue, mine);
+    QUEUES.set(queue, mine);
     try {
       return await mine;
     } finally {
-      if (queues.get(queue) === mine) {
-        queues.delete(queue);
+      if (QUEUES.get(queue) === mine) {
+        QUEUES.delete(queue);
       }
     }
   }
 }
 
-/** What stands in the way of a refused payment while another one waits at its nonce, in the node's own word. */
-const BLOCKED = { state: 'refused', reason: 'duplicate_slot', detail: 'another payment of the account waits at this nonce' } as const;
+const latestIn = ({ payments }: Ledger, name: string): Kept | undefined => payments.filter((payment) => payment.name === name).at(-1);
+
+function liveIn(ledger: Ledger, name: string): Kept | undefined {
+  return ledger.payments.filter((payment) => payment.name === name && !['refused', 'cannotCommit'].includes(stateOf(payment))).at(-1);
+}
 
 /** The transaction of stored bytes, of either key scheme. Its signature is not checked here. */
 function readCopy(raw: Hex): SignedTx {
@@ -770,25 +872,31 @@ function withoutReference(body: Transaction['body']): Transaction['body'] {
 }
 
 /** The payment once a block holds `found` at its nonce. */
-function settledAs(kept: Kept, { id, height }: { id: Hex; height: number }): Kept {
-  return kept.copies.some((copy) => copy.id === id) ? { ...kept, state: 'committed', txId: id, height } : { ...kept, state: 'cannotCommit' };
+function settledAs(kept: Kept, found: { id: Hex; height: number }): Kept {
+  return { ...kept, over: kept.copies.some(({ id }) => id === found.id) ? { committed: found } : 'cannotCommit' };
 }
 
 const told = ({ name, nonce, copies }: Kept): SentPayment => ({ name, nonce, txIds: copies.map(({ id }) => id) });
 
-/** The outcome of a payment that is over, or refused. */
-function outcomeOf(kept: Kept): SendOutcome {
-  switch (kept.state) {
-    case 'committed':
-      return new SendOutcome({ outcome: 'committed', ...told(kept), txId: kept.txId as Hex, height: kept.height as number });
-    case 'refused':
-      return new SendOutcome({ outcome: 'refused', ...told(kept), reason: kept.reason ?? '', detail: kept.detail ?? '' });
-    case 'cannotCommit':
-      return new SendOutcome({ outcome: 'cannotCommit', ...told(kept) });
-    case 'open':
-      return new SendOutcome({ outcome: 'unknown', ...told(kept), waits: false });
-  }
+function unknownOf(kept: Kept, how: { waits?: boolean; reason?: string }): SendOutcome {
+  return new SendOutcome({ outcome: 'unknown', ...told(kept), waits: false, ...how });
 }
+
+/** The outcome of a payment that is over or refused, and unknown for any other. */
+function outcomeOf(kept: Kept): SendOutcome {
+  if (typeof kept.over === 'object') {
+    const { id, height } = kept.over.committed;
+    return new SendOutcome({ outcome: 'committed', ...told(kept), txId: id, height });
+  }
+  const refused = kept.copies.at(-1)?.refused;
+  if (stateOf(kept) === 'refused' && refused !== undefined) {
+    return new SendOutcome({ outcome: 'refused', ...told(kept), ...refused });
+  }
+  return kept.over === 'cannotCommit' ? new SendOutcome({ outcome: 'cannotCommit', ...told(kept) }) : unknownOf(kept, {});
+}
+
+const doubtOf = (look: Look): string | undefined => (typeof look === 'object' && 'doubt' in look ? look.doubt : undefined);
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 /** The word for a fault: its reason, or the code of its error. */
 function codeOf(error: unknown): string {

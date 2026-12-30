@@ -8,10 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { buildInstantPayment } from './build.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
-import { GatewayClient } from './gateway.js';
+import { bytesToHex } from './codec.js';
+import { SUBMIT_REASONS } from './gateway.generated.js';
+import { GatewayClient, type GatewayFetch } from './gateway.js';
 import { answer, CHAIN, FakeNetwork, refusal, wallet, type Way } from './gateway-helpers.js';
 import { SafeSender, type SafeSenderOptions, type SendOutcome, type TransactionBuilder } from './send.js';
-import { randomReference, transactionId } from './tx.js';
+import { encodeSignedTx, encodeTransaction, randomReference } from './tx.js';
+import { VERDICTS, verdictOf } from './verdicts.js';
 
 const payer = wallet(0xa1);
 const shop = wallet(0xb2).address;
@@ -238,11 +241,11 @@ describe('what the review of the first version found', () => {
     commitAtOnce(network);
     network.submitWay = () => (network.submits().length === 1 ? 'lost_after' : 'pass');
     network.readAt = 1;
-    network.lag[1] = 1;
+    network.stuck[1] = 1;
     expect(read(await sender.send('order 1', pay(5)))).toMatchObject({ is: 'unknown', reason: 'node_behind' });
     expect(read(await start().send('order 1', pay(5))).is).toBe('unknown');
     expect([paid(network), signer.signed.length]).toEqual([['5'], 1]);
-    network.lag[1] = 0;
+    network.stuck[1] = Infinity;
     expect(read(await start().resume('order 1')).is).toBe('committed');
   });
 
@@ -252,7 +255,7 @@ describe('what the review of the first version found', () => {
       if (url.includes('/accounts/')) network.nonces.set(payer.address, 1);
     };
     expect(read(await sender.send('order 1', pay(5))).is).toBe('cannotCommit');
-    network.lag[0] = 1;
+    network.stuck[0] = 1;
     expect(read(await start().send('order 1', pay(5)))).toMatchObject({ is: 'unknown', reason: 'node_behind' });
     expect(signer.signed).toHaveLength(1);
   });
@@ -301,9 +304,9 @@ describe('what the review of the first version found', () => {
     expect(read(await sender.send('rent of January', pay(5))).is).toBe('committed');
     await sender.forget('rent of January');
     network.readAt = 1;
-    network.lag[1] = 1;
+    network.stuck[1] = 1;
     expect(read(await start().send('rent of February', pay(5)))).toMatchObject({ is: 'unknown', nonce: 1 });
-    network.lag[1] = 0;
+    network.stuck[1] = Infinity;
     expect(read(await start().resume('rent of February')).is).toBe('committed');
     expect(paid(network)).toEqual(['5', '5']);
   });
@@ -435,6 +438,7 @@ describe('a restart or a fault at each step', () => {
       network.submitWay = () => 'lost_before';
       expect(read(await sender.send('order 1', pay(5))).is).toBe('unknown');
       change(network);
+      network.nonces.set(payer.address, 1); // the account has been used there
       network.instead = ({ url }) => (url.endsWith('/submit_tx') ? refusal(400, 'nonce_too_low') : undefined);
       expect(read(await start().send('order 1', pay(5))).is).toBe('unknown');
       expect((await failure(start().send('order 2', pay(5)))).details?.reason).toMatch(/wrong_chain|unknown_interface/);
@@ -470,71 +474,334 @@ describe('a restart or a fault at each step', () => {
     const { network, store, start } = setup();
     commitAtOnce(network);
     let writes = 0;
-    const failing = { getItem: store.getItem, setItem: (name: string, value: string) => { if (++writes > 1) throw new Error('disk'); store.setItem(name, value); } };
+    const failing = { getItem: store.getItem, setItem: (name: string, value: string) => { if (++writes > 2) throw new Error('disk'); store.setItem(name, value); } };
     expect(read(await start({ store: failing }).send('order 1', pay(5))).is).toBe('committed');
   });
 });
 
+/** A payment of nothing, which the builders refuse and every node does. */
+const nothing: TransactionBuilder = ({ from, nonce }) => ({
+  ...buildInstantPayment(CHAIN, { from, nonce, to: shop, amount: '1' }), body: { type: 'InstantPayment', to: shop, amount: 0n, reference: '00'.repeat(32) },
+});
+
 describe('a refusal', () => {
-  it('of a payment never sent before is refused, and leaves the nonce to the next one', async () => {
-    const { network, sender, start } = setup();
-    expect(read(await sender.send('order 1', pay(2_000_000)))).toMatchObject({ is: 'refused', reason: 'insufficient_balance', nonce: 0 });
-    expect(network.submits()).toHaveLength(1);
-    expect(await start().unfinished()).toEqual([]);
-    commitAtOnce(network);
-    expect(read(await start().send('order 2', pay(5)))).toMatchObject({ is: 'committed', nonce: 0 });
-    // The nonce is used, so the first can never commit.
-    expect(read(await start().resume('order 1'))).toMatchObject({ is: 'cannotCommit' });
-    expect(paid(network)).toEqual(['5']);
+  it('has a verdict for every reason of the contract', () => {
+    expect(Object.keys(VERDICTS).sort()).toEqual([...SUBMIT_REASONS].sort());
+    expect([verdictOf('later_reason'), verdictOf('toString')]).toEqual(['state', 'state']);
   });
 
-  it('is mended by a new call, with the same bytes', async () => {
-    const { network, signer, sender, start } = setup();
-    await sender.send('order 1', pay(2_000_000));
-    expect(read(await start().send('order 1', pay(2_000_000))).is).toBe('refused');
-    expect(read(await start().resume('order 1'))).toMatchObject({ is: 'refused', reason: 'insufficient_balance' });
-    network.balances.set(payer.address, 3_000_000n);
-    commitAtOnce(network);
-    expect(read(await start().send('order 1', pay(2_000_000))).is).toBe('committed');
-    expect([signer.signed.length, new Set(network.submits()).size]).toEqual([1, 1]);
+  it('R6: is final for the reasons of the bytes and the genesis file alone', async () => {
+    for (const reason of [...SUBMIT_REASONS, 'later_reason']) {
+      const { network, sender } = setup({ waitMs: 15, settleMs: 1000 });
+      network.instead = ({ url }) => (url.endsWith('/submit_tx') ? refusal(400, reason) : undefined);
+      const outcome = read(await sender.send('order 1', pay(5)));
+      expect([reason, outcome.is]).toEqual([reason, verdictOf(reason) === 'final' ? 'refused' : 'unknown']);
+      expect(outcome.reason).toBe(reason === 'nonce_too_low' ? 'node_behind' : reason);
+    }
+    // Each that is final is one that no later state of a node can change.
+    expect(Object.entries(VERDICTS).filter(([, verdict]) => verdict === 'final').map(([reason]) => reason).sort()).toEqual([
+      'arbiter_is_party', 'bad_commitment', 'bad_tx_encoding', 'fee_account_is_party', 'fee_account_signer', 'kind_not_enabled',
+      'not_arbiter', 'not_attestation_issuer', 'period_out_of_range', 'self_mandate', 'self_payment', 'term_out_of_range',
+      'unknown_kind', 'window_out_of_range', 'zero_amount',
+    ]);
   });
 
-  it('leaves a doubt by any answer but a 400 with a reason that this SDK knows', async () => {
+  it('is unknown by any answer that is no such refusal', async () => {
     for (const said of [
-      refusal(400, 'later_reason'), refusal(400, 'bad_request'), refusal(400, 'nonce_too_low'), refusal(403, 'forbidden'), refusal(413, 'body_too_large'), refusal(429, 'rate_limited'),
-      refusal(500, 'server_error'), refusal(502, 'node_unreachable'), refusal(503, 'busy'), refusal(503, 'insufficient_balance'), refusal(504, 'timeout'), answer(400, '<html>'),
+      refusal(400, 'bad_request'), refusal(403, 'forbidden'), refusal(413, 'body_too_large'), refusal(429, 'rate_limited'), refusal(500, 'server_error'),
+      refusal(502, 'node_unreachable'), refusal(503, 'busy'), refusal(503, 'zero_amount'), refusal(504, 'timeout'), answer(400, '<html>'),
       answer(200, '{}'), answer(202, { status: 'later', mempool_size: 1 }),
     ]) {
-      const { network, sender } = setup({ waitMs: 15, settleMs: 1000 });
+      const { network, sender } = setup({ waitMs: 15 });
       network.instead = ({ url }) => (url.endsWith('/submit_tx') ? said : undefined);
       expect(read(await sender.send('order 1', pay(5))).is).toBe('unknown');
     }
   });
 
-  it('after a lost answer stays a doubt, also for the next start', async () => {
-    const { network, sender, start } = setup();
-    network.submitWay = () => 'lost_before';
-    await sender.send('order 1', pay(5));
-    network.submitWay = () => 'pass';
-    network.balances.set(payer.address, 0n);
-    expect(read(await start().send('order 1', pay(5)))).toMatchObject({ is: 'unknown', reason: 'insufficient_balance' });
-    // So the next payment does not take its nonce.
-    network.balances.set(payer.address, 10n);
-    expect(read(await start().send('order 2', pay(5))).nonce).toBe(1);
+  it('that is final is never sent again, and leaves its nonce to the next payment', async () => {
+    const { network, signer, sender, start } = setup();
+    expect(read(await sender.send('order 1', nothing))).toMatchObject({ is: 'refused', reason: 'zero_amount', nonce: 0, detail: 'because zero_amount' });
+    expect(read(await start().send('order 1', nothing)).is).toBe('refused');
+    expect(read(await start().resume('order 1')).is).toBe('refused');
+    expect([network.submits().length, signer.signed.length, await start().unfinished()]).toEqual([1, 1, []]);
+    commitAtOnce(network);
+    expect(read(await start().send('order 2', pay(5)))).toMatchObject({ is: 'committed', nonce: 0 });
+    // The way on from a refusal is another transaction for the same name.
+    expect(read(await start().replace('order 1', pay(7)))).toMatchObject({ is: 'committed', nonce: 1 });
+    expect(read(await start().resume('order 1'))).toMatchObject({ is: 'committed', nonce: 1 });
+    expect(paid(network)).toEqual(['5', '7']);
   });
 
-  it('waits for another payment of the account at the same nonce', async () => {
-    const { network, signer, sender, start } = setup();
-    await sender.send('order 1', pay(2_000_000));
-    expect(read(await start().send('order 2', pay(5)))).toMatchObject({ is: 'unknown', nonce: 0 });
+  it('that is final and replaced at the same nonce keeps the two apart', async () => {
+    const { network, sender, start } = setup();
+    await sender.send('order 1', nothing);
+    commitAtOnce(network);
+    expect(read(await start().replace('order 1', pay(7)))).toMatchObject({ is: 'committed', nonce: 0 });
+    expect(read(await start().resume('order 1')).is).toBe('committed');
+  });
+
+  it('of a replacement leaves the first copy in doubt, and goes on sending it', async () => {
+    const { network, sender, start } = setup();
+    network.submitWay = () => 'lost_before';
+    const first = read(await sender.send('order 1', pay(5)));
+    network.submitWay = () => 'pass';
+    network.after = ({ body }) => {
+      if (body !== undefined && network.pools[0].size > 0) network.commit();
+    };
+    expect(read(await start().replace('order 1', nothing))).toMatchObject({ is: 'committed', txId: first.txIds[0] });
+  });
+
+  it('by the state of a node ends the call early, so that the app can show why', async () => {
+    const { network, sender, start } = setup({ waitMs: 60_000 });
+    expect(read(await sender.send('order 1', pay(2_000_000)))).toMatchObject({ is: 'unknown', reason: 'insufficient_balance', nonce: 0 });
+    expect(network.submits()).toHaveLength(2);
+    // It is mended by going on with the same bytes, once the money is there.
     network.balances.set(payer.address, 3_000_000n);
-    expect(read(await start().send('order 1', pay(2_000_000)))).toMatchObject({ is: 'refused', reason: 'duplicate_slot' });
-    expect(read(await start().replace('order 1', pay(7)))).toMatchObject({ is: 'refused', reason: 'duplicate_slot' });
-    expect(signer.signed).toHaveLength(2);
-    network.commit();
-    expect(read(await start().send('order 1', pay(2_000_000))).is).toBe('cannotCommit');
+    commitAtOnce(network);
+    expect(read(await start().resume('order 1')).is).toBe('committed');
+    expect(new Set(network.submits()).size).toBe(1);
+  });
+
+  it('by the state of a node has a way out: another payment at the same nonce', async () => {
+    const { network, sender, start } = setup();
+    await sender.send('order 1', pay(2_000_000));
+    const waiting = read(await start().send('order 2', pay(5)));
+    expect(waiting).toMatchObject({ is: 'unknown', nonce: 1 }); // behind the first
     network.after = () => network.commit();
-    expect(read(await start().send('order 1', pay(2_000_000)))).toMatchObject({ is: 'committed', nonce: 1 });
+    expect(read(await start().replace('order 1', pay(1)))).toMatchObject({ is: 'committed', nonce: 0 });
+    expect(read(await start().resume('order 2')).is).toBe('committed');
+    expect(paid(network)).toEqual(['1', '5']);
+  });
+});
+
+describe('the rules that keep a payment from being made twice', () => {
+  /** The record of a store in which another copy of the app has made a payment of that name. */
+  async function recordOf(name: string, amount: number): Promise<string> {
+    const elsewhere = setup();
+    elsewhere.network.submitWay = () => 'lost_before';
+    await elsewhere.sender.send(name, pay(amount));
+    return [...elsewhere.store.kept.values()][0] as string;
+  }
+
+  it('R1: a payment that was added while this one waited for its nonce stands', async () => {
+    const { network, store, signer, start } = setup();
+    commitAtOnce(network);
+    const record = await recordOf('order 1', 5);
+    network.instead = ({ url }) => {
+      // It arrives after the call has looked, and before it takes a nonce.
+      if (url.endsWith('/chain/status')) store.kept.set(`cerebral-sends:${CHAIN}:${payer.address}`, record);
+      return undefined;
+    };
+    // The look at the start of the call finds none; the one where the record is written does.
+    expect(read(await start().send('order 1', pay(5))).is).toBe('committed');
+    expect(paid(network)).toEqual(['5']);
+    expect(JSON.parse([...store.kept.values()][0] as string).payments).toHaveLength(1);
+    expect(signer.signed).toHaveLength(1);
+  });
+
+  it('R1: and so does one that was added while this one was signed', async () => {
+    const { network, store, signer, start } = setup();
+    commitAtOnce(network);
+    const record = await recordOf('order 1', 5);
+    const late = {
+      sign: async (payload: Parameters<typeof signer.sign>[0]) => {
+        store.kept.set(`cerebral-sends:${CHAIN}:${payer.address}`, record.replace('"nonce":0', '"nonce":0'));
+        return signer.sign(payload);
+      },
+    };
+    network.nonces.set(payer.address, 0);
+    expect(read(await start({ signer: late }).send('order 1', pay(5))).is).toBe('committed');
+    expect(JSON.parse([...store.kept.values()][0] as string).payments).toHaveLength(1);
+    expect(paid(network)).toEqual(['5']);
+  });
+
+  it('R2: a crash before, at or after any write sends nothing that the record does not say was sent', async () => {
+    for (let write = 1; write <= 4; write += 1) {
+      for (const taken of [true, false]) {
+        const { network, store, start } = setup();
+        commitAtOnce(network);
+        let writes = 0;
+        let alive = true;
+        const dies = (): void => {
+          alive = false;
+          throw new Error('the app has ended');
+        };
+        network.instead = ({ url, body }) => {
+          if (!alive) throw new Error('the app has ended');
+          if (url.endsWith('/submit_tx')) {
+            const { payments } = JSON.parse([...store.kept.values()][0] as string);
+            expect(payments.flatMap((one: any) => one.copies).find((one: any) => one.raw === body.tx).sent).toBe(true);
+          }
+          return undefined;
+        };
+        const mortal = {
+          getItem: (name: string) => (alive ? store.getItem(name) : dies()) as string | null,
+          setItem: (name: string, value: string) => {
+            if (!alive) dies();
+            const last = ++writes === write;
+            if (!last || taken) store.setItem(name, value);
+            if (last) dies();
+          },
+        };
+        await start({ store: mortal }).send('order 1', pay(5)).catch(() => undefined);
+        const sent = network.submits().length;
+        alive = true;
+        const again = start();
+        if (write === 1 || (write === 2 && !taken)) {
+          expect([sent, await again.unfinished()]).toEqual([0, []]);
+        }
+        expect(read(await again.send('order 1', pay(5))).is).toBe('committed');
+        expect(paid(network), `write ${write}, taken ${taken}`).toEqual(['5']);
+      }
+    }
+  });
+
+  it('R2: sends nothing when the note that it leaves is not taken, and says that it is not certain', async () => {
+    for (const taken of [true, false]) {
+      const { network, store, start } = setup();
+      commitAtOnce(network);
+      let writes = 0;
+      const full = {
+        getItem: store.getItem,
+        setItem: (name: string, value: string) => {
+          const fails = ++writes === 2;
+          if (!fails || taken) store.setItem(name, value);
+          if (fails) throw new Error('disk');
+        },
+      };
+      expect(read(await start({ store: full }).send('order 1', pay(5)))).toMatchObject({ is: 'unknown', reason: 'not_stored', waits: false });
+      expect(network.submits()).toEqual([]);
+      expect(await start().unfinished()).toEqual(taken ? ['order 1'] : []);
+      expect(read(await start().send('order 1', pay(5))).is).toBe('committed');
+      expect(paid(network)).toEqual(['5']);
+    }
+  });
+
+  it('R2: a replacement that was not stored for certain is not sent in place of the first', async () => {
+    const { network, store, sender, start } = setup();
+    network.submitWay = () => 'lost_before';
+    const first = read(await sender.send('order 1', pay(5)));
+    network.submitWay = () => 'pass';
+    let fail = false;
+    const flaky = {
+      getItem: (name: string) => {
+        if (!fail) return store.getItem(name);
+        fail = false;
+        throw new Error('io');
+      },
+      setItem: (name: string, value: string) => {
+        store.setItem(name, value);
+        fail = true;
+      },
+    };
+    expect((await failure(start({ store: flaky }).replace('order 1', pay(6)))).details?.reason).toBe('not_stored');
+    commitAtOnce(network);
+    expect(read(await start().resume('order 1'))).toMatchObject({ is: 'committed', txId: first.txIds[0] });
+  });
+
+  it('R1: one that was added and not sent yet is sent, and nothing is signed', async () => {
+    const { network, store, signer, start } = setup();
+    commitAtOnce(network);
+    const record = (await recordOf('order 1', 5)).replace('"sent":true', '"sent":false');
+    network.instead = ({ url }) => {
+      if (url.endsWith('/chain/status')) store.kept.set(`cerebral-sends:${CHAIN}:${payer.address}`, record);
+      return undefined;
+    };
+    expect(read(await start().send('order 1', pay(5))).is).toBe('committed');
+    expect([paid(network), signer.signed.length]).toEqual([['5'], 1]);
+  });
+
+  it('R5: a record that is gone is no proof that nothing was signed', async () => {
+    const { network, store, sender } = setup();
+    network.submitWay = () => (network.submits().length === 1 ? 'lost_after' : 'pass');
+    network.after = ({ url }) => {
+      if (!url.endsWith('/submit_tx')) return;
+      network.commit();
+      store.kept.clear();
+    };
+    // The first lookup after the commit fails, so that only the proof can find it.
+    let looks = 0;
+    network.instead = ({ url }) => (url.includes('/v1/tx/') && ++looks === 1 ? refusal(502, 'node_unreachable') : undefined);
+    expect(read(await sender.send('order 1', pay(5))).is).toBe('committed');
+  });
+
+  it('R4: looks back at every attempt, the first as well', async () => {
+    const { network, signer, sender, start } = setup();
+    // Two attempts end because the node says, wrongly, that something else used the nonce.
+    let says = 0;
+    network.instead = ({ url }) => {
+      if (says === 0) return undefined;
+      if (url.endsWith('/submit_tx')) return refusal(400, 'nonce_too_low');
+      if (url.includes('/accounts/')) {
+        return answer(200, { account: payer.address, balance: '9', nonce: says, exists: true, held_incoming: '0', held_outgoing: '0' });
+      }
+      return undefined;
+    };
+    network.submitWay = () => 'lost_after';
+    await sender.send('order 1', pay(5));
+    says = 1;
+    expect(read(await start().resume('order 1')).is).toBe('cannotCommit');
+    network.instead = ((before) => (asked) => (asked.url.endsWith('/submit_tx') && says === 1 ? ((says = 2), refusal(400, 'nonce_too_low')) : before(asked)))(network.instead);
+    expect(read(await start().send('order 1', pay(5)))).toMatchObject({ is: 'cannotCommit', nonce: 1 });
+    network.commit(); // the first went through after all
+    says = 2;
+    expect(read(await start().send('order 1', pay(5)))).toMatchObject({ is: 'committed', nonce: 0 });
+    expect([signer.signed.length, paid(network)]).toEqual([2, ['5']]);
+  });
+
+  it('R4: a nonce that something else used is over for every payment that was signed at it', async () => {
+    const { network, store, start } = setup();
+    // The first was signed and never sent, so the second took its nonce.
+    let writes = 0;
+    const dies = { getItem: store.getItem, setItem: (name: string, value: string) => { if (++writes > 1) throw new Error('disk'); store.setItem(name, value); } };
+    await start({ store: dies }).send('order 1', pay(5));
+    network.submitWay = () => 'lost_before';
+    expect(read(await start().send('order 2', pay(6)))).toMatchObject({ is: 'unknown', nonce: 0 });
+    network.nonces.set(payer.address, 1);
+    network.submitWay = () => 'pass';
+    expect(read(await start().resume('order 2')).is).toBe('cannotCommit');
+    network.after = () => network.commit();
+    expect(read(await start().resume('order 1')).is).toBe('cannotCommit');
+    expect(read(await start().send('order 1', pay(5)))).toMatchObject({ is: 'committed', nonce: 1 });
+    expect(read(await start().send('order 2', pay(6)))).toMatchObject({ is: 'committed', nonce: 2 });
+  });
+
+  it('R4: a payment that cannot commit can be replaced by another, once that is proven again', async () => {
+    const { network, signer, sender, start } = setup();
+    let used = false;
+    network.after = ({ url }) => {
+      if (!used && url.includes('/accounts/')) network.nonces.set(payer.address, 1);
+    };
+    expect(read(await sender.send('order 1', pay(5))).is).toBe('cannotCommit');
+    used = true;
+    network.stuck[0] = 1;
+    expect(read(await start().replace('order 1', pay(6)))).toMatchObject({ is: 'unknown', reason: 'node_behind' });
+    expect(signer.signed).toHaveLength(1);
+    network.stuck[0] = Infinity;
+    commitAtOnce(network);
+    expect(read(await start().replace('order 1', pay(6)))).toMatchObject({ is: 'committed', nonce: 1 });
+  });
+
+  it('R4: another payment of ours that used the nonce shows at once, and both end', async () => {
+    const { network, store, start } = setup();
+    let writes = 0;
+    const dies = { getItem: store.getItem, setItem: (name: string, value: string) => { if (++writes > 1) throw new Error('disk'); store.setItem(name, value); } };
+    await start({ store: dies }).send('order 1', pay(5)); // signed and never sent
+    network.submitWay = () => 'lost_after';
+    expect(read(await start().send('order 2', pay(6)))).toMatchObject({ is: 'unknown', nonce: 0 });
+    network.commit();
+    expect(read(await start({ settleMs: 60_000 }).send('order 1', pay(5))).is).toBe('cannotCommit');
+    expect(JSON.parse([...store.kept.values()][0] as string).payments.map((one: any) => typeof one.over)).toEqual(['string', 'object']);
+  });
+
+  it('R7: a nonce whose payment could not commit is not signed at again, though the node has fallen behind', async () => {
+    const { network, sender, start } = setup();
+    network.after = ({ url }) => {
+      if (url.includes('/accounts/')) network.nonces.set(payer.address, 1);
+    };
+    expect(read(await sender.send('order 1', pay(5))).is).toBe('cannotCommit');
+    network.stuck[0] = 1;
+    expect(read(await start().send('order 2', pay(5))).nonce).toBe(1);
   });
 });
 
@@ -613,7 +880,8 @@ describe('what an app may get wrong', () => {
     const raw: string = other.payments[0].copies[0].raw;
     const broken = [
       '', '{', 'null', '[]', good.slice(0, -1), good.replace('"v":1', '"v":2'), good.replace(raw, raw.slice(0, -2)),
-      good.replace(other.payments[0].copies[0].id, 'ab'.repeat(32)), good.replace('"nonce":0', '"nonce":1'), good.replace('"open"', '"later"'),
+      good.replace(other.payments[0].copies[0].id, 'ab'.repeat(32)), good.replace('"nonce":0', '"nonce":1'), good.replace('"sent":true', '"sent":"yes"'), good.replace('"floor":0', '"floor":-1'), good.replace('"sent":true', '"sent":true,"refused":{}'),
+      good.replace(/]}]}$/, '],"over":{"committed":{"id":"x","height":2}}}]}'), good.replace(/]}]}$/, '],"over":"later"}]}'), good.replace(/]}]}$/, '],"over":null}]}'),
       good.replace('"payments":[', '"payments":[5,'), good.replace(payer.address, shop),
     ];
     for (const text of broken) {
@@ -682,6 +950,9 @@ describe('what an app may get wrong', () => {
   });
 });
 
+/** How many random runs. `SEND_RUNS` asks for more. */
+const RUNS = Number(process.env['SEND_RUNS'] ?? 150);
+
 describe('random faults', () => {
   /** A small generator (mulberry32), so that a run that fails can be run again. */
   const generator = (seed: number) => (): number => {
@@ -691,79 +962,153 @@ describe('random faults', () => {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 
-  it('never pay a name twice, and never commit what was called refused or cannotCommit', async () => {
+  // Every payment of a name goes to an account of its own, and one more for each time the name was forgotten. So what the
+  // chain holds shows by itself how often a name was paid, also for a call whose answer the app did not live to see.
+  const shops = Array.from({ length: 60 }, (_, i) => wallet(100 + i).address);
+  const NAMES = ['order 1', 'order 2', 'order 3', 'nothing'];
+
+  it('never pay a name twice, and never commit what was called over', async () => {
     const seen: Record<string, number> = {};
-    for (let seed = 1; seed <= 300; seed += 1) {
+    for (let seed = 1; seed <= RUNS; seed += 1) {
       const random = generator(seed);
-      const { network, start } = setup({ waitMs: 4 });
-      network.balances.set(payer.address, 40n);
+      const chance = (p: number): boolean => random() < p;
+      const pick = <T>(of: readonly T[]): T => of[Math.floor(random() * of.length)] as T;
+      const node = (): 0 | 1 => (chance(0.5) ? 0 : 1);
+      const { network, store, start } = setup({ waitMs: 5 });
+      network.balances.set(payer.address, 60n);
       const other = wallet(0xa1); // a second device with the same key
-      const ids = new Map<string, Set<string>>();
-      const over = new Map<string, string[]>(); // ids that were said not to commit, by name
-      network.submitWay = () => (['pass', 'pass', 'lost_before', 'lost_after'] as Way[])[Math.floor(random() * 4)] as Way;
-      network.instead = () => (random() < 0.1 ? refusal(502, 'node_unreachable') : undefined);
-      network.after = () => {
-        if (random() < 0.15) network.commit(random() < 0.5 ? 0 : 1);
-        if (random() < 0.05) network.at = network.at === 0 ? 1 : 0;
-        if (random() < 0.05) network.balances.set(payer.address, BigInt(Math.floor(random() * 60)));
-        if (random() < 0.03) network.pools[random() < 0.5 ? 0 : 1].clear(); // copies wait too long and are dropped
+      const times = new Map(NAMES.map((name) => [name, 0]));
+      const shopOf = (name: string): string => shops[NAMES.indexOf(name) * 15 + (times.get(name) as number)] as string;
+      const over = new Map<string, string[]>(); // what was said not to commit, by name
+
+      network.submitWay = () => pick(['pass', 'pass', 'lost_before', 'lost_after'] as Way[]);
+      network.instead = ({ url, body }) => {
+        if (chance(0.08)) return refusal(502, 'node_unreachable');
+        if (!url.endsWith('/submit_tx')) return undefined;
+        if (chance(0.1)) return network.submitTwice(body.tx); // something on the way repeats the request
+        return chance(0.05) ? refusal(400, pick(['insufficient_balance', 'unknown_signer', 'mempool_full', 'nonce_too_high', 'later_reason'])) : undefined;
       };
-      let sender = start();
+      network.after = () => {
+        if (chance(0.15)) network.commit(node());
+        if (chance(0.1)) network.at = node();
+        if (chance(0.05)) network.balances.set(payer.address, BigInt(Math.floor(random() * 80)));
+        if (chance(0.03)) network.pools[node()].clear(); // copies wait too long and are dropped
+      };
+
+      /** One life of the app: two senders, each with a store object of its own over the one store. It may end at any write, which the store has then taken or not. */
+      const live = () => {
+        const life = { alive: true };
+        const ends = (): never => {
+          life.alive = false;
+          throw new Error('the app has ended');
+        };
+        const adapter = () => ({
+          getItem: async (name: string) => (life.alive ? store.getItem(name) : ends()),
+          setItem: async (name: string, value: string) => {
+            if (!life.alive) ends();
+            const last = chance(0.02);
+            if (!last || chance(0.5)) store.setItem(name, value);
+            if (last) ends();
+          },
+        });
+        // Of the two, one may be slower: what it read first is then of the past when it acts on it.
+        const sender = (delay: number): SafeSender => {
+          const fetch: GatewayFetch = async (url, init) => {
+            if (delay > 0) await new Promise((done) => setTimeout(done, delay));
+            return life.alive ? network.fetch(url, init) : ends();
+          };
+          const gateway = new GatewayClient({ baseUrl: 'https://gateway.example', readRetries: 0, fetch });
+          return start({ store: adapter(), gateway, waitMs: 5 + 8 * delay });
+        };
+        return { life, senders: [sender(0), sender(pick([0, 0, 2, 6]))] };
+      };
+      let app = live();
+
+      const check = (): void => {
+        const to = [...network.chain.values()].map(({ signed }) => (signed.tx.body as { to: string }).to);
+        for (const account of shops) {
+          const count = to.filter((one) => one === account).length;
+          expect(count, `seed ${seed}: one payment was made ${count} times`).toBeLessThanOrEqual(1);
+        }
+        for (const [name, ids] of over) {
+          expect(ids.filter((id) => network.chain.has(id)), `seed ${seed}: ${name} was called over and committed`).toEqual([]);
+        }
+      };
       const note = (name: string, outcome: SendOutcome): void => {
         const { is, txIds } = read(outcome);
         seen[is] = (seen[is] ?? 0) + 1;
-        const all = ids.get(name) ?? new Set();
-        txIds.forEach((id: string) => all.add(id));
-        ids.set(name, all);
-        over.set(name, is === 'cannotCommit' || is === 'refused' ? txIds : []);
+        over.set(name, is === 'cannotCommit' || is === 'refused' ? [...(over.get(name) ?? []), ...txIds] : (over.get(name) ?? []));
       };
-      const check = (): void => {
-        for (const [name, all] of ids) {
-          const committed = [...all].filter((id) => network.chain.has(id));
-          expect(committed.length, `seed ${seed}: ${name} was paid ${committed.length} times`).toBeLessThanOrEqual(1);
-          const lied = (over.get(name) ?? []).filter((id) => network.chain.has(id));
-          expect(lied, `seed ${seed}: ${name} was called over and committed`).toEqual([]);
-        }
+      const builder = (name: string, more = 0): TransactionBuilder => {
+        const to = shopOf(name);
+        const amount = BigInt(name === 'nothing' ? more : 5 * Number(name.at(-1)) + more);
+        return ({ from, nonce }) => ({ ...buildInstantPayment(CHAIN, { from, nonce, to, amount: '1' }), body: { type: 'InstantPayment', to, amount, reference: '00'.repeat(32) } });
       };
-      for (let step = 0; step < 14; step += 1) {
-        const name = `order ${1 + Math.floor(random() * 3)}`;
-        const amount = 5 * Number(name.at(-1));
-        const act = random();
-        if (act < 0.2) sender = start(); // the app starts again
-        if (act > 0.93) {
-          const nonce = network.nonce(payer.address);
-          const tx = buildInstantPayment(CHAIN, { from: payer.address, nonce, to: shop, amount: '1' });
-          const { signature } = await other.sign({ domain: 'cerebral:tx:v2', bytes: Buffer.from((await import('./tx.js')).encodeTransaction(tx)).toString('hex') });
-          network.submit(Buffer.from((await import('./tx.js')).encodeSignedTx({ tx, signature })).toString('hex'));
-          expect(transactionId(tx)).toHaveLength(64);
-        }
+      const act = async (sender: SafeSender, name: string, what: number): Promise<void> => {
+        const { life } = app;
         try {
           const outcome =
-            act < 0.7 ? await sender.send(name, pay(amount)) : act < 0.85 ? await sender.replace(name, pay(amount + 1)) : await sender.resume(name);
-          note(name, outcome);
+            what < 0.65 ? await sender.send(name, builder(name)) : what < 0.8 ? await sender.replace(name, builder(name, 1)) : what < 0.95 ? await sender.resume(name) : undefined;
+          if (outcome === undefined) {
+            await sender.forget(name);
+            times.set(name, (times.get(name) as number) + 1);
+          } else if (life.alive) {
+            note(name, outcome);
+          }
         } catch (error) {
-          // Before anything is signed a call may fail; `replace` makes a name stand for a payment of another amount as well.
+          if (!life.alive) {
+            // An app that ended while it forgot does not know whether it did.
+            const kept = JSON.parse([...store.kept.values()][0] ?? '{"payments":[]}').payments.some((one: { name: string }) => one.name === name);
+            if (what >= 0.95 && !kept) times.set(name, (times.get(name) as number) + 1);
+            return;
+          }
           if (!CerebralError.is(error)) throw error;
-          expect(['node_unreachable', 'unknown_name', 'name_in_use']).toContain(error.details?.reason);
+          expect(['node_unreachable', 'unknown_name', 'name_in_use', 'not_sent', 'not_over']).toContain(error.details?.reason);
         }
+      };
+
+      for (let step = 0; step < 12; step += 1) {
+        if (!app.life.alive || chance(0.1)) app = live();
+        // Which node answers the reads, and whether one stands still, changes between calls and not within one.
+        network.readAt = chance(0.5) ? undefined : node();
+        const still = node();
+        network.stuck[still] = chance(0.4) ? Math.min(network.stuck[still], network.height) : Infinity;
+        if (chance(0.06)) {
+          const tx = buildInstantPayment(CHAIN, { from: payer.address, nonce: network.nonce(payer.address), to: shop, amount: '1' });
+          const { signature } = await other.sign({ domain: 'cerebral:tx:v2', bytes: bytesToHex(encodeTransaction(tx)) });
+          network.submit(bytesToHex(encodeSignedTx({ tx, signature })));
+          network.balances.set(shop, 0n);
+        }
+        const name = pick(NAMES);
+        const what = random();
+        const [one, two] = app.senders as [SafeSender, SafeSender];
+        // Often two at once, for one name or for two. No name is forgotten while it is paid: that is the app's to see to.
+        const both = chance(0.5) && what < 0.95;
+        await Promise.all([act(one, name, what), ...(both ? [act(two, chance(0.6) ? name : pick(NAMES), chance(0.5) ? what : random() * 0.95)] : [])]);
         check();
       }
-      // Calm: every copy that is still held anywhere gets its block.
+
+      // Calm: every copy that is still held anywhere gets its block, and every payment in doubt ends.
       network.instead = () => undefined;
       network.submitWay = () => 'pass';
-      network.balances.set(payer.address, 1_000n);
       network.after = () => undefined;
+      network.stuck.fill(Infinity);
+      network.readAt = undefined;
+      network.balances.set(payer.address, 10_000n);
       for (let i = 0; i < 8; i += 1) network.commit(i % 2 === 0 ? 0 : 1);
       check();
       network.after = () => network.commit();
-      for (const name of await start({ waitMs: 500 }).unfinished()) {
-        const outcome = await start({ waitMs: 500 }).resume(name);
-        note(name, outcome);
-        expect(read(outcome).is, `seed ${seed}: ${name}`).toMatch(/committed|cannotCommit/);
+      // A refused payment leaves its nonce free, and those after it wait until another payment takes it.
+      let left = await start().unfinished();
+      for (let filler = 1; left.length > 0 && filler < 9; filler += 1) {
+        for (const name of left) note(name, await start({ waitMs: 60 }).resume(name));
+        left = await start().unfinished();
+        if (left.length > 0) await start({ waitMs: 60 }).send(`filler ${filler}`, pay(1));
       }
+      expect(left, `seed ${seed}`).toEqual([]);
       check();
     }
-    // The runs reached every case.
-    expect(Object.keys(seen).sort()).toEqual(['cannotCommit', 'committed', 'refused', 'unknown']);
-  }, 120_000);
+    // Enough runs reach every case.
+    if (RUNS >= 100) expect(Object.keys(seen).sort()).toEqual(['cannotCommit', 'committed', 'refused', 'unknown']);
+  }, 600_000);
 });
