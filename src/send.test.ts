@@ -240,7 +240,7 @@ const paidTo = (network: FakeNetwork, to: string): string[] =>
 /** What every tab sees at once, as the database of a browser. */
 const shared = () => {
   const kept = new Map<string, Last>();
-  return { kept, get: async (name: string): Promise<Last> => kept.get(name) ?? { rev: 0 }, set: async (name: string, last: Last) => void kept.set(name, last) };
+  return { kept, get: async (name: string): Promise<Last> => kept.get(name) ?? { rev: 0 }, set: async (name: string, last: Last) => void (last.rev >= (kept.get(name)?.rev ?? 0) && kept.set(name, last)) };
 };
 const use = (kept: ReturnType<typeof shared> | { get: () => Promise<never>; set: () => Promise<never> } | undefined): void =>
   void vi.mocked(revisions).mockImplementation(() => kept as never);
@@ -323,7 +323,7 @@ describe('what the fourth review found', () => {
   });
 
   it('believes nothing of an old or a damaged record but the names, and refuses those until the app has read the history', () =>
-    withTabs(async () => {
+    withTabs(async (tabs) => {
       for (const how of ['old', 'damaged', 'cut off']) {
         const { network, store, sender, start } = setup();
         commitAtOnce(network);
@@ -345,7 +345,7 @@ describe('what the fourth review found', () => {
         expect([await start().unfinished(), network.submits().length]).toEqual([[], submits]);
         await start().forget('order A');
         expect(read(await start().send('order A', pay(7)))).toMatchObject({ is: 'committed', nonce: 2 });
-        vi.mocked(revisions)()?.set(key, { rev: 0 });
+        tabs.kept.clear();
       }
     }), 30_000);
 
@@ -536,6 +536,23 @@ describe('what the fourth review found', () => {
     network.commit();
     expect(paidTo(network, shop).filter((amount) => amount === '5')).toHaveLength(1);
   });
+
+  it('tells the other tabs of a record before it goes by it, also when the tab that wrote it did not live to', () =>
+    withTabs(async (tabs) => {
+      const { network, store, sender, start } = setup();
+      network.submitWay = () => 'lost_before';
+      const before = tabs.set;
+      let writes = 0;
+      tabs.set = async (name, last) => ((writes += 1) === 2 ? Promise.reject(new Error('the tab was closed')) : before(name, last));
+      expect(read(await sender.send('order A', pay(5)))).toMatchObject({ is: 'unknown', reason: 'not_stored' });
+      const old = JSON.parse([...store.kept.values()][0] as string);
+      await start().resume('order A'); // it sends what the record says was to leave
+      expect(network.submits().length).toBeGreaterThan(0);
+      old.rev -= 1;
+      old.payments[0].copies[0].sent = false;
+      store.kept.set([...store.kept.keys()][0] as string, JSON.stringify(old)); // the store loses that write
+      expect(await reasonOf(start().send('order A', pay(5)))).toBe('store_lost');
+    }), 30_000);
 
   it('refuses a list of lost names that does not read', async () => {
     const { store, sender, start } = setup();
@@ -1576,8 +1593,10 @@ describe('the rules that keep a payment from being made twice', () => {
     const { network, store, signer, start } = setup();
     commitAtOnce(network);
     const record = (await recordOf('order 1', 5)).replace('"sent":true', '"sent":false');
+    let added = false;
     network.instead = ({ url }) => {
-      if (url.endsWith('/chain/status')) store.kept.set(`cerebral-sends:${CHAIN}:${payer.address}`, record);
+      if (url.endsWith('/chain/status') && !added) store.kept.set(`cerebral-sends:${CHAIN}:${payer.address}`, record);
+      added = true;
       return undefined;
     };
     expect(read(await start().send('order 1', pay(5))).is).toBe('committed');
@@ -2032,9 +2051,9 @@ describe('random faults', () => {
         const [key] = [...store.kept.keys()];
         if (loses && chance(0.2) && key !== undefined) {
           // The store is cleared, or loses its last writes. The app recovers it, by one node that is not behind.
-          const before = store.kept.get(key) as string;
           if (chance(0.3)) store.kept.clear();
           else store.kept.set(key, written.at(-2 - Math.floor(random() * 6)) ?? (written[0] as string));
+          const before = store.kept.get(key);
           app = live();
           network.stuck.fill(Infinity);
           network.readAt = undefined;
@@ -2044,7 +2063,8 @@ describe('random faults', () => {
           network.balances.set(payer.address, 1_000n);
           const settle: TransactionBuilder = ({ from, nonce }) => buildInstantPayment(CHAIN, { from, nonce, to: wallet(91).address, amount: '1' });
           const recovered = await start({ waitMs: 5_000 }).recover({ settle }).catch((error: CerebralError) => {
-            expect([error.details?.reason, store.kept.get(key)], `seed ${seed}`).toEqual(['nothing_lost', before]);
+            // Only a last write that the app did not live to confirm can be lost unseen, and nothing was sent on its word.
+            expect([error.details?.reason, store.kept.get(key), JSON.parse(before ?? '{"rev":0}').rev >= (tabs.kept.get(key)?.rev ?? 0)], `seed ${seed}`).toEqual(['nothing_lost', before, true]);
             return undefined;
           });
           if (recovered !== undefined) {

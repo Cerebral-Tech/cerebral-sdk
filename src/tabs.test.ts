@@ -9,11 +9,17 @@ function database(answers = true) {
   const table = (transaction: any) => ({
     get: (name: string) => {
       const request: any = {};
-      later(() => ((request.result = kept.get(name)), transaction.oncomplete()));
+      later(() => {
+        request.result = kept.get(name);
+        transaction.writes = 0;
+        request.onsuccess?.();
+        if (transaction.writes === 0) transaction.oncomplete();
+      });
       return request;
     },
     put: (value: unknown, name: string) => {
       const request: any = {};
+      transaction.writes += 1;
       later(() => (kept.set(name, structuredClone(value)), transaction.oncomplete()));
       return request;
     },
@@ -59,6 +65,15 @@ describe('what tabs tell each other', () => {
     expect(await revisions()?.get('a')).toEqual({ rev: 7, below: 3 });
     expect(await revisions()?.get('b')).toEqual({ rev: 1, below: 0 });
     expect(shared.left()).toBe(0); // no connection stays open
+  });
+
+  it('never goes back to a lower number, which a tab writes that comes late', async () => {
+    set(database(), {}, {});
+    await revisions()?.set('a', { rev: 7, below: 3 });
+    await revisions()?.set('a', { rev: 6, below: 2 });
+    expect(await revisions()?.get('a')).toEqual({ rev: 7, below: 3 });
+    await revisions()?.set('a', { rev: 7, below: 4 });
+    expect(await revisions()?.get('a')).toEqual({ rev: 7, below: 4 });
   });
 
   it('reads what an earlier version kept, a number alone', async () => {
