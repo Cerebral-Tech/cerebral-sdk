@@ -46,7 +46,7 @@ for (const revision of REVISIONS) {
       match(client.getInstructions() ?? '', /data/);
 
       equal((await call('get_chain_status')).chainId, recording.chainId);
-      equal((await call('get_account', { account: ann })).balance, JSON.parse(exchange('account_new').text).balance);
+      equal((await call('get_account', { account: ann })).balance, JSON.parse(exchange('account').text).balance);
       equal((await call('get_transaction', { id: `tx:${recording.payment.id}` })).state, 'not_in_a_block');
       equal((await call('submit_signed_transaction', { signedTransaction: recording.payment.raw })).state, 'waits');
       equal((await call('get_account', { account: KEY })).error, 'maybe_private_key');
