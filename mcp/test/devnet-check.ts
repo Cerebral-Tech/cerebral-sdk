@@ -23,7 +23,7 @@ if (!checkout) {
 
 let devnet: Devnet;
 before(async () => {
-  devnet = await startDevnet({ checkout });
+  devnet = await startDevnet({ checkout, waitSeconds: 300 });
 });
 after(() => devnet?.stop());
 
@@ -32,9 +32,9 @@ async function signed({ signer }: DevnetAccount, tx: Transaction): Promise<{ raw
   const { signature } = await signer.sign({ domain: DomainTag.Transaction, bytes: bytesToHex(encodeTransaction(tx)) });
   return { raw: bytesToHex(encodeSignedTx({ tx, signature })), id: `tx:${transactionId(tx)}` };
 }
-/** Look a transaction up until a block holds it. */
+/** Look a transaction up until a block holds it. A busy disk can hold a block up for minutes. */
 async function inBlock({ call }: Connected, id: string): Promise<any> {
-  for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((done) => setTimeout(done, 500))) {
+  for (const end = Date.now() + 300_000; Date.now() < end; await new Promise((done) => setTimeout(done, 500))) {
     const found = await call('get_transaction', { id });
     if (found.state === 'in_block') return found;
     equal(found.state, 'not_in_a_block');

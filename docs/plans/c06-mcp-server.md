@@ -107,7 +107,7 @@ The schema of the output is the wall: it has no field for free text but those th
 ## Limits
 
 - Four calls at once, and 200 ms between the start of two. Most calls make two requests, so that keeps to the 10 a second that a gateway takes from one address.
-- When the client closes the input, the process ends at once, or after one second where a request is under way. A submit whose connection takes longer than that to open may not have left, and nobody is told. The client got no answer, which the description calls a doubt. Only the end of the input ends the process. The MCP SDK also closes its server object when a client asks `server/discover` and then opens with a handshake, so that is no sign that the client is gone.
+- When the client closes the input, the process ends at once, or after one second where a request is under way. A submit whose connection takes longer than that to open may not have left, and nobody is told. The client got no answer, which the description calls a doubt. Only the end of the input ends the process. The MCP SDK also closes its server object when a client asks `server/discover` and then opens with a handshake, so that is no sign that the client is gone. When the SDK closes the transport by itself while the input is open, for example after a line of more than 10 MB, and a request hangs, the process stays until that request's own time limit, 45 s at most.
 - At most 50 items of a history, 20 when no limit is given. A gateway that sends more is refused.
 
 ## What CI runs
