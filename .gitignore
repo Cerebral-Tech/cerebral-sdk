@@ -41,3 +41,7 @@ Thumbs.db
 .cache/
 .turbo/
 .tabs/
+
+# What the examples keep, keys of a test network included, and what `npm install` writes in them
+examples/*/data/
+examples/*/package-lock.json

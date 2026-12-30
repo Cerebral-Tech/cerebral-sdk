@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "rootDir": "..",
+    "paths": { "@cerebral/sdk": ["../src/index.ts"], "@cerebral/sdk/devnet": ["../src/devnet.ts"] }
+  },
+  "include": ["shared/*.ts", "debit-orders/*.ts"],
+  "exclude": []
+}
