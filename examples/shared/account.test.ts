@@ -4,6 +4,8 @@ import { accountOf, connect, makeAccount, pay } from './account.ts';
 import { CHAIN_ID, FakeChain } from './fake-chain.ts';
 import { MemoryRecords } from './memory-records.ts';
 
+vi.setConfig({ testTimeout: 60_000 }); // a sender may wait 5 seconds, which is all that a test gets otherwise
+
 let chain: FakeChain;
 let store: MemoryRecords;
 beforeEach(() => {
