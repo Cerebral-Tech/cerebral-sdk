@@ -9,7 +9,7 @@ The row's acceptance check: "CI runs the client against recorded gateway respons
 | Part of the check | Evidence |
 |---|---|
 | CI runs the client against recorded responses | `src/recordings.test.ts`, in `npm test`, over `recordings/gateway.json` |
-| The live run and its log | `scripts/gateway-check.ts`, run by `npm run test:devnet`; the log is [`b10-live-run.log`](./b10-live-run.log) |
+| The live run and its log | `scripts/gateway-check.ts`, run by `npm run test:devnet`; the log is [`b10-live-run.txt`](./b10-live-run.txt) |
 
 ## Two clients
 
@@ -167,6 +167,19 @@ Two lies cost money. One is a payment reported that was not made, so a merchant 
 ## Compatibility
 
 Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `CerebralErrorDetails` and `MeasuredSource` gain members. `CerebralClient.getAccount` also reads a balance that is a decimal string, which it refused before.
+
+## Faults planted
+
+35 faults were put into the code one at a time, 25 of them in `src/send.ts`. The tests now catch each. One passed at first, a change of the store's record that does not wait for the one before it, and got the test `loses no payment in a store that takes its time`.
+
+| Part | Faults |
+|---|---|
+| Proof | A lookup that failed, or any 404, counts as not found. The ids are read once. The chain is not checked. Only the last copy is looked up. No look back before a new nonce. The content of a found transaction is not checked |
+| Refusals | One after a doubt counts as refused. So does an unknown reason, and `nonce_too_low`. An open payment starts again as if it had never been sent |
+| Store | Bytes leave before they are read back. A broken record reads as empty. `forget` takes an open payment. Changes do not wait for each other |
+| Nonce and names | A refused nonce is not used again. An open one is. Calls for one name, or signatures, do not wait for each other. A name is taken for another payment. A replacement forgets the first copy |
+| Outcome | `match` passes over a missing case. A fault after sending throws |
+| Client and stream | A submit is repeated. A cache is allowed. `Retry-After` is ignored. An id is not checked. A cursor stands still. A block is given twice, or half, or without its parent. The height is not read again once the stream is open. A missing field passes |
 
 ## Risks
 
