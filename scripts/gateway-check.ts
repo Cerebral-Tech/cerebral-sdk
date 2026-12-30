@@ -32,6 +32,7 @@ import {
   type CommittedPayment,
   type FetchLike,
   type GatewayFetch,
+  type CerebralError,
   type SendOutcome,
   type TransactionBuilder,
 } from '@cerebral/sdk';
