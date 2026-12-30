@@ -29,11 +29,11 @@ Validator ids, envelope senders, certificate signatures and registry authorities
 
 | Threat | Control | Test |
 |---|---|---|
-| A second valid form of one signature | A high `s` is refused | `cs2_refuses the high s twin`, `sig_p256_high_s_refused` |
+| A second valid form of one signature | A high `s` is refused | `cs2_the bound of s`, `cs2_refuses the high s twin`, `sig_p256_high_s_refused` |
 | A signature of one scheme passes for a signer of the other | The byte must equal the signer's, judged after the chain identifier | `rule G6 at scheme 1` |
-| Funds go to scheme 1 bytes that are no point | The builders, `sign` and the decoder refuse them | `receiving addresses of scheme 1` |
+| Funds go to scheme 1 bytes that are no point | The builders, `sign` and the decoder refuse them | `receiving addresses of scheme 1`, `asks for no signature over a payment or a debit order to bytes that are no point` |
 | A network without scheme 1 takes such an account | The decoder takes scheme 0 alone unless told, and block readers take the genesis list | `cs4_the block readers take the schemes` |
-| An enclave returns another scheme's signature, or a high `s` | `signTransfer` verifies before it returns | `refuses a signature of the enclave that does not verify` |
+| An enclave returns another scheme's signature, or a high `s` | `signTransfer` verifies before it returns | `refuses a signature of the enclave` |
 
 ## Defaults
 

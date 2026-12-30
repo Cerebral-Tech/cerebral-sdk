@@ -49,7 +49,7 @@ Last run on 2026-12-30, for queue row S5 (scheme 1 accounts, `docs/plans/s5-sche
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 634 tests in 13 files, golden vectors included |
+| Tests | `npm test` | pass, 638 tests in 13 files, golden vectors included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |

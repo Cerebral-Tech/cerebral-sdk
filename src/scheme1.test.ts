@@ -4,6 +4,9 @@
  * take them, and the client signing with one.
  */
 
+import { p256 } from '@noble/curves/p256';
+import { bytesToNumberBE, numberToBytesBE } from '@noble/curves/utils';
+import { sha256 } from '@noble/hashes/sha2';
 import { describe, expect, it } from 'vitest';
 import { decodeBlockPayload, encodeBlockPayload } from './block.js';
 import { buildInstantPayment, buildMandateCreate, buildProtectedPayment, buildRefund } from './build.js';
@@ -23,11 +26,13 @@ import {
   signedTxLength,
   toSignedTransaction,
   transactionId,
+  verifyP256Strict,
   verifySignedTx,
   type SignedTx,
   type Transaction,
   type TxKindName,
 } from './tx.js';
+import { DomainTag } from './types.js';
 
 const CHAIN = 'd2'.repeat(32);
 const RULES = { chainId: CHAIN, enabledSchemes: [0, 1] };
@@ -219,10 +224,58 @@ describe('the client with a scheme 1 account', () => {
     }
   });
 
-  it('refuses a signature of the enclave that does not verify', async () => {
-    const { cerebral } = client(P[1].sign);
+  it.each([
+    ['of another key', P[1].sign],
+    ['of the other scheme', ED[0].sign],
+    ['with the high s twin', (digest: Uint8Array) => highTwin(P[0].sign(digest))],
+  ])('refuses a signature of the enclave %s', async (_, signature) => {
+    const { cerebral } = client(signature);
     await expect(cerebral.signTransfer({ from: P[0].address, to: ED[0].address, amount: '1', nonce: 0 })).rejects.toMatchObject({
       code: CerebralErrorCode.SignatureInvalid,
     });
+  });
+
+  it('asks for no signature over a payment or a debit order to bytes that are no point', async () => {
+    const reference = '00'.repeat(32);
+    const bodies = [
+      { type: 'InstantPayment', to: OFF_CURVE, amount: 1n, reference },
+      { type: 'MandateCreate', payee: OFF_CURVE, capPerPeriod: 1n, periodBlocks: 1n, termBlocks: 1n, reference },
+    ] as const;
+    for (const body of bodies) {
+      const { cerebral, calls } = client(P[0].sign);
+      const bytes = bytesToHex(encodeTransaction({ chainId: CHAIN, signer: P[0].address, nonce: 0n, body }));
+      await expect(cerebral.sign({ domain: DomainTag.Transaction, bytes })).rejects.toMatchObject({
+        details: { reason: 'not_a_p256_point' },
+      });
+      expect(calls).toHaveLength(0);
+    }
+  });
+});
+
+/** The signature with `n - s` in place of `s`, which verifies under plain ECDSA. */
+function highTwin(signature: Uint8Array): Uint8Array {
+  const s = bytesToNumberBE(signature.subarray(32));
+  return Uint8Array.from([...signature.subarray(0, 32), ...numberToBytesBE(p256.CURVE.n - s, 32)]);
+}
+
+describe('cs2_the bound of s', () => {
+  it('takes half of n - 1 and refuses the next value', () => {
+    const { n } = p256.CURVE;
+    const digest = new Uint8Array(32).fill(7);
+    const e = bytesToNumberBE(sha256(digest));
+    const mod = (x: bigint) => ((x % n) + n) % n;
+    const inverse = (x: bigint) => p256.Point.Fn.inv(mod(x));
+    const k = 12345n;
+    const r = mod(p256.Point.BASE.multiply(k).x);
+    // The key under which nonce k gives exactly this s.
+    const verdict = (s: bigint) => {
+      const d = mod(mod(s * k - e) * inverse(r));
+      const signature = Uint8Array.from([...numberToBytesBE(r, 32), ...numberToBytesBE(s, 32)]);
+      const key = p256.Point.BASE.multiply(d).toBytes(true);
+      expect(p256.verify(signature, sha256(digest), key, { format: 'compact', lowS: false })).toBe(true);
+      return verifyP256Strict(signature, digest, key);
+    };
+    const half = (n - 1n) / 2n;
+    expect([verdict(half), verdict(half + 1n)]).toEqual([true, false]);
   });
 });
