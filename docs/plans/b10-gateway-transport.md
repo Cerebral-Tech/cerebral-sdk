@@ -256,7 +256,18 @@ Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `Cer
 
 ## Faults planted
 
-@@F4@@
+The code was tried with 98 faults, one at a time, and the tests catch each. The groups below hold 73 of them, tried again after the last change of the sender. The other 25 are of what came with that change.
+
+| New group | Faults |
+|---|---|
+| R12, a lost store | Nothing is settled. Only the next nonce counts, or a node is taken to hold one ahead. How far the lost ones went is not noted. A nonce is used by a payment signed for another. The chain is not read. Payments may be signed meanwhile. A good record is replaced. A new one begins by itself, has no floor, or is not the last. A damaged record is thrown away, or drops all for one bad payment, or what still reads is dropped. One that it calls unsent stays unsent |
+| How a call ends | A time that ran out is told as ended by the app, and the reverse. A round that was cut short counts. A person is asked for a call that has ended |
+| The database | It reads nothing, or is waited for. Locks and no database are passed over, or Node is refused. An older number does not read. A connection stays open |
+
+The first of them is also found by the random runs alone, as a payment that is made twice. Six passed at first. Five got a test. The sixth was a wait for running calls that nothing needs, so that code went.
+
+Two faults in the running program are caught by the live check against a devnet: a `settle` that ends after its first round, with a reason and without. An earlier form of that check went on with every unknown payment, and passed with both.
+
 
 ## Risks
 
