@@ -146,7 +146,13 @@ while (!(await gateway.getAccount(shop.address)).exists) await new Promise((done
 
 const committed: CommittedPayment[] = [];
 const send = async (key: TestKey, name: string, build: TransactionBuilder): Promise<CommittedPayment> => {
-  const payment = paidBy(name, await appOf(key).send(name, build));
+  let outcome = await appOf(key).send(name, build);
+  // On a busy machine a block can be long in coming. An app then goes on with the payment, and so does this, for 5 minutes.
+  for (const end = Date.now() + 300_000; stateOf(outcome).startsWith('unknown') && Date.now() < end; ) {
+    say(`${name}: ${stateOf(outcome)}, so it goes on`);
+    outcome = await appOf(key).resume(name);
+  }
+  const payment = paidBy(name, outcome);
   committed.push(payment);
   return payment;
 };
