@@ -530,6 +530,15 @@ describe('what the fourth review found', () => {
       expect(await start().recover({ settle, waitMs: 5_000 })).toMatchObject({ settledBelow: 36 });
     }), 30_000);
 
+  it('settles nothing for a payment that no node ever takes', () =>
+    withTabs(async () => {
+      const { network, store, sender, start } = setup();
+      network.instead = ({ url }) => (url.endsWith('/submit_tx') ? refusal(400, 'zero_amount') : undefined);
+      expect(read(await sender.send('order A', pay(5))).is).toBe('refused');
+      store.kept.clear();
+      expect(await start().recover()).toEqual({ settledBelow: 0, lost: [] });
+    }));
+
   it('goes as far as the old record says that a payment was sent', async () => {
     const { network, store, start } = setup();
     network.submitWay = () => 'lost_before';
@@ -2044,9 +2053,10 @@ describe('random faults', () => {
           }
           if (error instanceof Error && error.name === 'AssertionError') throw error;
           const reason = CerebralError.is(error) ? (error.details?.reason ?? error.code) : (error as Error).message;
-          // An old record can bring back what a name stood for before it was forgotten.
+          // An old record can bring back what a name stood for before it was forgotten, and an app may end between the
+          // correction of an order and the `forget` that has to come before it is sent.
           // Nothing but a `forget` fails while a payment may be out. Another call may have ended it while this one waited.
-          expect(wasOut && isOut() && what < 0.95 && !loses ? ['no error at all'] : ['node_unreachable', 'unknown_name', 'not_sent', 'not_over', 'nothing_to_replace', 'the user said no', ...(loses ? ['name_in_use'] : [])], `seed ${seed}: ${name}`).toContain(reason);
+          expect(wasOut && isOut() && what < 0.95 && !loses ? ['no error at all'] : ['node_unreachable', 'unknown_name', 'not_sent', 'not_over', 'nothing_to_replace', 'the user said no', ...(loses || corrected.has(orderOf(name)) ? ['name_in_use'] : [])], `seed ${seed}: ${name}`).toContain(reason);
         }
       };
 

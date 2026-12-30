@@ -548,7 +548,6 @@ export class SafeSender {
     const work = async (run: Run): Promise<RecoveredStore> => {
       const last = await this.last();
       const old = await this.whatIsLeft();
-      await this.checkChain(run);
       let rev = Math.max(old.rev, last.rev);
       at.below = Math.max(old.below, last.below ?? 0);
       // The browser's database knows how far the lost ones went. Where it does not, a node says how far they can have gone.
@@ -1365,9 +1364,9 @@ const WAY_ON: Readonly<Record<'signed' | 'refused' | 'cannotCommit', string>> = 
 /** What the tabs are told of a record. A count of nonces that is not certain yet is no number for them. */
 const noteOf = (ledger: Ledger): Last => ({ rev: ledger.rev, ...(ledger.recovering?.sure === false ? {} : { below: leftBelow(ledger) }) });
 
-/** One above the highest nonce at which anything of a record may have left. */
+/** One above the highest nonce that anything of a record has used or may still use. */
 function leftBelow({ floor, payments }: Ledger): number {
-  return Math.max(floor, ...payments.filter(({ over, copies }) => over !== undefined || copies.some(({ sent }) => sent)).map(({ nonce }) => nonce + 1));
+  return Math.max(floor, ...payments.filter(holdsNonce).map(({ nonce }) => nonce + 1));
 }
 
 function notSettled({ nonce, below }: { nonce: number; below: number }, why: string): CerebralError {
@@ -1434,6 +1433,9 @@ async function until<T>(signal: AbortSignal, work: Promise<T>, kept: () => boole
   }
 }
 
+/** Whether a payment has used its nonce, or may still use it. */
+const holdsNonce = (payment: Kept): boolean => payment.over !== undefined || stateOf(payment) === 'open';
+
 const latestIn = ({ payments }: Ledger, name: string): Kept | undefined => payments.filter((payment) => payment.name === name).at(-1);
 
 /** Whether a name has a payment that is made or may be. One that was signed and never sent gives way when the name was known before (`asked`). */
@@ -1444,7 +1446,7 @@ function isLive({ payments }: Ledger, name: string, asked: Hex | undefined): boo
 
 /** Whether another name has used the nonce of a payment, or may still use it. */
 function isHeld({ payments }: Ledger, { name, nonce }: Kept): boolean {
-  return payments.some((other) => other.name !== name && other.nonce === nonce && (other.over !== undefined || stateOf(other) === 'open'));
+  return payments.some((other) => other.name !== name && other.nonce === nonce && holdsNonce(other));
 }
 
 const isOthers = ({ payments }: Ledger, name: string, id: Hex): boolean =>
@@ -1459,7 +1461,7 @@ function checkOwnId(ledger: Ledger, name: string, id: Hex): void {
 
 /** The lowest nonce from `least` that nothing of ours has used or may still use. One whose payment was refused, or never sent, is free. */
 function freeNonce({ payments, floor }: Ledger, least: number): number {
-  const taken = new Set(payments.filter((payment) => payment.over !== undefined || stateOf(payment) === 'open').map(({ nonce }) => nonce));
+  const taken = new Set(payments.filter(holdsNonce).map(({ nonce }) => nonce));
   let free = Math.max(least, floor);
   while (taken.has(free)) {
     free += 1;
