@@ -10,7 +10,7 @@ const { accounts, payment } = readJson('recordings/gateway.json');
 
 describe('a value that may be a private key', () => {
   it.each<[string, unknown]>([
-    ['hex', KEY], ['hex with 0x', `0x${KEY}`], ['capitals', `0X${KEY.toUpperCase()}`], ['64 bytes', KEY + KEY], ['hex in quotes', `"${KEY}"`],
+    ['hex', KEY], ['hex with 0x', `0x${KEY}`], ['capitals', `0X${KEY.toUpperCase()}`], ['64 bytes', KEY + KEY], ['64 bytes with words before them', `my key is ${KEY}${KEY}`], ['hex in quotes', `"${KEY}"`],
     ['hex with blanks', KEY.match(/../g)!.join(' ')], ['hex with colons', KEY.match(/../g)!.join(':')], ['hex in groups', KEY.match(/.{8}/g)!.join(' ')],
     ['hex over two lines', `${KEY.slice(0, 32)}\n${KEY.slice(32)}`],
     ['words before it', `my key is ${KEY}`], ['pairs with words before them', `my key is ${KEY.match(/../g)!.join(':')}`],
