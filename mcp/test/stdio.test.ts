@@ -160,6 +160,34 @@ test('ends soon after its input, also when the gateway never answers a submit or
   }
 });
 
+test('goes on for a client that asks what it speaks and then opens with a handshake', async () => {
+  const child = spawn(process.execPath, [SERVER], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  let stdout = '';
+  child.stdout.on('data', (chunk) => (stdout += chunk));
+  child.stdin.on('error', () => undefined);
+  const closed = once(child, 'close');
+  const answered = (id: number): any => stdout.split('\n').slice(0, -1).map((line) => JSON.parse(line)).find((message) => message.id === id);
+  const ask = async (id: number, message: string, ms = 5_000): Promise<any> => {
+    child.stdin.write(`${message}\n`);
+    for (const end = Date.now() + ms; !answered(id) && child.exitCode === null && Date.now() < end; ) await new Promise((done) => setTimeout(done, 20));
+    return answered(id);
+  };
+  try {
+    const _meta = {
+      'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientInfo': { name: 'raw', version: '0' }, 'io.modelcontextprotocol/clientCapabilities': {},
+    };
+    ok((await ask(7, JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'server/discover', params: { _meta } })))?.result);
+    equal((await ask(1, initialize))?.result?.protocolVersion, '2025-11-25');
+    await new Promise((done) => setTimeout(done, 1_500));
+    equal(child.exitCode, null);
+    const { result } = await ask(8, JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'get_chain_status', arguments: {} } }));
+    equal(result.structuredContent.chainId, recording.chainId);
+  } finally {
+    child.stdin.end();
+    await closed;
+  }
+});
+
 test('uses no proxy, whatever the environment says', async () => {
   let connections = 0;
   const proxy = createTcp((socket) => {

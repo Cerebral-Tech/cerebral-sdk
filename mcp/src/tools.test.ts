@@ -271,6 +271,13 @@ describe('a value that may be a private key', () => {
     }
   });
 
+  it('is asked about before anything is done, since a public value may look the same', async () => {
+    const { message } = await call(gatewayThat(() => refusal(404, 'tx_not_found')).tools, 'get_transaction', { id: chainId });
+    expect(message).toMatch(/ask the person whether it is one/i);
+    expect(message).toMatch(/only if they say so/i);
+    expect(message).toMatch(/hash of a block, a chain identifier or an address of another network looks the same/i);
+  });
+
   it('is not repeated when it is the name of a field or of a tool, or in a cursor or a limit', async () => {
     const { tools, asked } = gatewayThat(() => refusal(404, 'tx_not_found'));
     for (const [name, args] of [
@@ -419,6 +426,17 @@ describe('submitting', () => {
     network.instead = ({ url }) => (url.endsWith('/v1/submit_tx') ? refusal(status, 'timeout') : undefined);
     expect(await submit(on(network), (await signed()).raw)).toMatchObject({ state: 'unknown', reason: 'timeout' });
     expect(network.submits()).toHaveLength(1);
+  });
+
+  it('names an answer that is too long to read', async () => {
+    const network = new FakeNetwork();
+    network.instead = ({ url }) => (url.endsWith('/v1/submit_tx') ? answer(200, 'x'.repeat(4_000_001)) : undefined);
+    const answered = await submit(on(network), (await signed()).raw);
+    expect(answered).toMatchObject({ state: 'unknown', reason: 'answer_too_large' });
+    expect(answered.reasonHex).toBeUndefined();
+    // The same word from a gateway is a stranger's.
+    network.instead = ({ url }) => (url.endsWith('/v1/submit_tx') ? refusal(500, 'answer_too_large') : undefined);
+    expect(await submit(on(network), (await signed()).raw)).toMatchObject({ reason: 'unrecognised' });
   });
 
   it('says unknown when the look after a doubt fails too', async () => {
