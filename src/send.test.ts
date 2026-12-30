@@ -332,12 +332,13 @@ describe('what the fourth review found', () => {
           store.kept.set(name, old); // the last writes are lost, as after a crash
         } else {
           const record = JSON.parse(store.kept.get(name) as string);
-          record.payments[1].copies[0].id = 'x';
+          record.payments[0].copies[0].id = 'x'; // the first of the two
           store.kept.set(name, JSON.stringify(record));
         }
         network.after = () => network.commit();
-        expect(await start().recover({ settle })).toEqual({ settledBelow: 2, known: ['order A'] });
-        expect(read(await start().resume('order A')).is).toBe('committed');
+        const still = how === 'old' ? 'order A' : 'order B';
+        expect(await start().recover({ settle })).toEqual({ settledBelow: 2, known: [still] });
+        expect(read(await start().resume(still)).is).toBe('committed');
         expect(paidTo(network, shop)).toEqual(['5', '6']);
         vi.mocked(revisions)()?.set(name, { rev: 0 });
       }
@@ -352,8 +353,40 @@ describe('what the fourth review found', () => {
       store.kept.set(name, old);
       network.commit();
       expect(await start().recover()).toEqual({ settledBelow: 1, known: ['order A'] });
+      // Forgotten as one that never left it could be paid a second time.
+      expect(await start().unfinished()).toEqual(['order A']);
+      expect(await reasonOf(start().forget('order A'))).toBe('not_over');
       expect(read(await start().resume('order A')).is).toBe('committed');
     }), 30_000);
+
+  it('begins a record that is newer than the lost one, and never goes back to a nonce of that', () =>
+    withTabs(async (tabs) => {
+      const { network, store, sender, start } = setup();
+      commitAtOnce(network);
+      await sender.send('order A', pay(5));
+      await start().send('order B', pay(6));
+      const [name, { rev }] = [...tabs.kept][0] as [string, Last];
+      store.kept.clear();
+      expect(await start().recover()).toEqual({ settledBelow: 2, known: [] });
+      expect(JSON.parse(store.kept.get(name) as string).rev).toBeGreaterThan(rev);
+      network.stuck[0] = 1; // a node that has fallen behind says that the nonce is 0
+      expect(read(await start().send('order C', pay(7))).nonce).toBe(2);
+    }));
+
+  it('settles nothing by a network that takes the place of its own meanwhile', () =>
+    withTabs(async () => {
+      const { network, store, sender, start } = setup();
+      network.submitWay = () => 'lost_before';
+      await sender.send('order A', pay(5));
+      store.kept.clear();
+      network.after = ({ url }) => {
+        if (!url.endsWith('/submit_tx')) return;
+        network.chainId = 'dd'.repeat(32);
+        network.nonces.set(payer.address, 9);
+      };
+      expect(await reasonOf(start().recover({ settle }))).toBe('wrong_chain');
+      expect(store.kept.size).toBe(0);
+    }));
 
   it('never touches a record that reads and is the last', () =>
     withTabs(async () => {
@@ -367,7 +400,7 @@ describe('what the fourth review found', () => {
       expect(paidTo(network, own)).toEqual([]);
     }));
 
-  it('waits for the calls that run, and holds up those that come', async () => {
+  it('waits for a person who is asked, and holds up those that would be', async () => {
     const { network, store, start } = setup({ waitMs: 1_000 });
     let go: () => void = () => undefined;
     const slow = wallet(0xa1);

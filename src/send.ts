@@ -528,11 +528,9 @@ export class SafeSender {
    *   or `not_settled` while a nonce is open. Call it again then: nothing has changed but the nonces that were used.
    */
   async recover(options: RecoverOptions = {}): Promise<RecoveredStore> {
-    // What runs may hold a payment that it is about to send, so it ends first.
-    const running = [...QUEUES].filter(([queue]) => queue.startsWith(`${this.record}:name:`)).map(([, call]) => call);
     const waitMs = checkTime(options.waitMs ?? this.waitMs, 'waitMs');
     return this.within('', options.signal, waitMs, async (run) => {
-      await until(run.signal, Promise.allSettled(running));
+      // Nothing new is signed meanwhile. What a call that runs has signed already is at a nonce that is used up here.
       return this.exclusive('signing', async () => {
         const last = await this.last();
         const found = await this.whatIsLeft();

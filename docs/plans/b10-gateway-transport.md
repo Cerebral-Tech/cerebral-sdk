@@ -124,7 +124,7 @@ What it has to settle is what a lost payment may still do. The history shows wha
 
 How far the lost ones went is one above the highest nonce that was ever noted as sent. That goes into the browser's database with the number of the record, before the bytes leave, so it outlives a cleared `localStorage`. Where nobody knows it, a node's own limit bounds it, since it holds nothing more than 15 above the next nonce. A gateway whose node has another limit breaks that bound. Each new attempt counts it from the nonce of that moment, so one that is broken off again and again uses more than 16.
 
-These payments need no record. However many are signed at one nonce, one at most commits, and none is owed. The call waits for those that run in the app, and holds the queue of signatures and its lock until it is done. What an old or damaged record still says is kept: each payment that reads stays under its name, and counts as sent, since what was written later is lost.
+These payments need no record. However many are signed at one nonce, one at most commits, and none is owed. The call holds the queue of signatures and its lock until it is done, so nothing new is signed meanwhile. What a running call has signed already is at one of the nonces that are used up. What an old or damaged record still says is kept: each payment that reads stays under its name, and counts as sent, since what was written later is lost.
 
 A second tab with a store of its own, such as `sessionStorage`, finds no record where the database knows of one. That is refused too, and the error names it as a cause. Two stores for one account would each lack what the other sent.
 
