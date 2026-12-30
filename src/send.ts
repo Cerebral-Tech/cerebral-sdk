@@ -21,8 +21,9 @@
  * R6. Only a reason that follows from the bytes and the genesis file calls a copy refused.
  * R7. A nonce that was used is not signed at again, also when its payment was forgotten.
  * R8. A record that does not read is an error and never an empty one.
- * R9. Once bytes may have left, a call ends with an outcome, and never with an error that reads like a failure. The two
- *     errors that are left, `name_in_use` and `store_unreadable`, say that the payment may have been made.
+ * R9. Once bytes may have left, a call ends with an outcome, and never with an error that reads like a failure. What
+ *     errors are left, `name_in_use`, `store_unreadable`, `lock_refused` and `aborted`, say that the payment may have
+ *     been made. A call that the app ends does nothing for the payment after that.
  *
  * And two that keep one payment from passing for another:
  *
@@ -57,11 +58,13 @@ import {
   transactionId,
   verifySignedTx,
   ZERO_REFERENCE,
+  made,
   type SignedTx,
   type Transaction,
   type TxBody,
 } from './tx.js';
 import { DomainTag, type Address, type ChainId, type Hex, type SignPayload, type SignedPayload } from './types.js';
+import { revisions, type Revisions } from './tabs.js';
 import { verdictOf } from './verdicts.js';
 
 /** What holds the account's key and signs with it. A `CerebralClient` is one, which asks the device's enclave. */
@@ -81,7 +84,14 @@ export interface SendStore {
 
 /**
  * Makes the transaction of a payment for the account and the nonce it is given.
- * It may be called more than once, and must always make the same payment.
+ * It may be called more than once, and must always make the same payment: the
+ * same kind, receiver, amount, terms and reference. So draw a reference once and
+ * keep it with the order, or give none. A builder that draws a new one each time
+ * makes another payment each time: `send` then refuses the name as `name_in_use`,
+ * and what `replace` signs with it is told as `replaced`.
+ *
+ * What it throws, `send` throws, while nothing of the payment may have left. Once
+ * something may have, `send` goes on with what is stored.
  *
  * Where it gives an instant payment or a refund no reference, the sender puts a
  * random one in. Two orders of one amount to one receiver would otherwise be
@@ -104,6 +114,12 @@ export interface SafeSenderOptions {
   pollMs?: number;
   /** How long to wait before the ids are read a second time, when the first time says that none is on the chain. 12000 when not set, which outlasts a cache on the way. */
   settleMs?: number;
+  /**
+   * Go on without the locks and the database of a browser that refuses them, as
+   * it does on a page in a sandbox. The app then sees to it that one tab at a time uses the store.
+   * Without this such a call fails with the reason `lock_refused`.
+   */
+  withoutLocks?: boolean;
 }
 
 /** Options of one call of a {@link SafeSender}. */
@@ -158,11 +174,11 @@ export interface OutcomeCases<T> {
   committed(payment: CommittedPayment): T;
   /** It may still be paid. Show it as pending, with the `reason` if there is one, and call `resume`. Never pay it in another way. The way out of one that does not go through is `replace`. */
   unknown(payment: UnknownPayment): T;
-  /** It is not paid and never will be as it is. Call `replace` with one that the network takes. */
+  /** It is not paid and never will be as it is. To pay another in its place, `forget` the name and `send` the corrected payment. */
   refused(payment: RefusedPayment): T;
   /** It is not paid: another transaction used its nonce. Call `send` again with the same name to sign it at a new one. */
   cannotCommit(payment: SentPayment): T;
-  /** What `replace` signed was paid in its place, and `paid` says what that was. Deliver nothing for the name. */
+  /** What `replace` signed was paid in its place, and `paid` says what that was. If that went to the same receiver, it has been paid: do not pay again. */
   replaced(payment: ReplacedPayment): T;
 }
 
@@ -234,6 +250,8 @@ interface Ledger {
   v: 1;
   chainId: ChainId;
   from: Address;
+  /** One more with each write, by which a tab tells a record that is not the last. */
+  rev: number;
   /** No nonce below this one is signed at again: each was used by a payment that the app has made the sender forget. */
   floor: number;
   payments: Kept[];
@@ -246,13 +264,11 @@ function stateOf({ over, copies }: Kept): State {
   if (typeof over === 'object') {
     return 'committed';
   }
-  if (copies.every(({ refused }) => refused !== undefined)) {
-    return 'refused';
+  if (over === undefined && copies.some(({ sent, refused }) => sent && refused === undefined)) {
+    return 'open';
   }
-  if (over !== undefined) {
-    return over;
-  }
-  return copies.some(({ sent, refused }) => sent && refused === undefined) ? 'open' : 'signed';
+  // A replacement that never left does not keep a refused payment alive.
+  return copies.some(({ refused }) => refused !== undefined) && copies.every(({ sent, refused }) => refused !== undefined || !sent) ? 'refused' : (over ?? 'signed');
 }
 
 /** What the lookup of every id at a nonce gives. */
@@ -265,7 +281,16 @@ interface Run {
   signal: AbortSignal;
   /** Start the time of the call, once the payment is stored: how long a person takes to approve it does not count. */
   startClock: () => void;
+  /** The payment as it is known to the call, once it may have left. */
+  out?: Kept;
 }
+
+/** How long a call that is over has to end by itself, before it is answered for what does not. */
+const GRACE_MS = 250;
+
+/** How long a store has to show what another tab wrote, before it counts as lost. */
+const STALE_MS = 3_000;
+const STALE_LOOK_MS = 2;
 
 const POLL_GROWTH = 1.5;
 
@@ -301,6 +326,7 @@ export class SafeSender {
   private readonly waitMs: number;
   private readonly pollMs: number;
   private readonly settleMs: number;
+  private readonly withoutLocks: boolean;
   private readonly record: string;
 
   /** @throws {CerebralError} `invalid_argument` when an option is none of its kind or the gateway is of another network. */
@@ -322,6 +348,7 @@ export class SafeSender {
     this.waitMs = checkTime(options.waitMs ?? 60_000, 'waitMs');
     this.pollMs = checkTime(options.pollMs ?? 1_000, 'pollMs');
     this.settleMs = checkTime(options.settleMs ?? 12_000, 'settleMs');
+    this.withoutLocks = options.withoutLocks === true;
     this.record = `cerebral-sends:${this.chainId}:${this.from}`;
   }
 
@@ -347,43 +374,47 @@ export class SafeSender {
    * Go on with a payment that was sent, without signing anything, for example after a restart.
    *
    * @throws {CerebralError} `invalid_argument` with the reason `unknown_name` when the store holds no such payment, and
-   *   `not_sent` for one that was signed and never sent, which only `send` or `replace` sends.
+   *   `not_sent` for one that was signed and never sent, which only `send` sends.
    */
   async resume(name: string, options: SendOptions = {}): Promise<SendOutcome> {
     return this.run(name, options, async (run) => this.goOn(await this.known(name), run));
   }
 
   /**
-   * Sign another transaction in place of one that stays unknown, at the same
-   * nonce, so that only one of the two can commit. This is the way out of a
-   * payment that does not go through: replace it by one that can, and wait
-   * until either is in a block. It may still be the first: read `txId` of the
-   * outcome. While a node holds the first it refuses the second as
-   * `duplicate_slot`, and drops the first after some minutes.
-   *
-   * One that was refused or cannot commit is replaced at a new nonce, once that is proven again.
+   * Sign another transaction in place of a payment that may still commit, at
+   * the same nonce, so that only one of the two can. This is the way out of a
+   * payment that stays unknown and does not go through: replace it by one that
+   * can, and wait until either is in a block. It may still be the first: read
+   * `txId` of the outcome. While a node holds the first it refuses the second
+   * as `duplicate_slot`, and drops the first after some minutes.
    *
    * When what is signed here goes through, the outcome of the name is `replaced` from then on.
    *
-   * @throws {CerebralError} as {@link send} does, while nothing of the payment may have left. After that it answers
-   *   `unknown` with the reason, also when the store fails or a person does not approve (`not_signed`).
+   * @throws {CerebralError} `invalid_argument` with the reason `nothing_to_replace` for a payment that was refused, that
+   *   cannot commit or that was never sent. Nothing of it is out then, and the message names the way on. For one that may
+   *   be out it answers `unknown` with the reason instead, also when the store fails or a person does not approve (`not_signed`).
    */
   async replace(name: string, build: TransactionBuilder, options: SendOptions = {}): Promise<SendOutcome> {
     return this.run(name, options, async (run) => {
       let kept = await this.known(name);
+      const state = stateOf(kept);
+      if (state === 'committed') {
+        return outcomeOf(kept);
+      }
+      if (state !== 'open') {
+        const before = state === 'refused' ? undefined : await this.lookBack(name, run);
+        if (before !== undefined) {
+          return before;
+        }
+        throw misuse('nothing_to_replace', `Nothing of it can commit, so there is nothing to replace: the payment ${WAY_ON[state]}`);
+      }
+      run.out = kept;
+      const { asked, nonce } = kept;
       let approving = false;
       try {
         const done = await this.take(kept, await this.look(kept, run));
         if (done !== undefined) {
           return done;
-        }
-        const state = stateOf(kept);
-        if (state === 'committed') {
-          return outcomeOf(kept);
-        }
-        const { asked, nonce } = kept;
-        if (state !== 'open') {
-          return (await this.lookBack(name, run)) ?? (await this.signNew(name, (free) => this.make(build, free, asked), asked, run));
         }
         const added = await this.exclusive('signing', async () => {
           await this.checkChain(run);
@@ -399,13 +430,10 @@ export class SafeSender {
             }
           });
           return { changed, id: copy.id };
-        });
+        }, run.signal);
         kept = added.changed;
-        return kept.over === undefined ? await this.dispatch(kept, await this.note(kept, added.id), run, false) : outcomeOf(kept);
+        return kept.over === undefined ? await this.dispatch(kept, await this.note(kept, added.id, run), run, false) : outcomeOf(kept);
       } catch (error) {
-        if (stateOf(kept) !== 'open') {
-          throw error;
-        }
         return unknownOf(kept, { reason: approving && !CerebralError.is(error) ? 'not_signed' : codeOf(error) });
       }
     });
@@ -421,47 +449,89 @@ export class SafeSender {
   }
 
   /**
-   * Remove a payment that is over, or was never sent, from the store. `send` then takes its name for a new payment.
+   * Remove a payment that is over, or was never sent, from the store. `send`
+   * then takes its name for a new payment, such as a corrected one after a
+   * refusal. For one that cannot commit that is proven again first.
    *
-   * @throws {CerebralError} `invalid_argument` with the reason `not_over` for one that may still commit.
+   * @throws {CerebralError} `invalid_argument` with the reason `not_over` for one that was made or may still commit after all: resume it.
    */
-  async forget(name: string): Promise<void> {
-    await this.exclusive(`name:${name}`, () =>
-      this.update((ledger) => {
+  async forget(name: string, options: CallOptions = {}): Promise<void> {
+    await this.within(name, options.signal, 0, async (run) => {
+      const kept = latestIn(await this.load(), name);
+      const notOver = (): CerebralError => misuse('not_over', 'The payment may still commit, or was made after all. Resume it until it is over, or it could be made a second time.');
+      if (kept !== undefined && stateOf(kept) === 'open') {
+        throw notOver();
+      }
+      if (kept !== undefined && stateOf(kept) !== 'committed' && (await this.lookBack(name, run)) !== undefined) {
+        throw notOver();
+      }
+      await this.update((ledger) => {
         const its = ledger.payments.filter((payment) => payment.name === name);
-        if (its.some((payment) => stateOf(payment) === 'open')) {
-          throw misuse('not_over', 'The payment may still commit. Resume it until it is over, or it could be made a second time.');
-        }
         const used = its.filter(({ over }) => over !== undefined).map(({ nonce }) => nonce + 1);
         ledger.floor = Math.max(ledger.floor, ...used);
         ledger.payments = ledger.payments.filter((payment) => payment.name !== name);
-      }),
-    );
+      });
+    });
   }
 
-  /** Run a call: one at a time for each name, for no longer than its time, and counted. */
+  /** Run a call that ends with an outcome, and count it. */
   private async run(name: string, options: SendOptions, work: (run: Run) => Promise<SendOutcome>): Promise<SendOutcome> {
     if (typeof name !== 'string' || name === '') {
       throw CerebralError.invalidArgument('name must be a text that stands for this payment alone.');
     }
+    const ended = (kept: Kept): SendOutcome => unknownOf(kept, { reason: 'aborted' });
     const waitMs = checkTime(options.waitMs ?? this.waitMs, 'waitMs');
-    return this.exclusive(`name:${name}`, async () => {
-      const controller = new AbortController();
-      const end = (): void => controller.abort();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      if (options.signal?.aborted) {
-        end();
+    const outcome = await this.within(name, options.signal, waitMs, work, ended).catch(async (error: unknown) => {
+      if (!CerebralError.is(error) || error.code !== CerebralErrorCode.Aborted) {
+        throw error;
       }
-      options.signal?.addEventListener('abort', end, { once: true });
-      try {
-        const outcome = await work({ signal: controller.signal, startClock: () => void (timer = setTimeout(end, waitMs)) });
-        measure('send', (outcome.toJSON() as Case).outcome);
-        return outcome;
-      } finally {
-        clearTimeout(timer);
-        options.signal?.removeEventListener('abort', end);
+      // It gave up before it had looked. To look needs no turn, and tells whether the payment may be out.
+      const kept = await Promise.race([this.load().then((ledger) => latestIn(ledger, name)), pause(GRACE_MS).then(() => undefined)]);
+      if (kept === undefined || stateOf(kept) !== 'open') {
+        throw error;
       }
+      return ended(kept);
     });
+    measure('send', (outcome.toJSON() as Case).outcome);
+    return outcome;
+  }
+
+  /**
+   * Run a call: one at a time for each name, and for no longer than its time.
+   *
+   * A call that the app ends gets an answer even when the store or anything
+   * else never gives one: `ended` when the payment may be out by then, and an
+   * error when not. What still runs holds its place, since a write that comes
+   * late must not fall on a newer record, and it sends nothing any more.
+   */
+  private async within<T>(name: string, signal: AbortSignal | undefined, waitMs: number, work: (run: Run) => Promise<T>, ended?: (kept: Kept) => T): Promise<T> {
+    const controller = new AbortController();
+    const end = (): void => controller.abort();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const run: Run = { signal: controller.signal, startClock: () => void (timer = setTimeout(end, waitMs)) };
+    if (signal?.aborted) {
+      end();
+    }
+    signal?.addEventListener('abort', end, { once: true });
+    const working = this.exclusive(`name:${name}`, () => work(run), controller.signal).finally(() => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', end);
+    });
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<T>((done, fail) => {
+      const answer = (): void => {
+        grace = setTimeout(() => (run.out === undefined || ended === undefined ? fail(endedEarly()) : done(ended(run.out))), GRACE_MS);
+      };
+      if (controller.signal.aborted) {
+        answer();
+      }
+      controller.signal.addEventListener('abort', answer, { once: true });
+    });
+    try {
+      return await Promise.race([working, late]);
+    } finally {
+      clearTimeout(grace);
+    }
   }
 
   /** What {@link send} does, by what the store holds of the name. */
@@ -472,18 +542,16 @@ export class SafeSender {
       return this.signNew(name, (nonce) => this.make(build, nonce), undefined, run);
     }
     const state = stateOf(kept);
-    const wanted = this.wanted(ledger, kept, build);
-    if (state === 'signed' && !isHeld(ledger, kept)) {
-      const copy = kept.copies.find(({ raw, refused }) => refused === undefined && contentOf(readCopy(raw).tx) === wanted);
-      if (copy !== undefined) {
-        return this.dispatch(kept, await this.note(kept, copy.id), run, false);
-      }
-    }
+    run.out = state === 'open' ? kept : undefined;
+    this.checkSame(kept, build);
     if (state !== 'signed' && state !== 'cannotCommit') {
       return this.goOn(kept, run);
     }
+    if (state === 'signed' && !isHeld(ledger, kept)) {
+      return this.dispatch(kept, await this.note(kept, (kept.copies[0] as Copy).id, run), run, false);
+    }
     // The same payment again, its reference included, at a nonce that is free.
-    const again = (nonce: number): Transaction => ({ ...decodeTransaction(hexToBytes(wanted)), nonce: BigInt(nonce) });
+    const again = (nonce: number): Transaction => ({ ...decodeTransaction(hexToBytes(kept.asked)), nonce: BigInt(nonce) });
     return (await this.lookBack(name, run)) ?? this.signNew(name, again, kept.asked, run);
   }
 
@@ -494,6 +562,7 @@ export class SafeSender {
       return outcomeOf(kept);
     }
     if (state === 'open') {
+      run.out = kept;
       return this.settle(kept, run, false);
     }
     const done = await this.take(kept, await this.look(kept, run));
@@ -534,22 +603,26 @@ export class SafeSender {
         }
         if (stored === 'added') {
           // It holds its nonce once it is noted as sent, so that is done before the next payment takes one.
-          return { kept, noted: await this.note(kept, copy.id) };
+          return { kept, noted: await this.note(kept, copy.id, run) };
         }
       }
-    });
+    }, run.signal);
     if (made !== undefined) {
       return this.dispatch(made.kept, made.noted, run, true);
     }
     const now = await this.known(name);
-    return stateOf(now) === 'signed' ? this.dispatch(now, await this.note(now, (now.copies.at(-1) as Copy).id), run, false) : this.goOn(now, run);
+    return stateOf(now) === 'signed' ? this.dispatch(now, await this.note(now, (now.copies.at(-1) as Copy).id, run), run, false) : this.goOn(now, run);
   }
 
   /** Note in the store that a copy leaves: the payment as it then stands, or why the store did not take the note. */
-  private async note(kept: Kept, id: Hex): Promise<Kept | { failed: string }> {
+  private async note(kept: Kept, id: Hex, run: Run): Promise<Kept | { failed: string }> {
     if (!kept.copies.every(isSound)) {
       throw this.unreadable(new Error('the signature of a copy does not verify'));
     }
+    if (run.signal.aborted) {
+      throw aborted(); // it stays signed, and nothing sends it by itself
+    }
+    run.out = kept; // from here on the store may say that it left
     try {
       return await this.change(kept, (payment) => {
         const copy = payment.copies.find((one) => one.id === id) as Copy;
@@ -586,6 +659,14 @@ export class SafeSender {
       }
       for (let wait = this.pollMs, first = isNew; !run.signal.aborted; wait = Math.min(wait * POLL_GROWTH, this.pollMs * 5), first = false) {
         reason = undefined;
+        if (!first && !waits) {
+          // In doubt the chain comes first. At an address that serves another one nothing is learned of this payment.
+          const strange = await this.isElsewhere(run);
+          if (strange !== undefined) {
+            reason = strange;
+            break;
+          }
+        }
         if (!first) {
           const look = await this.look(kept, run);
           const done = await this.take(kept, look);
@@ -615,7 +696,7 @@ export class SafeSender {
               return outcomeOf({ ...kept, over: 'cannotCommit' });
             }
             reason = doubtOf(proof);
-          } else if (said.refused && verdictOf(said.reason) === 'state' && said.reason === before) {
+          } else if (said.refused && (said.reason === 'wrong_chain' || (verdictOf(said.reason) === 'state' && said.reason === before))) {
             break; // the app has to act, and need not wait to hear why
           }
           before = said.refused ? said.reason : undefined;
@@ -635,7 +716,13 @@ export class SafeSender {
       return undefined;
     }
     const over = { committed: look.found };
-    await this.change(kept, (payment) => void (payment.over = over)).catch(() => undefined);
+    const its = kept.copies.find(({ id }) => id === look.found.id) as Copy;
+    await this.change(kept, (payment) => {
+      payment.over = over;
+      if (!payment.copies.some(({ id }) => id === its.id)) {
+        payment.copies.push(its); // a program that did not wait its turn has written over it
+      }
+    }).catch(() => undefined);
     return outcomeOf({ ...kept, over });
   }
 
@@ -716,6 +803,16 @@ export class SafeSender {
     }
   }
 
+  /** Why the gateway can tell nothing of a payment of this chain, if it cannot. A read that fails says nothing of that. */
+  private async isElsewhere(run: Run): Promise<string | undefined> {
+    try {
+      await this.checkChain(run);
+      return undefined;
+    } catch (error) {
+      return CerebralError.is(error) && error.code === CerebralErrorCode.BadAnswer ? codeOf(error) : undefined;
+    }
+  }
+
   private async checkChain(run: Run): Promise<void> {
     const status = await this.gateway.getChainStatus({ signal: run.signal });
     if (status.chainId !== this.chainId) {
@@ -732,6 +829,7 @@ export class SafeSender {
    * payment the name was made for when it is the same but for the reference.
    */
   private make(build: TransactionBuilder, nonce: number, asked?: Hex): Transaction {
+    const before = asked === undefined ? undefined : knownContent(asked);
     const tx = build({ from: this.from, nonce });
     if (tx.chainId !== this.chainId || tx.signer !== this.from || tx.nonce !== BigInt(nonce)) {
       throw CerebralError.invalidArgument('build must make a transaction for the chainId, the account and the nonce it is given.');
@@ -740,7 +838,6 @@ export class SafeSender {
     if ((body.type !== 'InstantPayment' && body.type !== 'Refund') || body.reference !== ZERO_REFERENCE) {
       return tx;
     }
-    const before = asked === undefined ? undefined : decodeTransaction(hexToBytes(asked));
     const same = before !== undefined && 'reference' in before.body && asideOf(before) === asideOf(tx);
     return { ...tx, body: { ...body, reference: same ? (before.body as { reference: Hex }).reference : randomReference() } };
   }
@@ -748,7 +845,8 @@ export class SafeSender {
   /** Have a transaction signed, and check what comes back: it is what will be sent. */
   private async sign(tx: Transaction, run: Run): Promise<Copy> {
     checkBeforeSigning(tx);
-    const { signer, signature } = await this.signer.sign({ domain: DomainTag.Transaction, bytes: bytesToHex(encodeTransaction(tx)) });
+    // A signer that never answers must not hold up what waits behind it. What it signs after the call is over is dropped.
+    const { signer, signature } = await until(run.signal, this.signer.sign({ domain: DomainTag.Transaction, bytes: bytesToHex(encodeTransaction(tx)) }));
     const signed = { tx, signature };
     if (signer !== this.from || !verifySignedTx(signed)) {
       throw new CerebralError(
@@ -764,32 +862,31 @@ export class SafeSender {
   }
 
   /**
-   * What a call of `send` wants paid: the payment that the name was made for,
-   * or one that replaced it, whichever `build` makes. The reference is left
-   * aside, which a builder may make anew each time. Any other payment is
-   * refused, since neither may be taken for the other.
+   * Refuse a build that makes another payment than the name was made for, since
+   * neither may be taken for the other. One that gives no reference takes that
+   * of the name.
    */
-  private wanted({ payments }: Ledger, kept: Kept, build: TransactionBuilder): Hex {
-    let made: string;
+  private checkSame(kept: Kept, build: TransactionBuilder): void {
+    let same: boolean;
+    const asked = knownContent(kept.asked);
     try {
-      made = asideOf(build({ from: this.from, nonce: kept.nonce }));
+      const made = build({ from: this.from, nonce: kept.nonce });
+      same = contentOf(made) === kept.asked || (asideOf(made) === asideOf(asked) && 'reference' in made.body && made.body.reference === ZERO_REFERENCE);
     } catch (error) {
-      // What is stored is sent as it is, so a builder that fails now stands in the way of nothing that may have left. Nor
-      // does one that is given a reference which an earlier run of the app made.
-      if (['open', 'committed'].includes(stateOf(kept)) || (CerebralError.is(error) && error.details?.reason === 'reference_not_made')) {
-        return kept.asked;
+      if (CerebralError.is(error) && error.details?.reason === 'reference_not_made') {
+        same = false; // that of the name counts as made, so this is another
+      } else if (['open', 'committed'].includes(stateOf(kept))) {
+        return; // what is stored goes on as it is
+      } else {
+        throw error;
       }
-      throw error;
     }
-    const copies = payments.filter(({ name }) => name === kept.name).flatMap((payment) => payment.copies.map(({ raw }) => contentOf(readCopy(raw).tx)));
-    const found = [kept.asked, ...copies].find((content) => asideOf(decodeTransaction(hexToBytes(content))) === made);
-    if (found === undefined) {
+    if (!same) {
       throw misuse(
         'name_in_use',
-        'The name stands for another payment already, which may have been made: resume it to see. Give each payment a name of its own, or call replace.',
+        'The name stands for another payment already, which may have been made: resume it to see. Give each payment a name of its own, and the same reference each time.',
       );
     }
-    return found;
   }
 
   private async known(name: string): Promise<Kept> {
@@ -848,14 +945,18 @@ export class SafeSender {
     await this.exclusive('record', async () => {
       const ledger = await this.load();
       change(ledger);
+      ledger.rev += 1;
       const text = JSON.stringify(ledger);
       let back: unknown;
       let cause: unknown;
       try {
         await this.store.setItem(this.record, text);
         back = await this.store.getItem(this.record);
+        // Only once every tab can tell that there is a newer record does anything go by it.
+        await this.tabs()?.set(this.record, ledger.rev);
       } catch (error) {
         cause = error;
+        back = undefined;
       }
       if (back !== text) {
         throw new CerebralError(CerebralErrorCode.InvalidArgument, 'The store did not confirm what was written. This call has sent nothing of it, and nothing sends it by itself.', {
@@ -866,17 +967,44 @@ export class SafeSender {
     });
   }
 
-  /** The record of the account. One that does not read is an error: taken for empty, payments in doubt would be made again. */
+  /** What the tabs of the browser share, unless the app sees to it that there is one. */
+  private tabs(): Revisions | undefined {
+    return this.withoutLocks ? undefined : revisions();
+  }
+
+  /** The record of the account, the last one that any tab wrote. */
   private async load(): Promise<Ledger> {
+    let last = 0;
+    try {
+      last = (await this.tabs()?.get(this.record)) ?? 0;
+    } catch (cause) {
+      throw lockRefused(cause);
+    }
+    for (const end = Date.now() + STALE_MS; ; await pause(STALE_LOOK_MS)) {
+      const ledger = await this.read();
+      if (ledger.rev >= last) {
+        return ledger;
+      }
+      if (Date.now() > end) {
+        throw this.unreadable(new Error('the store has lost what was written last'));
+      }
+    }
+  }
+
+  /** The record as the store shows it. One that does not read is an error: taken for empty, payments in doubt would be made again. */
+  private async read(): Promise<Ledger> {
     let text: string | null | undefined;
     try {
       text = await this.store.getItem(this.record);
       if (text === null || text === undefined) {
-        return { v: 1, chainId: this.chainId, from: this.from, floor: 0, payments: [] };
+        return { v: 1, chainId: this.chainId, from: this.from, rev: 0, floor: 0, payments: [] };
       }
       const ledger = JSON.parse(text) as Ledger;
-      if (ledger.v !== 1 || ledger.chainId !== this.chainId || ledger.from !== this.from || !isCount(ledger.floor) || !Array.isArray(ledger.payments)) {
+      if (ledger.v !== 1 || ledger.chainId !== this.chainId || ledger.from !== this.from || !Array.isArray(ledger.payments)) {
         throw new Error('it is of another version, chain or account');
+      }
+      if (!isCount(ledger.floor) || !isCount(ledger.rev)) {
+        throw new Error('a number of it does not read');
       }
       ledger.payments.forEach((payment) => this.checkKept(payment));
       return ledger;
@@ -919,47 +1047,100 @@ export class SafeSender {
   /**
    * Run `work` once all that was asked under the same name before it has ended:
    * in this app by a queue, and in every tab of a browser by a lock of the
-   * browser, where it has them.
+   * browser, where it has them. A call that `signal` ends while it waits gives
+   * up its place, and its work is never done.
    */
-  private async exclusive<T>(name: string, work: () => Promise<T>): Promise<T> {
+  private exclusive<T>(name: string, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     const queue = `${this.record}:${name}`;
-    const alone = (): Promise<T> => withLock(queue, work);
-    const before = QUEUES.get(queue) ?? Promise.resolve();
-    const mine = before.then(alone, alone);
+    let started = false;
+    const turn = (): Promise<T> => {
+      if (signal?.aborted) {
+        return Promise.reject(endedEarly());
+      }
+      const once = (): Promise<T> => {
+        started = true;
+        return work();
+      };
+      return this.withLock(queue, once, () => started, signal);
+    };
+    const mine = (QUEUES.get(queue) ?? Promise.resolve()).then(turn, turn);
     QUEUES.set(queue, mine);
-    try {
-      return await mine;
-    } finally {
+    const clear = (): void => {
       if (QUEUES.get(queue) === mine) {
         QUEUES.delete(queue);
       }
+    };
+    mine.then(clear, clear);
+    return signal === undefined ? mine : until(signal, mine, () => started);
+  }
+
+  /** Run `work` alone among the tabs of a browser. Without locks it runs at once. When the browser refuses one, the app is told. */
+  private async withLock<T>(name: string, work: () => Promise<T>, started: () => boolean, signal: AbortSignal | undefined): Promise<T> {
+    const { locks } = (globalThis as { navigator?: { locks?: Locks } }).navigator ?? {};
+    if (this.withoutLocks || typeof locks?.request !== 'function') {
+      return work();
+    }
+    try {
+      return await locks.request(name, signal === undefined ? {} : { signal }, work);
+    } catch (error) {
+      if (started()) {
+        throw error;
+      }
+      if (signal?.aborted) {
+        throw endedEarly();
+      }
+      throw lockRefused(error);
     }
   }
 }
 
 /** What the sender uses of `navigator.locks`. */
 interface Locks {
-  request<T>(name: string, work: () => Promise<T>): Promise<T>;
+  request<T>(name: string, options: { signal?: AbortSignal }, work: () => Promise<T>): Promise<T>;
 }
 
-/** Run `work` alone among the tabs of a browser. Without locks, and on a page that may not use them, it runs all the same. */
-async function withLock<T>(name: string, work: () => Promise<T>): Promise<T> {
-  const { locks } = (globalThis as { navigator?: { locks?: Locks } }).navigator ?? {};
-  if (typeof locks?.request !== 'function') {
-    return work();
+/** The way on from a payment of which nothing is out. */
+const WAY_ON: Readonly<Record<'signed' | 'refused' | 'cannotCommit', string>> = {
+  signed: 'was never sent. Call send again with its name to send it, or forget it.',
+  refused: 'was refused for good. To pay another in its place, forget the name and send the corrected payment.',
+  cannotCommit: 'cannot commit any more. Call send again with its name to pay it, or forget the name and send another payment.',
+};
+
+/** The error of a page whose browser gives no lock, or no way to tell the other tabs what was written. */
+function lockRefused(cause: unknown): CerebralError {
+  return new CerebralError(
+    CerebralErrorCode.PlatformUnsupported,
+    'The browser gave no lock, or no database to tell the other tabs of a payment, so another tab could pay at the same time. This call did nothing, and a payment sent before may still commit. Where one tab at a time uses the store, set withoutLocks.',
+    { cause, details: { reason: 'lock_refused' } },
+  );
+}
+
+/** The error of a call that the app ended before it knew more of the payment. */
+function endedEarly(): CerebralError {
+  return new CerebralError(
+    CerebralErrorCode.Aborted,
+    'The call was ended by its signal and has sent nothing. If the payment was sent before, it may still commit: resume it.',
+  );
+}
+
+/** What `work` gives, or an error once the signal fires, unless `kept` says that it is to be waited for all the same. */
+async function until<T>(signal: AbortSignal, work: Promise<T>, kept: () => boolean = () => false): Promise<T> {
+  let end: () => void = () => undefined;
+  const ended = new Promise<never>((_, fail) => {
+    end = () => {
+      if (!kept()) {
+        fail(endedEarly());
+      }
+    };
+  });
+  if (signal.aborted) {
+    end();
   }
-  let ran = false;
-  const once = (): Promise<T> => {
-    ran = true;
-    return work();
-  };
+  signal.addEventListener('abort', end, { once: true });
   try {
-    return await locks.request(name, once);
-  } catch (error) {
-    if (ran) {
-      throw error;
-    }
-    return work();
+    return await Promise.race([work, ended]);
+  } finally {
+    signal.removeEventListener('abort', end);
   }
 }
 
@@ -998,6 +1179,14 @@ function freeNonce({ payments, floor }: Ledger, least: number): number {
 
 /** What a transaction pays, whatever its nonce: its kind, receiver, amount, reference and terms, in one text. */
 const contentOf = (tx: Transaction): Hex => bytesToHex(encodeTransaction({ ...tx, nonce: 0n }));
+/** The transaction of a content. Its reference counts as made by this app, which signed it, so a builder may give it again after a restart. */
+function knownContent(content: Hex): Transaction {
+  const tx = decodeTransaction(hexToBytes(content));
+  if ('reference' in tx.body && tx.body.reference !== ZERO_REFERENCE) {
+    made(tx.body.reference);
+  }
+  return tx;
+}
 /** The same with the reference left aside. */
 const asideOf = (tx: Transaction): Hex => contentOf({ ...tx, body: 'reference' in tx.body ? { ...tx.body, reference: ZERO_REFERENCE } : tx.body });
 const isSound = ({ raw }: Copy): boolean => verifySignedTx(readCopy(raw));
@@ -1021,7 +1210,7 @@ function outcomeOf(kept: Kept): SendOutcome {
     const paid = { ...told(kept), txId: id, height };
     return new SendOutcome(contentOf(tx) === kept.asked ? { outcome: 'committed', ...paid } : { outcome: 'replaced', ...paid, paid: tx.body });
   }
-  const refused = kept.copies.at(-1)?.refused;
+  const refused = kept.copies.filter((copy) => copy.refused !== undefined).at(-1)?.refused;
   if (stateOf(kept) === 'refused' && refused !== undefined) {
     return new SendOutcome({ outcome: 'refused', ...told(kept), ...refused });
   }

@@ -11,10 +11,13 @@ import { CerebralError, CerebralErrorCode } from './errors.js';
 import { bytesToHex } from './codec.js';
 import { SUBMIT_REASONS } from './gateway.generated.js';
 import { GatewayClient, type GatewayFetch } from './gateway.js';
+import { revisions } from './tabs.js';
 import { answer, CHAIN, FakeNetwork, refusal, wallet, type Way } from './gateway-helpers.js';
 import { SafeSender, type SafeSenderOptions, type SendOutcome, type TransactionBuilder } from './send.js';
 import { encodeSignedTx, encodeTransaction, MADE_REFERENCES, randomReference } from './tx.js';
 import { VERDICTS, verdictOf } from './verdicts.js';
+
+vi.mock('./tabs.js', () => ({ revisions: vi.fn(() => undefined) }));
 
 const payer = wallet(0xa1);
 const shop = wallet(0xb2).address;
@@ -200,7 +203,7 @@ describe('the five cases of row B09', () => {
     expect(second.txIds).toEqual([first.txIds[0], expect.any(String)]);
     network.commit();
     expect(read(await start().resume('order 1'))).toMatchObject({ is: 'committed', txId: first.txIds[0] });
-    expect(read(await start().send('order 1', pay(6))).is).toBe('committed');
+    expect(read(await start().send('order 1', pay(5))).is).toBe('committed');
     expect([paid(network), signer.signed.length]).toEqual([['5'], 2]);
   });
 
@@ -415,6 +418,67 @@ describe('what the third review found', () => {
   });
 });
 
+describe('tabs whose store shows what was, a moment later', () => {
+  /** What every tab sees at once, as the database of a browser. */
+  const shared = () => {
+    const kept = new Map<string, number>();
+    return { kept, get: async (name: string) => kept.get(name) ?? 0, set: async (name: string, revision: number) => void kept.set(name, revision) };
+  };
+  const use = (kept: ReturnType<typeof shared> | { get: () => Promise<never>; set: () => Promise<never> } | undefined): void =>
+    void vi.mocked(revisions).mockImplementation(() => kept as never);
+
+  it('waits until the store shows what another tab wrote last', async () => {
+    const tabs = shared();
+    use(tabs);
+    try {
+      const { network, store, start } = setup({ waitMs: 500 });
+      commitAtOnce(network);
+      const old = new Map<string, string>();
+      // This tab reads what the store held before the last write, for some time.
+      const behind = { getItem: (name: string) => old.get(name) ?? null, setItem: (name: string, value: string) => { old.set(name, value); store.setItem(name, value); } };
+      expect(read(await start().send('order A', pay(5))).is).toBe('committed');
+      setTimeout(() => store.kept.forEach((value, name) => old.set(name, value)), 30);
+      const outcome = read(await start({ store: behind }).send('order A', pay(5)));
+      expect([outcome.is, outcome.nonce, paid(network)]).toEqual(['committed', 0, ['5']]);
+      expect([...tabs.kept.values()][0]).toBeGreaterThan(2);
+    } finally {
+      use(undefined);
+    }
+  });
+
+  it('takes a store that never shows it for one that lost it, and pays nothing', async () => {
+    use(shared());
+    try {
+      const { network, store, sender, start } = setup();
+      await sender.send('order A', pay(5));
+      store.kept.clear();
+      const submits = network.submits().length;
+      expect((await failure(start().send('order A', pay(5)))).details?.reason).toBe('store_unreadable');
+      expect(network.submits()).toHaveLength(submits);
+    } finally {
+      use(undefined);
+    }
+  }, 10_000);
+
+  it('sends nothing when the other tabs cannot be told, unless the app sees to them', async () => {
+    const fails = async (): Promise<never> => Promise.reject(new Error('no database here'));
+    use({ get: fails, set: fails });
+    try {
+      const { network, start } = setup();
+      commitAtOnce(network);
+      expect((await failure(start().send('order A', pay(5)))).details?.reason).toBe('lock_refused');
+      expect(network.submits()).toEqual([]);
+      use({ ...shared(), set: fails });
+      expect((await failure(start().send('order A', pay(5)))).details?.reason).toBe('not_stored');
+      expect(network.submits()).toEqual([]);
+      use({ get: fails, set: fails });
+      expect(read(await start({ withoutLocks: true }).send('order A', pay(5))).is).toBe('committed');
+    } finally {
+      use(undefined);
+    }
+  });
+});
+
 describe('what the second review found', () => {
   it('two names never share a transaction: a payment gets a reference of its own', async () => {
     const { network, store, start } = setup();
@@ -521,8 +585,10 @@ describe('what the second review found', () => {
     network.after = ({ url }) => {
       if (url.includes('/accounts/')) network.nonces.set(payer.address, 1);
     };
-    const build: TransactionBuilder = (slot) => buildInstantPayment(CHAIN, { ...slot, to: shop, amount: '5', reference: randomReference() });
+    const reference = randomReference();
+    const build: TransactionBuilder = (slot) => buildInstantPayment(CHAIN, { ...slot, to: shop, amount: '5', reference });
     expect(read(await sender.send('order A', build)).is).toBe('cannotCommit');
+    MADE_REFERENCES.clear(); // as a restart of the app does
     commitAtOnce(network);
     expect(read(await start().send('order A', build)).is).toBe('committed');
   });
@@ -962,18 +1028,21 @@ describe('a refusal', () => {
     expect([network.submits().length, signer.signed.length, await start().unfinished()]).toEqual([1, 1, []]);
     commitAtOnce(network);
     expect(read(await start().send('order 2', pay(5)))).toMatchObject({ is: 'committed', nonce: 0 });
-    // The way on from a refusal is another transaction for the same name.
-    expect(read(await start().replace('order 1', pay(7)))).toMatchObject({ is: 'replaced', nonce: 1, paid: { amount: 7n } });
-    expect(read(await start().resume('order 1'))).toMatchObject({ is: 'replaced', nonce: 1 });
+    // The way on from a refusal is to forget the name and to send the corrected payment.
+    expect(read(await start().send('order 1', pay(7)).catch(async () => (await start().forget('order 1'), start().send('order 1', pay(7)))))).toMatchObject({ is: 'committed', nonce: 1 });
+    expect(read(await start().resume('order 1'))).toMatchObject({ is: 'committed', nonce: 1 });
     expect(paid(network)).toEqual(['5', '7']);
   });
 
-  it('that is final and replaced at the same nonce keeps the two apart', async () => {
-    const { network, sender, start } = setup();
-    await sender.send('order 1', nothing);
-    commitAtOnce(network);
-    expect(read(await start().replace('order 1', pay(7)))).toMatchObject({ is: 'replaced', nonce: 0 });
-    expect(read(await start().resume('order 1')).is).toBe('replaced');
+  it('that comes for the first copy of a replaced payment ends it, though the replacement never left', async () => {
+    const { network, store, sender, start } = setup();
+    network.submitWay = () => 'lost_before';
+    await sender.send('order 1', pay(5));
+    expect(read(await start({ store: failsAfter(store, 1) }).replace('order 1', pay(6)))).toMatchObject({ is: 'unknown', reason: 'not_stored' });
+    network.instead = ({ url }) => (url.endsWith('/submit_tx') ? refusal(400, 'window_out_of_range') : undefined);
+    expect(read(await start().resume('order 1'))).toMatchObject({ is: 'refused', reason: 'window_out_of_range' });
+    expect(read(await start().send('order 1', pay(5))).is).toBe('refused');
+    expect(await start().unfinished()).toEqual([]);
   });
 
   it('of a replacement leaves the first copy in doubt, and goes on sending it', async () => {
@@ -1200,7 +1269,7 @@ describe('the rules that keep a payment from being made twice', () => {
     expect(signer.signed).toHaveLength(4);
   });
 
-  it('R4: a payment that cannot commit can be replaced by another, once that is proven again', async () => {
+  it('R4: the name of a payment that cannot commit can be given to another, once that is proven again', async () => {
     const { network, signer, sender, start } = setup();
     let used = false;
     network.after = ({ url }) => {
@@ -1209,11 +1278,12 @@ describe('the rules that keep a payment from being made twice', () => {
     expect(read(await sender.send('order 1', pay(5))).is).toBe('cannotCommit');
     used = true;
     network.stuck[0] = 1;
-    expect(read(await start().replace('order 1', pay(6)))).toMatchObject({ is: 'unknown', reason: 'node_behind' });
+    expect((await failure(start().forget('order 1'))).details?.reason).toBe('not_over');
     expect(signer.signed).toHaveLength(1);
     network.stuck[0] = Infinity;
     commitAtOnce(network);
-    expect(read(await start().replace('order 1', pay(6)))).toMatchObject({ is: 'replaced', nonce: 1 });
+    await start().forget('order 1');
+    expect(read(await start().send('order 1', pay(6)))).toMatchObject({ is: 'committed', nonce: 1 });
   });
 
   it('R7: a nonce whose payment could not commit is not signed at again, though the node has fallen behind', async () => {
@@ -1269,16 +1339,14 @@ describe('what an app may get wrong', () => {
     expect(signer.signed).toHaveLength(1);
   });
 
-  it('a reference made anew at each call does not make it another payment', async () => {
+  it('a reference drawn anew at each call makes another payment each time', async () => {
     const { network, signer, sender, start } = setup();
     const build: TransactionBuilder = ({ from, nonce }) =>
       buildInstantPayment(CHAIN, { from, nonce, to: shop, amount: '5', reference: randomReference() });
     await sender.send('order 1', build);
+    expect((await failure(start().send('order 1', build))).message).toContain('the same reference each time');
     network.commit();
-    expect(read(await start().send('order 1', build)).is).toBe('committed');
-    // After a restart the builders refuse the old reference. The record needs no new one.
-    const refuses: TransactionBuilder = ({ from, nonce }) => buildInstantPayment(CHAIN, { from, nonce, to: shop, amount: '5', reference: '7f'.repeat(32) });
-    expect(read(await start().send('order 1', refuses)).is).toBe('committed');
+    expect(read(await start().resume('order 1')).is).toBe('committed');
     expect(signer.signed).toHaveLength(1);
   });
 
@@ -1302,7 +1370,7 @@ describe('what an app may get wrong', () => {
     const raw: string = other.payments[0].copies[0].raw;
     const broken = [
       '', '{', 'null', '[]', good.slice(0, -1), good.replace('"v":1', '"v":2'), good.replace(raw, raw.slice(0, -2)),
-      good.replace(other.payments[0].copies[0].id, 'ab'.repeat(32)), good.replace('"nonce":0', '"nonce":1'), good.replace(/"asked":"../, '"asked":"ff'), good.replace(/"asked":"[^"]*",/, ''), good.replace('"sent":true', '"sent":"yes"'), good.replace('"floor":0', '"floor":-1'), good.replace('"sent":true', '"sent":true,"refused":{}'),
+      good.replace(other.payments[0].copies[0].id, 'ab'.repeat(32)), good.replace('"nonce":0', '"nonce":1'), good.replace(/"asked":"../, '"asked":"ff'), good.replace(/"asked":"[^"]*",/, ''), good.replace('"sent":true', '"sent":"yes"'), good.replace('"floor":0', '"floor":-1'), good.replace(/"rev":\d+/, '"rev":"x"'), good.replace('"sent":true', '"sent":true,"refused":{}'),
       good.replace(/]}]}$/, '],"over":{"committed":{"id":"x","height":2}}}]}'), good.replace(/]}]}$/, '],"over":"later"}]}'), good.replace(/]}]}$/, '],"over":null}]}'),
       good.replace('"payments":[', '"payments":[5,'), good.replace(payer.address, shop),
     ];
@@ -1317,6 +1385,26 @@ describe('what an app may get wrong', () => {
     store.kept.set(name, good);
     network.commit();
     expect(read(await start().resume('order 1')).is).toBe('committed');
+  });
+
+  it('a program that writes the store without waiting its turn does not break the record', async () => {
+    const { network, store, start } = setup();
+    commitAtOnce(network);
+    // The other one has signed the order too, with a reference of its own, and writes it while this one waits.
+    const other = setup();
+    other.network.submitWay = () => 'lost_before';
+    await other.sender.send('order 1', pay(5));
+    const [[name, record]] = [...other.store.kept] as [[string, string]];
+    network.instead = ({ url }) => {
+      if (url.endsWith('/submit_tx')) store.kept.set(name, record);
+      return undefined;
+    };
+    const { is, txId } = read(await start({ withoutLocks: true }).send('order 1', pay(5)));
+    expect(is).toBe('committed');
+    network.instead = () => undefined;
+    // By the record of the other one, whose reference is another, this was paid in place of its own.
+    expect(read(await start().resume('order 1'))).toMatchObject({ is: 'replaced', txId });
+    expect(paid(network)).toEqual(['5']);
   });
 
   it('forgets only what is over', async () => {
@@ -1525,7 +1613,7 @@ describe('random faults', () => {
           }
           const reason = CerebralError.is(error) ? (error.details?.reason ?? error.code) : (error as Error).message;
           // Nothing but a `forget` fails while a payment may be out. Another call may have ended it while this one waited.
-          expect(wasOut && isOut() && what < 0.95 ? ['no error at all'] : ['node_unreachable', 'unknown_name', 'not_sent', 'not_over', 'the user said no'], `seed ${seed}: ${name}`).toContain(reason);
+          expect(wasOut && isOut() && what < 0.95 ? ['no error at all'] : ['node_unreachable', 'unknown_name', 'not_sent', 'not_over', 'nothing_to_replace', 'the user said no'], `seed ${seed}: ${name}`).toContain(reason);
         }
       };
 
