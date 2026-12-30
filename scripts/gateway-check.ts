@@ -158,16 +158,20 @@ equal(paidBy('order 1 asked for again', await appOf(phone).send('order 1, its an
 equal((await gateway.getAccount(shop.address)).balance, String(shopHad + 400_000n));
 equal((await gateway.getAccount(phone.address)).nonce, 2);
 
-// 2. A payment past the balance is refused, and its nonce goes to the next.
+// 2. A payment past the balance is unknown with its reason, and is replaced at its nonce by one that goes through.
 const dear = await appOf(phone).send('too dear', (slot) => buildInstantPayment(chainId, { ...slot, to: shop.address, amount: '900000000' }));
 say(`too dear: ${stateOf(dear)}`);
-equal(stateOf(dear), 'refused (insufficient_balance)');
+equal(stateOf(dear), 'unknown (insufficient_balance)');
+const small: TransactionBuilder = (slot) => buildInstantPayment(chainId, { ...slot, to: shop.address, amount: '1' });
+const instead = paidBy('its replacement', await appOf(phone).replace('too dear', small));
+deepEqual([instead.nonce, instead.txIds.length, instead.txIds.indexOf(instead.txId)], [2, 2, 1]);
+committed.push(instead);
 
 // 3. A mandate, and a collection under it by the shop.
 const mandate = await send(phone, 'mandate', (slot) =>
   buildMandateCreate(chainId, { ...slot, payee: shop.address, capPerPeriod: '40000', periodBlocks: 1000, termBlocks: 5000 }),
 );
-equal(mandate.nonce, 2);
+equal(mandate.nonce, 3);
 await send(shop, 'collection', (slot) => buildMandateCollect(chainId, { ...slot, mandateId: mandate.txId, amount: '15000' }));
 const terms = await gateway.getMandate(mandate.txId);
 deepEqual([terms.state, terms.payer, terms.payee, terms.collections.map(({ amount }) => amount)], ['active', phone.address, shop.address, ['15000']]);
