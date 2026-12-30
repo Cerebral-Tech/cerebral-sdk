@@ -57,7 +57,9 @@ const receipt = await cerebral.transfer({
   nonce: account.nonce,   // must equal the sender's current nonce
 });
 if (!receipt.accepted) {
-  console.warn('transfer rejected:', receipt.reason);
+  // Of this copy alone. After a retry, `nonce_too_low` can mean that an earlier
+  // copy went through: see "When the answer to a payment is lost".
+  console.warn('not accepted:', receipt.reason);
 }
 
 // Subscribe to chain events over the WebSocket push channel.
