@@ -1152,7 +1152,7 @@ describe('what an app may get wrong', () => {
 });
 
 /** How many random runs. `SEND_RUNS` asks for more. */
-const RUNS = Number(process.env['SEND_RUNS'] ?? 150);
+const RUNS = Number(process.env['SEND_RUNS'] ?? 200);
 
 describe('random faults', () => {
   /** A small generator (mulberry32), so that a run that fails can be run again. */
@@ -1239,6 +1239,8 @@ describe('random faults', () => {
         return { life, senders: [sender(0), sender(pick([0, 0, 2, 6]))] };
       };
       let app = live();
+      // A few names in each run, so that they meet each other and what happened to them before.
+      const names = [...ALONE.filter(() => chance(0.4)), ...(chance(0.5) ? TWINS.slice(0, 2) : TWINS.slice(2))];
 
       const check = (): void => {
         const to = [...network.chain.values()].map(({ signed }) => (signed.tx.body as { to: string }).to);
@@ -1318,12 +1320,12 @@ describe('random faults', () => {
           network.submit(bytesToHex(encodeSignedTx({ tx, signature })));
           network.balances.set(shop, 0n);
         }
-        const name = pick(NAMES);
+        const name = pick(names);
         const what = random();
         const [one, two] = app.senders as [SafeSender, SafeSender];
         // Often two at once, for one name or for two. No name is forgotten while it is paid: that is the app's to see to.
         const paired = chance(0.5) && what < 0.95;
-        await Promise.all([act(one, name, what), ...(paired ? [act(two, chance(0.6) ? name : pick(NAMES), chance(0.5) ? what : random() * 0.95)] : [])]);
+        await Promise.all([act(one, name, what), ...(paired ? [act(two, chance(0.6) ? name : pick(names), chance(0.5) ? what : random() * 0.95)] : [])]);
         check();
       }
 
