@@ -145,7 +145,7 @@ export class RpcTransport {
     const body = parseJson(text, path);
     return {
       address: stringField(body, 'account', path),
-      balance: extractDecimalField(text, 'balance') ?? String(numberField(body, 'balance', path)),
+      balance: balanceOf(body, text, path),
       nonce: numberField(body, 'nonce', path),
       exists: boolField(body, 'exists', path),
     };
@@ -363,6 +363,15 @@ function parseJsonOrUndefined(text: string): Record<string, unknown> | undefined
 function extractDecimalField(rawJson: string, field: string): string | undefined {
   const match = new RegExp(`"${field}"\\s*:\\s*(\\d+)`).exec(rawJson);
   return match ? match[1] : undefined;
+}
+
+/** The balance: a decimal string as a node writes it now, or the exact digits of the number that an older one writes. */
+function balanceOf(body: Record<string, unknown>, text: string, path: string): string {
+  const { balance } = body;
+  if (typeof balance === 'string' && /^[0-9]+$/.test(balance)) {
+    return balance;
+  }
+  return extractDecimalField(text, 'balance') ?? String(numberField(body, 'balance', path));
 }
 
 /** Read a required string field, or throw a typed error naming the field and endpoint. */
