@@ -299,7 +299,9 @@ export class CerebralClient {
    * @param signed What {@link signTransfer} returned, or any object whose `raw` is the hex of a
    *   signed transaction's bytes, of any kind (`encodeSignedTx`).
    * @returns A receipt. A business-rule rejection returns `accepted: false` with a reason.
-   * @throws {CerebralError} on transport failure, timeout, or a malformed transaction.
+   * @throws {CerebralError} on transport failure, timeout, or a malformed transaction. After a
+   *   transport failure or a timeout the node may still have taken the transaction: look its id up
+   *   before signing another.
    */
   async submitTx(signed: Pick<SignedTransaction, 'raw'>): Promise<TransactionReceipt> {
     try {
@@ -314,11 +316,15 @@ export class CerebralClient {
 
   /**
    * Sign and submit a transfer in one step. Convenience over
-   * {@link signTransfer} followed by {@link submitTx}.
+   * {@link signTransfer} followed by {@link submitTx}. When this throws, the
+   * caller holds neither the id nor the signed bytes, so a program that pays
+   * for real calls the two itself and keeps what the first returned.
    *
    * @param intent The transfer to sign and submit.
    * @returns The submission receipt.
-   * @throws {CerebralError} on validation, signing, or transport failure.
+   * @throws {CerebralError} on validation, signing, or transport failure. After a transport failure
+   *   the transfer may still go through: never call this again with a later nonce before the
+   *   account shows whether it did.
    */
   async transfer(intent: TransferIntent): Promise<TransactionReceipt> {
     const signed = await this.signTransfer(intent);

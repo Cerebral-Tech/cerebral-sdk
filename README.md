@@ -291,6 +291,34 @@ with the same enclave does not help.
 Messages reach logs. One that refuses an amount, a nonce, a number of blocks or
 a reference names the field and its rule, and never the value.
 
+### When the answer to a payment is lost
+
+A payment can reach the network although `submitTx` or `transfer` threw. A
+timeout, a broken connection or an error of a server on the way says nothing
+about the payment, and a payment signed anew at the next nonce would be a
+second one. Sign first, keep what was signed, and look before you act:
+
+```typescript
+const signed = await cerebral.signTransfer({ from, to, amount, nonce });
+await keep(signed.txId, signed.raw); // your own storage, before it is sent
+try {
+  const receipt = await cerebral.submitTx(signed);
+  // accepted: true means that the node holds it, not that a block does.
+} catch {
+  // Not known. Ask GET /v1/tx/<txId> of the node until a block holds it.
+}
+```
+
+- `GET /v1/tx/<txId>` answers 200 once a block holds the payment, and 404
+  `tx_not_found` until then.
+- `accepted: false` with the reason `nonce_too_low` means that the nonce is
+  used, perhaps by this very payment. Look its `txId` up before anything else.
+- To try again, send the same `raw`. A nonce is used once, so the network takes
+  that payment one time at most.
+- A node drops a payment that no block took after about 5 minutes. If the
+  account's nonce has not moved by then, send the same `raw` again, or sign
+  another payment at the same nonce. Only one of the two can go through.
+
 ### Blocks from a peer
 
 A block that a peer sends counts for nothing until the network's validators
