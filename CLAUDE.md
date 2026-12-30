@@ -45,13 +45,13 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 
 ## Checks
 
-Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-gateway-transport.md`), C02 (the devnet harness, `docs/plans/c02-devnet-harness.md`) and C03 (`examples/debit-orders/`, `docs/plans/c03-c04-sample-apps.md`). C02 did not run Vectors, Contract, Tabs and Measure again, and C03 ran the first six rows and Examples. `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The rest run by hand.
+Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-gateway-transport.md`), C02 (the devnet harness, `docs/plans/c02-devnet-harness.md`), C03 and C04 (`examples/debit-orders/` and `examples/savings-pot/`, `docs/plans/c03-c04-sample-apps.md`). C02 did not run Vectors, Contract, Tabs and Measure again, and C03 and C04 ran the first six rows and Examples. `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The rest run by hand.
 
 | Check | Command | Result on 2026-12-30 |
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 964 tests in 25 files, golden vectors, recorded gateway answers and the examples' tests without a network included |
+| Tests | `npm test` | pass, 972 tests in 26 files, golden vectors, recorded gateway answers and the examples' tests without a network included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |
@@ -59,11 +59,11 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 | Contract | `scripts/refresh-contract.sh --check <cerebral-node checkout>` | pass at the commit in `contract/SOURCE` |
 | Devnet | `npm run test:devnet -- <cerebral-node checkout>` | pass at the same commit |
 | Harness | `npm run test:harness -- <cerebral-node checkout>` | pass, 7 tests |
-| Examples | `npm run test:examples -- <cerebral-node checkout>` | pass, 1 README |
+| Examples | `npm run test:examples -- <cerebral-node checkout>` | pass, 2 READMEs |
 | Tabs | `CHROMIUM=<program> npm run test:tabs -- 600` | pass with Chromium 145, 900 payments and none made twice. It downloads no browser |
 | Measure | `npm run bench` | the time the checks take on the machine it runs on |
 
-The SDK needs an enclave on the device, which is not built yet, and `examples/fintech-sample-app/` shows that use. `examples/debit-orders/` runs without one, with test keys against a test network, and its README is run by its test (`docs/plans/c03-c04-sample-apps.md`). `scripts/devnet-test.sh <cerebral-node checkout>` plays the enclave's part and tests the built package against a devnet, which no CI job does. `@cerebral/sdk/devnet` (`src/devnet.ts`) starts one for an app's tests. `src/index.ts` must never lead to it, since it uses Node's modules.
+The SDK needs an enclave on the device, which is not built yet, and `examples/fintech-sample-app/` shows that use. `examples/debit-orders/` and `examples/savings-pot/` run without one, with test keys against a test network, and their READMEs are run by their tests (`docs/plans/c03-c04-sample-apps.md`). `scripts/devnet-test.sh <cerebral-node checkout>` plays the enclave's part and tests the built package against a devnet, which no CI job does. `@cerebral/sdk/devnet` (`src/devnet.ts`) starts one for an app's tests. `src/index.ts` must never lead to it, since it uses Node's modules.
 
 ## Golden vectors
 

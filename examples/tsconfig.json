@@ -6,6 +6,6 @@
     "rootDir": "..",
     "paths": { "@cerebral/sdk": ["../src/index.ts"], "@cerebral/sdk/devnet": ["../src/devnet.ts"] }
   },
-  "include": ["shared/*.ts", "debit-orders/*.ts"],
+  "include": ["shared/*.ts", "debit-orders/*.ts", "savings-pot/*.ts"],
   "exclude": []
 }

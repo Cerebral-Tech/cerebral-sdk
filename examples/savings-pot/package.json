@@ -1,0 +1,16 @@
+{
+  "name": "cerebral-example-savings-pot",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A group that saves in rounds with @cerebral/sdk. One person holds the pot, and every member can check it.",
+  "type": "module",
+  "engines": {
+    "node": "^22.18.0 || >=23.6.0"
+  },
+  "scripts": {
+    "test": "node --test readme.live.ts"
+  },
+  "dependencies": {
+    "@cerebral/sdk": "file:../.."
+  }
+}

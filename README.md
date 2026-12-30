@@ -778,7 +778,7 @@ refresh them.
 
 ## Examples
 
-[`examples/debit-orders/`](./examples/debit-orders/) is a shop that collects debit orders, each instalment once. It runs in Node against a test network, and a test runs the commands of its README.
+[`examples/debit-orders/`](./examples/debit-orders/) is a shop that collects debit orders, each instalment once. [`examples/savings-pot/`](./examples/savings-pot/) is a group that saves in rounds, whose organiser holds the money and whose members check it on the chain. Both run in Node against a test network, and a test runs the commands of each README.
 
 A React Native starter lives under [`examples/fintech-sample-app/`](./examples/fintech-sample-app/). It shows the client lifecycle end to end: construction, reading chain state, signing and submitting a transfer through the enclave, and subscribing to block events. Running it against a device needs a Cerebral enclave on that device plus an app-supplied platform attestation module.
 

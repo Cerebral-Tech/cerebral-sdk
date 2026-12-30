@@ -1,6 +1,6 @@
 # Queue rows C03 and C04: two sample apps
 
-This is the design record of two examples for outside developers: `examples/debit-orders/`, a shop that collects debit orders (row C03), and a savings pot for a group (row C04). Each row's acceptance check: "A test runs the steps of its README against the devnet through the harness."
+This is the design record of two examples for outside developers: `examples/debit-orders/`, a shop that collects debit orders (row C03), and `examples/savings-pot/`, a savings pot for a group (row C04). Each row's acceptance check: "A test runs the steps of its README against the devnet through the harness."
 
 Later work builds on them. Row C05 makes a CI template that runs these tests, and in row X12 an agent builds an app from public documentation alone.
 
@@ -105,6 +105,77 @@ The first of the two runs was the app's own code, by hand: the first look at the
 | Two programs may open the records | 1 | a store keeps what it was given, for its owner alone and for one program at a time |
 | Others can read the file with the keys | 1 | a store keeps what it was given, for its owner alone and for one program at a time |
 
+## C04: a savings pot
+
+### Who holds the money
+
+The chain has accounts, payments and mandates. It has no shared account, no account that needs several signatures, and no contract. So nothing on it can hold a pot that no single person can empty.
+
+| Option | Against |
+|---|---|
+| An organiser's account holds the pot | The members have to trust the organiser with it |
+| Each member pays the one whose turn it is directly | Nobody holds the money, and there is no pot. The group still has to trust that those who were paid first go on paying |
+| Each member signs a mandate for the organiser | Contributions come by themselves. The organiser holds the pot as before, and can also collect up to the cap without paying out |
+| Protected payments, which the arbiter decides on in a dispute | They are held for one receiver, and the network's arbiter would have to judge the group's affairs |
+
+The first is built, since the row asks for a pot. The README opens with who holds the money and what follows from it, has the organiser take it in one of its steps, and ends with a table of who has to trust whom. It names the second as the way without a pot.
+
+### What a member can check alone
+
+`readPot` takes the terms and a gateway, and nothing from the organiser. Each member keeps a copy of the terms, made when they joined.
+
+| Question | How it is answered |
+|---|---|
+| Who has paid for which round? | A member's payments of the agreed amount are counted in the order of the chain: the first is for round 1, the second for round 2 |
+| Who was paid out? | A payment of the whole sum from the organiser's account to the member whose turn it is |
+| Is the money there? | What the account holds is compared with all that was paid in, less all that was paid out. Every other payment of the account is listed |
+
+A reference in each payment that names its round was the first plan. The SDK refuses a reference that another process made, also when it is computed again from a salt that the group shares (see the findings). Counting needs no reference, and a payment made twice is then the next round's and not lost.
+
+The history and the balance come from two requests. When a payment arrives between them they do not fit, so both are read again until the newest entry of the history stays the same.
+
+### Not twice
+
+A contribution and a payout each have one name for `SafeSender`, by the round. The chain is also read before each, so a person whose records are lost does not pay a round again that a block holds. A payment that no block holds yet cannot be seen in that way. For a contribution it then counts for the next round. For a payout it would be paid twice, so the organiser's file matters most.
+
+A payout waits until everybody has paid for the round. What a group does about a member who never pays is for its agreement, and the app only shows it.
+
+### What the tests cover
+
+| Test | What it holds |
+|---|---|
+| `readme.live.ts` | The README's commands and output against a devnet. After each part, every payment of the organiser's account in its order, and the balances of all |
+| `pot.test.ts` | Each rule above against the chain in memory. One test kills the program at each request and each write of a contribution and a payout, and starts it again |
+
+The tests of `pot.test.ts` were first run against an empty stand-in for `pot.ts`, and each failed.
+
+### Faults planted
+
+20 faults were planted one at a time, and a test failed for each. In a first round the fault "What was paid out is not taken off" passed, and a check was added for it.
+
+| Fault | Tests | The first of them |
+|---|---|---|
+| A member's payment is counted twice | 5 | each member pays once in each round, and one is paid out |
+| The amount of a contribution is not looked at | 1 | a payment counts once, and one that was made twice is for the next round |
+| Anybody's payment counts for the first who has not paid | 1 | a payment counts once, and one that was made twice is for the next round |
+| A round is paid out although a member has not paid | 2 | each member pays once in each round, and one is paid out |
+| A payout goes to the first member each time | 1 | each member pays once in each round, and one is paid out |
+| Each run gives a contribution a new name | 1 | killed at any step and started again, each round is paid in once and out once |
+| Each run gives a payout a new name | 1 | killed at any step and started again, each round is paid in once and out once |
+| The outcome unknown is taken as failed and the payment is sent under a new name | 1 | an answer that is lost is no failure: run again, it is the same payment |
+| The outcome unknown is taken as paid | 1 | an answer that is lost is no failure: run again, it is the same payment |
+| Any payment of the organiser to the next member is the payout | 1 | money that the organiser takes is shown, and is no payout |
+| Any payment of the organiser of the pot's size is the payout | 1 | money that the organiser takes is shown, and is no payout |
+| A late member is not shown | 1 | shows who has paid, who has not, and who is late |
+| A member is late one block early | 1 | shows who has paid, who has not, and who is late |
+| Payments from before the pot count | 2 | what was paid before the pot was opened does not count |
+| The missing money is not told | 1 | money that the organiser takes is shown, and is no payout |
+| What was paid out is not taken off | 1 | each member pays once in each round, and one is paid out |
+| A member pays for a round that has not begun | 3 | each member pays once in each round, and one is paid out |
+| The organiser is not stopped when the money is short | 1 | money that the organiser takes is shown, and is no payout |
+| Other money is not shown | 2 | a payment counts once, and one that was made twice is for the next round |
+| A restart does not ask the chain what was paid | 3 | each member pays once in each round, and one is paid out |
+
 ## Findings about the SDK
 
 Nothing in `src/` was changed. The smallest fix is named for each.
@@ -113,6 +184,7 @@ Nothing in `src/` was changed. The smallest fix is named for each.
 |---|---|---|
 | The README does not say that a collection from a payer without funds is accepted and then stays `unknown` with no reason | A shop that sends first and waits for a refusal holds up every customer | A row in the README's section on `SafeSender`: read the payer's balance before `buildMandateCollect`, and look at it when a collection stays `unknown`. Better, a node that refuses it at submission with `payer_insufficient_balance` |
 | The README says that a node drops the first copy "after some minutes" and does not say that the replacement can then wait as long again | An operator would take the app for broken | Say that it can take ten minutes. Find out in the node why a replacement that it has accepted can wait five minutes for a block |
+| `buildInstantPayment` refuses `saltedReference(salt, text)` as `reference_not_made` when the salt was stored or comes from somebody else. The README shows that very call and says further down that a transfer takes a new reference after a restart | A group cannot agree on references by which its payments are matched, and an invoice's reference cannot be made again in the next process | Say at the example that the second form is for a proof and cannot be paid with. Better, a function that takes a salt of 16 bytes and marks what it makes as made |
 | `getMandate` gives no amount left in the period, which `listMandates` does | The app works the period out by itself, with the ledger's formula | Add the two fields of the list to the record of an active mandate |
 | `resume` of a name that the store does not know throws, and the app tells it by `details.reason` | A `try` around the first question of each run | An example of it in the README |
 | A payment that only waits for a slow block ends as `unknown` after a minute | Both apps loop over `resume` for a person at a terminal, `pay` in `shared/account.ts` | Say beside `waitMs` that a person who waits can be given some minutes |
@@ -122,6 +194,7 @@ Nothing in `src/` was changed. The smallest fix is named for each.
 - A customer's phone and an enclave. Test keys sign.
 - macOS, and Node 23 and later.
 - A power cut. The tests kill the program, and the file is written with SQLite's `synchronous = EXTRA`.
+- A pot with many members. Each `show` reads every payment of the pot by itself, and a gateway takes ten requests a second.
 - A shop with hundreds of customers. Each due instalment takes several reads, and a gateway takes ten requests a second.
 
 ## Risks
@@ -129,7 +202,7 @@ Nothing in `src/` was changed. The smallest fix is named for each.
 | Risk | Why it stands |
 |---|---|
 | A later Node changes `node:sqlite` | It is experimental in Node 22. One file of 60 lines uses it |
-| The README's steps take longer than a period on a very slow machine | Periods are 60 blocks, and the chain slows down with the machine |
+| The README's steps take longer than a period on a very slow machine | Periods are 60 blocks and rounds 90, and the chain slows down with the machine |
 
 ## Rollback
 
