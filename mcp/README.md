@@ -41,6 +41,8 @@ Then name it in the settings of your AI client. Most take this form:
 
 There is no setting for a key. Do not put one in the settings of your AI client.
 
+The server uses no proxy. It passes over `HTTP_PROXY`, `HTTPS_PROXY` and `NODE_USE_ENV_PROXY`, so it must be able to reach the gateway itself. A certificate authority of your own goes into `NODE_EXTRA_CA_CERTS`, which Node reads.
+
 ## The tools
 
 | Tool | Takes | Gives |
@@ -53,11 +55,11 @@ There is no setting for a key. Do not put one in the settings of your AI client.
 
 - Amounts are decimal strings in the smallest unit.
 - The id of a transaction has `tx:` in front: `tx:71971a8f...`. A bare id has the same form as a private key, so the server refuses it. Put `tx:` in front of an id from a wallet or an explorer.
-- A result is JSON, once as `structuredContent` and once as text. A refusal has `isError` and a text with `error` and `message`.
+- A result is JSON, once as `structuredContent` and once as text. A refusal has `isError` and a text with `error` and `message`. A tool that does not exist is an error of the protocol, `-32602`.
 
 ### When a person pastes a private key
 
-The server refuses a value that has the form of a private key or a recovery phrase, as `maybe_private_key`. It does not send it on and does not repeat it. **The AI client and its provider have it all the same**, since it stood in the conversation. Move the money to a new account.
+The server sends on and repeats nothing that a tool refuses. Where such a value looks like a private key, a recovery phrase or a wallet's file, the refusal is `maybe_private_key` and tells the model to warn you. It knows hexadecimal, base64, base58, PEM, a JSON keystore and a list of words, also within a text. It may miss one, and it takes a bare id of a transaction for one. **The AI client and its provider have it all the same**, since it stood in the conversation. Move the money to a new account.
 
 ### Submitting
 
@@ -67,6 +69,7 @@ A transaction can move money, and a block is final. So submitting is off until y
 - The server checks the signature, and that the bytes are for the chain that the gateway serves, before it sends them.
 - It sends the bytes once. On any doubt it looks whether a block holds them.
 - To call it again with the same bytes is safe. The chain takes them one time at most.
+- An error means that this call sent nothing. An earlier call may have sent the payment, and each error says so. Look the payment up before you do anything else.
 - `unknown` does not mean that the payment failed. Never sign another payment in its place while it is open, since both could be paid. The wallet that signed it can settle it, as [`SafeSender`](../README.md#pay-through-it-and-never-twice) does.
 
 ### What strangers wrote

@@ -1,64 +1,64 @@
 npm run test:devnet in mcp/, on 2026-12-30.
-SDK c64e8e6. The devnet script is that of cerebral-node 462029c, and the programs were built before.
+SDK 7d74bbc. The devnet script is that of cerebral-node 462029c, and the programs were built before.
 
 TAP version 13
 # Subtest: status, account, submit, lookup and history over revision 2026-07-28
 ok 1 - status, account, submit, lookup and history over revision 2026-07-28
-  duration_ms: 13011.750961
-# paid by tx:b1be366ed8763e8db8b719e3b5ea0769f497f22cfbca33d8a8aee7274f706675 in block 8
+  duration_ms: 11284.907218
+# paid by tx:7056e1eda7fe8419672d30e97c5ad6a44c99911ba5d4489ac6bacbd0cbb68244 in block 7
 # cerebral-mcp: ready. Submitting is on.
-# cerebral-mcp: get_chain_status: ok, 53 ms
-# cerebral-mcp: get_account: ok, 150 ms
-# cerebral-mcp: get_account: ok, 196 ms
-# cerebral-mcp: get_transaction: not_in_a_block, 195 ms
-# cerebral-mcp: submit_signed_transaction: waits, 251 ms
-# cerebral-mcp: get_transaction: not_in_a_block, 142 ms
-# cerebral-mcp: get_transaction: in_block, 5 ms
-# cerebral-mcp: submit_signed_transaction: in_block, 204 ms
+# cerebral-mcp: get_chain_status: ok, 11 ms
+# cerebral-mcp: get_account: ok, 190 ms
+# cerebral-mcp: get_account: ok, 197 ms
+# cerebral-mcp: get_transaction: not_in_a_block, 194 ms
+# cerebral-mcp: submit_signed_transaction: waits, 278 ms
+# cerebral-mcp: get_transaction: not_in_a_block, 111 ms
+# cerebral-mcp: get_transaction: in_block, 6 ms
+# cerebral-mcp: submit_signed_transaction: in_block, 203 ms
 # cerebral-mcp: get_account: ok, 191 ms
 # cerebral-mcp: get_account: ok, 197 ms
-# cerebral-mcp: get_account: ok, 200 ms
+# cerebral-mcp: get_account: ok, 199 ms
 # cerebral-mcp: submit_signed_transaction: waits, 202 ms
-# cerebral-mcp: get_transaction: not_in_a_block, 194 ms
-# cerebral-mcp: get_transaction: not_in_a_block, 4 ms
-# cerebral-mcp: get_transaction: in_block, 4 ms
-# cerebral-mcp: get_account_history: ok, 199 ms
-# cerebral-mcp: get_account_history: ok, 199 ms
+# cerebral-mcp: get_transaction: not_in_a_block, 190 ms
+# cerebral-mcp: get_transaction: not_in_a_block, 5 ms
+# cerebral-mcp: get_transaction: in_block, 5 ms
+# cerebral-mcp: get_account_history: ok, 198 ms
+# cerebral-mcp: get_account_history: ok, 198 ms
 # Subtest: status, account, submit, lookup and history over revision 2025-11-25
 ok 2 - status, account, submit, lookup and history over revision 2025-11-25
-  duration_ms: 7951.626706
-# paid by tx:6cab91204679a597fc2663f8c0706614a025c8a0e28d98432d26335fc352d40c in block 13
+  duration_ms: 8016.151914
+# paid by tx:096240351222b333376f4bad507a9772b716fa2c281069867025fb4ddc10a190 in block 11
 # cerebral-mcp: ready. Submitting is on.
-# cerebral-mcp: get_chain_status: ok, 55 ms
-# cerebral-mcp: get_account: ok, 149 ms
-# cerebral-mcp: get_account: ok, 196 ms
-# cerebral-mcp: get_transaction: not_in_a_block, 196 ms
-# cerebral-mcp: submit_signed_transaction: waits, 252 ms
-# cerebral-mcp: get_transaction: not_in_a_block, 143 ms
-# cerebral-mcp: get_transaction: not_in_a_block, 4 ms
-# cerebral-mcp: get_transaction: not_in_a_block, 4 ms
-# cerebral-mcp: get_transaction: not_in_a_block, 4 ms
-# cerebral-mcp: get_transaction: in_block, 5 ms
-# cerebral-mcp: submit_signed_transaction: in_block, 206 ms
+# cerebral-mcp: get_chain_status: ok, 11 ms
 # cerebral-mcp: get_account: ok, 191 ms
 # cerebral-mcp: get_account: ok, 197 ms
-# cerebral-mcp: get_account: ok, 204 ms
-# cerebral-mcp: submit_signed_transaction: waits, 198 ms
-# cerebral-mcp: get_transaction: not_in_a_block, 191 ms
+# cerebral-mcp: get_transaction: not_in_a_block, 197 ms
+# cerebral-mcp: submit_signed_transaction: waits, 290 ms
+# cerebral-mcp: get_transaction: not_in_a_block, 104 ms
 # cerebral-mcp: get_transaction: not_in_a_block, 4 ms
 # cerebral-mcp: get_transaction: not_in_a_block, 4 ms
 # cerebral-mcp: get_transaction: not_in_a_block, 4 ms
+# cerebral-mcp: get_transaction: in_block, 10 ms
+# cerebral-mcp: submit_signed_transaction: in_block, 200 ms
+# cerebral-mcp: get_account: ok, 191 ms
+# cerebral-mcp: get_account: ok, 200 ms
+# cerebral-mcp: get_account: ok, 198 ms
+# cerebral-mcp: submit_signed_transaction: waits, 207 ms
+# cerebral-mcp: get_transaction: not_in_a_block, 189 ms
+# cerebral-mcp: get_transaction: not_in_a_block, 4 ms
+# cerebral-mcp: get_transaction: not_in_a_block, 5 ms
+# cerebral-mcp: get_transaction: not_in_a_block, 5 ms
 # cerebral-mcp: get_transaction: not_in_a_block, 4 ms
 # cerebral-mcp: get_transaction: not_in_a_block, 4 ms
-# cerebral-mcp: get_transaction: in_block, 5 ms
-# cerebral-mcp: get_account_history: ok, 199 ms
-# cerebral-mcp: get_account_history: ok, 198 ms
+# cerebral-mcp: get_transaction: in_block, 4 ms
+# cerebral-mcp: get_account_history: ok, 200 ms
+# cerebral-mcp: get_account_history: ok, 200 ms
 # Subtest: a refusal of the node is unknown and not a failure, with its reason
 ok 3 - a refusal of the node is unknown and not a failure, with its reason
-  duration_ms: 962.815475
+  duration_ms: 1241.815415
 # Subtest: bytes for another chain, or for a server that is switched off, are not sent
 ok 4 - bytes for another chain, or for a server that is switched off, are not sent
-  duration_ms: 1929.193588
+  duration_ms: 2074.000121
 1..4
 # tests 4
 # suites 0
@@ -67,4 +67,4 @@ ok 4 - bytes for another chain, or for a server that is switched off, are not se
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 23881.008841
+# duration_ms 22648.208662

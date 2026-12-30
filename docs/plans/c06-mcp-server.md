@@ -25,7 +25,8 @@ Read on 2026-12-30 at modelcontextprotocol.io and in the npm registry.
 | Protocol logging is deprecated in favour of stderr | The log goes to stderr |
 | `readOnlyHint` and `idempotentHint` can help a client decide whether to try a lost call again | They are set with that in mind, below |
 | `structuredContent` must fit the tool's `outputSchema`, and the same JSON should stand in a text block | Both are given |
-| A fault of the input is a result with `isError`, which the model reads, and no error of the protocol | All refusals are |
+| A fault of the input is a result with `isError`, which the model reads, and no error of the protocol | All refusals of an input are |
+| An unknown tool is an error of the protocol, `-32602` | `server.ts` throws it, with words that do not repeat the name |
 | The SDK's OpenTelemetry support is off unless a server turns it on | It is not turned on |
 
 Version 2 also brings less with it. The server needs three packages beside it at run time (`core`, `zod` and `@opentelemetry/api`), where version 1 brings an HTTP framework.
@@ -40,6 +41,7 @@ Version 2 also brings less with it. The server needs three packages beside it at
 | A small check of a part of JSON Schema (`schema.ts`) | `zod`, or `ajv` | One object is what a client is shown and what input and output are held to. The tools then need nothing but the SDK, so the root's `npm test` runs them. The real client holds the results to the same schemas with a validator of its own |
 | Five tools | One for each route of the gateway | They are what the row names. Each tool costs the model attention |
 | `GatewayClient` | A second client | It checks answers against the contract and a transaction against its id |
+| Node's HTTP client (`direct.ts`), one connection for each request | The runtime's `fetch` | With `NODE_USE_ENV_PROXY=1` that one goes through the proxy of the environment, and the setting cannot be undone from within on every version of Node. A review counted some 13,000 connections a second to a proxy that dropped them, also after the call was over. The loop is in Node's `fetch` and not in the SDK, which tries a read three times. An agent of Node's HTTP client that is made without a proxy uses none |
 | Settings in the environment | Arguments | AI clients set both. The list of processes shows arguments to every user of the machine |
 | The chain is read at each call | Once at the start | A test network may be started afresh behind one address. Each result names the chain it is of. It costs one request more |
 | Submitting is off unless `CEREBRAL_MCP_SUBMIT=on` | On, or no such tool | To read is what most want. The tool stays in the list and says that it is off, so a model can tell the person how to turn it on and does not look for another way |
@@ -48,9 +50,11 @@ Version 2 also brings less with it. The server needs three packages beside it at
 
 | Value | What happens |
 |---|---|
-| 32 or 64 bytes of hexadecimal, a PEM block, twelve words or more | Refused as `maybe_private_key`, with what to tell the person |
+| Hexadecimal of 32 or 64 bytes, joined, in pairs or groups, base64 or base58, PEM, a JSON keystore, twelve words or more, each also within a text or an inner value | Refused as `maybe_private_key`, with what to tell the person |
 | Anything else that a field does not take | Refused as `bad_input`, by the name of the field |
 | Bytes that have the length of a transaction | Decoded and their signature checked on this machine. What fails is refused as `bad_transaction` |
+
+`secrets.ts` tells the first row from the second. It words the refusal and decides nothing else. A wrong address, signed bytes over lines and an ordinary sentence do not set it off. A bare id of a transaction does, and so may twelve words in a row of 3 to 8 letters.
 
 None of them is sent to the gateway, repeated in the answer or written to the log. The words for it are fixed, or hold the name of a known field.
 
@@ -78,13 +82,15 @@ The server follows `x-send-safely` as far as a party without the key can.
 | `waits` | The node took the bytes, or had them |
 | `unknown` | All else, a refusal by the node included |
 
-- A refusal is `unknown` even where its reason can never pass, such as `zero_amount`. The SDK's table of final reasons is internal to it. The answer that this server gives is safe in both cases, and it costs a person a look at the wallet in the rare one.
+- A refusal is `unknown` even where its reason lies in the bytes, such as `zero_amount`: the answer is one gateway's word. It then says that to send again does not help and that the person is to be told now. A test holds the list of these reasons to the SDK's own table, which is internal to it.
+- After `wrong_chain` it says not to send again, as step 4 has it.
 - `unknown` is a result and not an error, since a model reads an error as a failure.
 - Each state says what is known, what is not known and what to do next, in words of the server.
-- An error of this tool means that the call sent nothing. It says so, and that an earlier call may have.
+- An error of this tool means that the call sent nothing. A model that takes it for the fate of the payment has it signed again. So `ChainTools.call` ends each such error with one text: an earlier call may have sent the payment, look it up, have nothing new signed. A test makes an error of each code that the source has. The one error without it is that of the MCP SDK for a call whose `arguments` are no object, which does not reach this server's code.
+- Bytes that do not read are to be copied again, and not asked for again: a wallet that is asked again may sign at a new nonce.
 - `idempotentHint` is true: the chain takes one transaction for each nonce, so the same bytes have one effect. `destructiveHint` is true, so that a client asks a person.
 - Once the bytes leave, the end of the call does not end the request. It would not call them back.
-- A call takes up to 45 s, below the 60 s after which the client of the MCP SDK gives up. One that waited long for its turn may take more. The description says that no answer at all is a doubt too.
+- A call takes up to 45 s, below the 60 s after which the client of the MCP SDK gives up. A submit has a third of that until it sends, its turn included, a third for the sending and a third for the look after it. The description says that no answer at all is a doubt too.
 
 ## What strangers write
 
@@ -101,6 +107,7 @@ The schema of the output is the wall: it has no field for free text but those th
 ## Limits
 
 - Four calls at once, and 200 ms between the start of two. Most calls make two requests, so that keeps to the 10 a second that a gateway takes from one address.
+- When the client closes the input, the process ends at once, or after one second where a request is under way. Bytes that were to leave have left by then.
 - At most 50 items of a history, 20 when no limit is given. A gateway that sends more is refused.
 
 ## What CI runs
@@ -155,17 +162,55 @@ Proposed for a change of the workflows, which this row may not make: a job `mcp`
 
 Three of them passed at first. To end a call while its bytes leave, and to log a message that does not read, each got a test. The third asked a port that `fetch` refuses by itself, so it was planted again with another. One more fault, to leave out a look at the signal just before the sending, changed nothing: the read before it ends with the signal already. So that line went.
 
+### After the review
+
+A review of the first version found an error that hid an earlier send, and eight faults that the tests let through. 36 more were planted against the code that followed, those eight among them, and a test fails for each.
+
+| Fault | The first test that fails |
+|---|---|
+| A call takes 90 s when nothing else is set | tools, `is given up before the client gives the call up` |
+| No pace when nothing else is set | tools, the same |
+| A signer of scheme 1 is refused | tools, `passes on what a phone has signed` |
+| A lookup is not held to its id | tools, `holds a transaction to its id` |
+| After `in_block` it says to have it signed again | tools, `answers a client that tries again` |
+| After `bad_transaction` it says to have a new one signed | tools, `refuses bytes whose signature does not hold` |
+| The warning of keys at an account is gone | tools, `warns of a private key where an account is asked for` |
+| The note on hidden text at `reference` is gone | tools, the same |
+| `linked` is left out | tools, `gives whether a refund is tied to a payment` |
+| The wait is given in milliseconds | tools, `is told apart from an answer` |
+| An error does not warn of an earlier call | tools, `says in every error that an earlier call may have sent the payment` |
+| `submit_off` alone does not | tools, the same |
+| Every tool does | tools, `says that of no other tool` |
+| `0x` in front is refused | tools, `takes the bytes with 0x in front` |
+| After `wrong_chain` it says to send again | tools, `does not say to send again to a node of another chain` |
+| After a reason that lies in the bytes too | tools, `says of bad_tx_encoding that to send again does not help` |
+| `not_in_a_block` names no chain, or does not say to have nothing signed (2) | tools, `never says that a transaction which is not found has failed` |
+| A submit has the whole time to wait for its turn | tools, `is over within the time of a call` |
+| A call whose time ran out is told as `ended` | tools, `says in every error` |
+| An account of scheme 1 with no point is taken | tools, `takes an account of a phone only with a key that is a point` |
+| A form of a key is not seen: pairs, groups, base64 and base58, a named field, PEM, 64 bytes (6) | secrets, `is seen as` |
+| Signed bytes, an id with `tx:` or any 12 words are taken for a key (3) | secrets, `is not seen in` |
+| A connection stays open when the time is over | direct, `closes the connection when the time is over` |
+| An unknown tool is a result, or its name is repeated (2) | stdio, `serves a client of revision 2026-07-28` |
+| The process waits for what is under way | stdio, `ends soon after its input` |
+| The runtime's `fetch` is used | stdio, `uses no proxy` |
+| Any certificate is taken | stdio, `speaks https to a gateway whose certificate holds` |
+
+One passed at first: 64 bytes of a key within a text. It got a test.
+
 ## What is not tested
 
 - An AI client of a vendor, or a model that reads the descriptions. The tests use the client of the MCP SDK.
 - macOS and Windows.
-- A gateway behind `https`. The unit tests use such an address with a `fetch` of their own.
+- A gateway on the internet behind `https`. The test of `https` uses a server on this machine with a certificate of its own.
+- A proxy that a network forces on every connection. The server cannot reach a gateway through one.
 - A real node that answers with an unknown kind, event or reason.
 
 ## Risks
 
 | Risk | Why it stands |
 |---|---|
+| A pasted key has a form that `secrets.ts` does not know | It is refused without the warning. It is still not sent and not repeated |
 | A model puts `tx:` before a key, or `00` | No check can tell. The refusal and the description warn of it |
 | A key that was pasted is known to the AI client and its provider | The server sees it only after them. The README says so |
 | A model has a second payment signed in spite of the text | The signer decides. The server cannot see what a wallet signs |
