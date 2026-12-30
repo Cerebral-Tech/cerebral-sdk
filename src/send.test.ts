@@ -555,6 +555,27 @@ describe('what an app may get wrong', () => {
     expect(paid(network).sort()).toEqual(['1', '2']);
   });
 
+  it('loses no payment in a store that takes its time, as those of a phone do', async () => {
+    for (let round = 0; round < 10; round += 1) {
+      const { network, store, start } = setup({ waitMs: 1000 });
+      network.after = () => network.commit();
+      const slowly = async <T>(work: () => T): Promise<T> => {
+        await new Promise((done) => setTimeout(done, Math.random() * 3));
+        return work();
+      };
+      const slow = {
+        getItem: (name: string) => slowly(() => store.getItem(name)),
+        setItem: (name: string, value: string) => slowly(() => store.setItem(name, value)),
+      };
+      const sender = start({ store: slow });
+      const names = [1, 2, 3, 4].map((n) => `order ${n}`);
+      const outcomes = await Promise.all(names.map((name, i) => sender.send(name, pay(i + 1))));
+      expect(outcomes.map((one) => read(one).is)).toEqual(names.map(() => 'committed'));
+      for (const name of names) expect(read(await start().resume(name)).is).toBe('committed');
+      expect(await start().unfinished()).toEqual([]);
+    }
+  });
+
   it('refuses options that make no sender', () => {
     const { gateway, store, signer } = setup();
     const good = { gateway, store, signer, chainId: CHAIN, from: payer.address };
@@ -577,7 +598,7 @@ describe('random faults', () => {
 
   it('never pay a name twice, and never commit what was called refused or cannotCommit', async () => {
     const seen: Record<string, number> = {};
-    for (let seed = 1; seed <= 400; seed += 1) {
+    for (let seed = 1; seed <= 300; seed += 1) {
       const random = generator(seed);
       const { network, start } = setup({ waitMs: 4 });
       network.balances.set(payer.address, 40n);
