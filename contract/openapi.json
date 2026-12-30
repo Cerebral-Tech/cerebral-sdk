@@ -4,7 +4,7 @@
     "title": "Cerebral public API",
     "version": "5",
     "summary": "Read the chain, send signed transactions and follow blocks over HTTP.",
-    "description": "The routes that a Cerebral gateway serves to anyone. They take no account, no token and no cookie. A page of any site may call them from a browser, since every answer carries Access-Control-Allow-Origin: *. Each GET route answers HEAD too. Every refusal has one form, a reason for a program and a detail for a person. The version is the protocol_version of the chain status."
+    "description": "The routes that a Cerebral gateway serves to anyone. They take no account, no token and no cookie. A page of any site may call them from a browser, since every answer carries Access-Control-Allow-Origin: *. Each GET route answers HEAD too. Every refusal has one form, a reason for a program and a detail for a person. Every answer says Cache-Control: no-store, a refusal too, so no cache may keep it. Two do not: the network status, which may be kept for one second, and the bare 431. The version is the protocol_version of the chain status."
   },
   "servers": [
     {
@@ -59,6 +59,16 @@
         "responses": {
           "200": {
             "description": "Where the chain stands.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -128,6 +138,16 @@
         "responses": {
           "200": {
             "description": "The network's rules.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -217,6 +237,16 @@
           },
           "503": {
             "description": "The node has no rules to give, or all callers together are over the limit.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -341,6 +371,16 @@
         "responses": {
           "200": {
             "description": "The block.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -368,6 +408,16 @@
           },
           "400": {
             "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -405,6 +455,16 @@
           },
           "404": {
             "description": "No committed block has this height.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -446,6 +506,16 @@
           },
           "500": {
             "description": "The node could not read the block.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -492,6 +562,16 @@
         "responses": {
           "200": {
             "description": "The transaction.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -578,6 +658,16 @@
           },
           "400": {
             "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -615,6 +705,16 @@
           },
           "404": {
             "description": "No committed transaction has this id.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -685,6 +785,16 @@
         "responses": {
           "200": {
             "description": "The account.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -708,6 +818,16 @@
           },
           "400": {
             "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -795,6 +915,16 @@
         "responses": {
           "200": {
             "description": "One page.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -985,6 +1115,16 @@
           },
           "400": {
             "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1082,6 +1222,16 @@
         "responses": {
           "200": {
             "description": "The attestation, or null.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1114,6 +1264,16 @@
           },
           "400": {
             "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1195,6 +1355,16 @@
         "responses": {
           "200": {
             "description": "The payment.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1239,6 +1409,16 @@
           },
           "400": {
             "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1276,6 +1456,16 @@
           },
           "404": {
             "description": "No protected payment has this id.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1355,6 +1545,16 @@
         "responses": {
           "200": {
             "description": "One page.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1404,6 +1604,16 @@
           },
           "400": {
             "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1518,6 +1728,16 @@
         "responses": {
           "200": {
             "description": "One page.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1547,6 +1767,16 @@
           },
           "400": {
             "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1655,6 +1885,16 @@
         "responses": {
           "200": {
             "description": "One page.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1684,6 +1924,16 @@
           },
           "400": {
             "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1779,6 +2029,16 @@
         "responses": {
           "200": {
             "description": "The mandate.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1813,6 +2073,16 @@
           },
           "400": {
             "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1866,6 +2136,16 @@
           },
           "404": {
             "description": "No mandate has this id.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1945,6 +2225,16 @@
         "responses": {
           "200": {
             "description": "One page.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1977,6 +2267,16 @@
           },
           "400": {
             "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2094,6 +2394,16 @@
         "responses": {
           "200": {
             "description": "The same transaction already waits.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2113,6 +2423,16 @@
           },
           "202": {
             "description": "The transaction waits for a block.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2132,6 +2452,16 @@
           },
           "400": {
             "description": "The node refused this copy of the bytes, and an earlier copy may still commit. nonce_too_low may mean that a block holds one already.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2172,6 +2502,16 @@
           },
           "415": {
             "description": "The body is not sent as JSON.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2189,6 +2529,16 @@
           },
           "422": {
             "description": "The JSON has no tx.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2259,6 +2609,16 @@
         "responses": {
           "202": {
             "description": "The payment is on its way.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2281,6 +2641,16 @@
           },
           "400": {
             "description": "The body names no account.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2310,6 +2680,16 @@
           },
           "404": {
             "description": "This gateway has no faucet.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2330,6 +2710,16 @@
           },
           "409": {
             "description": "The account is not new.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2360,6 +2750,14 @@
           "429": {
             "description": "This address was paid already, or sends too many requests.",
             "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
               "Retry-After": {
                 "description": "Seconds to wait before the next request.",
                 "required": true,
@@ -2409,6 +2807,16 @@
           },
           "500": {
             "description": "The faucet failed.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2426,6 +2834,16 @@
           },
           "502": {
             "description": "The faucet or the node behind it is gone.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2446,6 +2864,14 @@
           "503": {
             "description": "The faucet is at its limit or empty.",
             "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
               "Retry-After": {
                 "description": "Seconds to wait before the next request.",
                 "required": false,
@@ -2491,6 +2917,16 @@
         "responses": {
           "200": {
             "description": "The stream.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -2518,7 +2954,7 @@
                 },
                 "examples": {
                   "block": {
-                    "value": "event: block\ndata: {\"hash\":\"1e82b7c3ebd8e31fcea6e2aab641218a381ed55482136a0baa74d382549c50b9\",\"height\":9,\"transition_count\":1,\"tx_count\":3,\"type\":\"block\"}\n\nevent: payment_settled\ndata: {\"amount\":\"100\",\"height\":9,\"payment_id\":\"86cca8a5817f277ea408b36dc544b27b0517ab26c6a961bc838c90297e002940\",\"receiver\":\"00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a\",\"sender\":\"00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c\",\"type\":\"payment_settled\"}\n\nevent: tx\ndata: {\"height\":9,\"id\":\"ec5a103e92562432ac0647b8c4ce4ff102f7d257a2987f596c82673d3a1dcdcd\",\"kind\":\"mandate_create\",\"position\":0,\"type\":\"tx\"}\n\nevent: tx\ndata: {\"height\":9,\"id\":\"1e4dc9d4d95364476cbe1b861479247b38eb023760b270c1afa046c36017bbd7\",\"kind\":\"mandate_create\",\"position\":1,\"type\":\"tx\"}\n\nevent: tx\ndata: {\"height\":9,\"id\":\"dfbf649b2260e848042987cbf9c095ed4258d84df867f60f5aab8018a4b5456c\",\"kind\":\"mandate_create\",\"position\":2,\"type\":\"tx\"}\n\n",
+                    "value": "event: block\ndata: {\"hash\":\"61b10e043df55bafdd0a4d26dc9bc76346e6582beb52a0cb5e7d8afdb2d562ba\",\"height\":7,\"parent\":\"eecea9752d40ebbedd665855ed82e4aa943d377e54c4d688fe0877769d6fbf5b\",\"transition_count\":1,\"tx_count\":3,\"type\":\"block\"}\n\nevent: payment_settled\ndata: {\"amount\":\"100\",\"height\":7,\"payment_id\":\"ef603321e62d3a7becd776554ff6c4e607c54f40d58dd720b4024129754ce3c0\",\"receiver\":\"00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a\",\"sender\":\"00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c\",\"type\":\"payment_settled\"}\n\nevent: tx\ndata: {\"height\":7,\"id\":\"34c97bde0e0bafee825642b3bd5e23a429e7f780367f9dd210eff68db67b5408\",\"kind\":\"mandate_create\",\"position\":0,\"type\":\"tx\"}\n\nevent: tx\ndata: {\"height\":7,\"id\":\"3a28484dec3b4028029906cd44b884f1da823160a9b282cfc8f5666d8e38af4d\",\"kind\":\"mandate_create\",\"position\":1,\"type\":\"tx\"}\n\nevent: tx\ndata: {\"height\":7,\"id\":\"ba2ae22a4a763bd8b0013d0ae5dd29a3784c253a36554027cdcc6fedb78a3357\",\"kind\":\"mandate_create\",\"position\":2,\"type\":\"tx\"}\n\n",
                     "x-request": "/v1/events"
                   }
                 }
@@ -2540,6 +2976,14 @@
           "429": {
             "description": "This address sends too many requests, or holds too many event streams.",
             "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
               "Retry-After": {
                 "description": "Seconds to wait before the next request. An answer without it is for the event streams.",
                 "required": false,
@@ -2634,6 +3078,16 @@
         "responses": {
           "200": {
             "description": "The result or the error.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2692,6 +3146,16 @@
           },
           "400": {
             "description": "The body did not arrive whole.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3067,6 +3531,14 @@
       "RateLimited": {
         "description": "This address is over its limit.",
         "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          },
           "Retry-After": {
             "description": "Seconds to wait before the next request.",
             "required": true,
@@ -3101,6 +3573,16 @@
       },
       "Busy": {
         "description": "All callers together are over the limit.",
+        "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -3118,6 +3600,16 @@
       },
       "NodeUnreachable": {
         "description": "The node behind the gateway is gone.",
+        "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -3135,6 +3627,16 @@
       },
       "Timeout": {
         "description": "The node behind the gateway did not answer in time.",
+        "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -3151,10 +3653,20 @@
         }
       },
       "HeadTooLarge": {
-        "description": "The first line and the headers of the request are over the size limit. This refusal has no body."
+        "description": "The first line and the headers of the request are over the size limit. This refusal has no body and no Cache-Control."
       },
       "NoRoute": {
         "description": "The gateway has no such route.",
+        "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -3173,6 +3685,14 @@
       "WrongMethod": {
         "description": "The route does not take this method.",
         "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          },
           "Allow": {
             "description": "The methods it takes.",
             "required": true,
@@ -3199,6 +3719,14 @@
       "Preflight": {
         "description": "The answer to the question a browser asks before it sends a request with a JSON body from a page of another site.",
         "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          },
           "Access-Control-Allow-Methods": {
             "required": true,
             "schema": {
@@ -3225,6 +3753,16 @@
       },
       "BadRequest": {
         "description": "The request does not read.",
+        "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -3242,6 +3780,16 @@
       },
       "Forbidden": {
         "description": "The request went around the gateway's address, or the node's web server refused it.",
+        "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -3260,6 +3808,16 @@
       },
       "SlowBody": {
         "description": "The body took too long to arrive.",
+        "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -3277,6 +3835,16 @@
       },
       "BodyTooLarge": {
         "description": "The body is too large.",
+        "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -3294,6 +3862,16 @@
       },
       "OtherClientError": {
         "description": "The node's web server refused the request for another reason.",
+        "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -3311,6 +3889,16 @@
       },
       "OtherServerError": {
         "description": "The node failed to answer.",
+        "headers": {
+          "Cache-Control": {
+            "description": "No cache keeps this answer.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -3509,7 +4097,7 @@
           },
           {
             "const": "expiry_out_of_range",
-            "description": "The attestation ends at or before the current height, or more than max_mandate_blocks after it. A node may be a block behind the height you read, so stay a few blocks below the longest life."
+            "description": "The attestation ends at or before the height of the node's last block, or more than max_mandate_blocks after it. Give at least two above that height: a node takes one above, and no block can hold it, since the next block has that height itself. A node may be a block behind the height you read, so stay a few blocks below the longest life too."
           },
           {
             "const": "block_not_found",
@@ -3541,7 +4129,7 @@
           },
           {
             "const": "wrong_chain",
-            "description": "The transaction was signed for another network. Sign it over the chain_id of the chain status."
+            "description": "The transaction was signed over another chain_id than the one at /v1/chain/status. If it was the right one when you signed, another network answers at this address now, and nothing here tells what became of the payment on the first. Sign over the new chain_id only what you never sent."
           },
           {
             "const": "signature_invalid",
@@ -3948,7 +4536,7 @@
           },
           "attestation_issuer": {
             "$ref": "#/components/schemas/Account",
-            "description": "The one account that attests accounts, on a network whose enabled_kinds list identity_attest."
+            "description": "The one account that attests accounts, on a network whose enabled_kinds hold 48, the number of identity_attest."
           },
           "enabled_kinds": {
             "type": "array",
@@ -4174,7 +4762,7 @@
           },
           "nonce": {
             "$ref": "#/components/schemas/Count",
-            "description": "The nonce of its next transaction."
+            "description": "The nonce of its next transaction, by what blocks hold. A transaction that waits for a block does not raise it."
           },
           "exists": {
             "type": "boolean",
@@ -4206,7 +4794,7 @@
           },
           "commitment": {
             "$ref": "#/components/schemas/Hash",
-            "description": "32 bytes that hide what the issuer attested. The issuer makes them with a secret random part that it hands to the holder of the account. The network never reads them and cannot tell what they stand for."
+            "description": "32 bytes that the issuer chose to stand for what it attested. An issuer is expected to make them with a secret random part, to hand that part to the holder of the account, and to put no personal data in them. The network checks none of this."
           },
           "expires_at": {
             "$ref": "#/components/schemas/Height",
@@ -4911,7 +5499,7 @@
           },
           "commitment": {
             "$ref": "#/components/schemas/Hash",
-            "description": "32 bytes that hide what the issuer attested, or zeros in a removal."
+            "description": "32 bytes that the issuer chose to stand for what it attested, or zeros in a removal."
           },
           "expires_at": {
             "$ref": "#/components/schemas/Height",
@@ -5526,6 +6114,7 @@
           "type",
           "height",
           "hash",
+          "parent",
           "tx_count",
           "transition_count"
         ],
@@ -5540,6 +6129,10 @@
           "hash": {
             "$ref": "#/components/schemas/Hash",
             "description": "Hash of the block itself."
+          },
+          "parent": {
+            "$ref": "#/components/schemas/Hash",
+            "description": "Hash of the block before. It is the hash of the block event before this one, unless you missed a block."
           },
           "tx_count": {
             "$ref": "#/components/schemas/Count",
@@ -6071,14 +6664,14 @@
   },
   "x-send-safely": {
     "title": "Send without paying twice",
-    "description": "An answer can get lost, and a refusal speaks only of the copy it answers. You know a transaction's id before you send it, so you can always ask what became of it. These steps end either with a transaction that a block holds or with proof that none of yours can commit.",
+    "description": "An answer can get lost, and a refusal speaks only of the copy it answers. You know a transaction's id before you send it, so you can always ask what became of it. These steps end with a transaction that a block holds, with proof that none of yours can commit, or with a doubt that stays.",
     "steps": [
-      "Sign the transaction at the account's next nonce and compute its id. Before you send it, store its bytes and its id. Keep those of every transaction that you sign at this nonce, a replacement among them, until these steps end.",
+      "Sign the transaction at the account's next nonce and compute its id. Before you send it, store its bytes, its id and the chain_id it is signed over. Keep those of every transaction that you sign at this nonce, a replacement among them, until these steps end.",
       "Send the bytes.",
-      "On any doubt, read /v1/tx/{hex} with each id that you keep for this nonce. Doubt is no answer, a 502, a 504, nonce_too_low, or any other refusal of bytes that you sent before. A 200 means that a block holds that transaction, so none of the others at this nonce can commit. If it makes the payment, you are done.",
-      "While none of them is found, send the same bytes again and sign nothing at a new nonce. accepted and already_pending mean that they wait for a block. A refusal for a reason other than nonce_too_low, such as insufficient_balance, ends no doubt, since an earlier copy may still commit.",
-      "nonce_too_low means that the nonce is used. After that answer read every id that you keep for the nonce once more, at the same gateway. Only when the nonce is used and each of them answers tx_not_found has another transaction taken it, and none of yours can commit. Only then sign the payment at a new nonce.",
-      "A node drops its copy of a transaction that no block took within about the time that the limits give, and sooner when its mandate has ended or its payment has moved on. This ends no doubt. Each node counts from when it got its copy, a copy sent again starts a new wait, and a busy node counts slowly, so an earlier copy can still commit later.",
+      "On any doubt, first read chain_id at /v1/chain/status. When it is not the one you signed over, another network answers at this address: these steps prove nothing about your payment, so stop here and sign nothing in its place. Otherwise read /v1/tx/{hex} with each id that you keep for this nonce. Doubt is no answer, a 502, a 504, nonce_too_low, or any other refusal of bytes that you sent before. A 200 means that a block holds that transaction, so none of the others at this nonce can commit. If it makes the payment, you are done.",
+      "While none of them is found, send the same bytes again and sign nothing at a new nonce. accepted and already_pending mean that they wait for a block. A refusal for a reason other than nonce_too_low, such as insufficient_balance, ends no doubt, since an earlier copy may still commit. After wrong_chain do as the step before says, and do not send again.",
+      "nonce_too_low means that the nonce is used. After that answer read /v1/accounts/{hex} of the signer at the same gateway, and go on only when its nonce is above the one you signed at. While it is not, the node that answers is behind, and the doubt stays. Then read every id that you keep for the nonce once more, at the same gateway. Only when the nonce is used and each of them answers tx_not_found has another transaction taken it, and none of yours can commit. This is proof only where one node answers all of these reads. A gateway has one node behind it. An address that spreads requests over several nodes or gateways gives no proof, and where you do not know, the doubt stays. Only with that proof sign the payment at a new nonce.",
+      "A node drops its copy of a transaction that no block took within about the time that the limits give, and sooner when its mandate has ended, its payment has moved on or its attestation no longer passes the rules. This ends no doubt. Each node counts from when it got its copy, a copy sent again starts a new wait, and a busy node counts slowly, so an earlier copy can still commit later.",
       "To replace a transaction, sign the new one at the same nonce, never at the next one, and go on from the first step with all of their ids. The network takes one transaction for each nonce, so only one of them can commit. While one waits, a node refuses another as duplicate_slot."
     ],
     "id": {

@@ -125,11 +125,22 @@ for (const [who, key] of [['the phone', phone], ['the shop', shop]] as const) {
 }
 
 // Follow every block of all that is done here, from the present one.
+// It has a client of its own, whose requests are counted: the stream gives each block whole, so none is read by its height.
+const asked: string[] = [];
+const follower = new GatewayClient({
+  baseUrl: address,
+  network,
+  fetch: (url, init) => {
+    asked.push(new URL(url).pathname);
+    return fetch(url, init);
+  },
+});
 const from = (await gateway.getChainStatus()).height;
 const seen: ChainBlock[] = [];
+const troubles: string[] = [];
 const stop = new AbortController();
 const following = (async () => {
-  for await (const block of gateway.followBlocks({ after: from, signal: stop.signal })) seen.push(block);
+  for await (const block of follower.followBlocks({ after: from, signal: stop.signal, onTrouble: ({ message }) => troubles.push(message) })) seen.push(block);
 })();
 while (!(await gateway.getAccount(shop.address)).exists) await new Promise((done) => setTimeout(done, 300));
 
@@ -206,6 +217,17 @@ while ((seen.at(-1)?.height ?? 0) < last) await new Promise((done) => setTimeout
 stop.abort();
 await following;
 deepEqual(seen.map(({ height }) => height), seen.map((_, i) => from + 1 + i));
+deepEqual(troubles, []);
+// Its start may meet a block that was made while the stream opened. All others come from the stream.
+const read = asked.filter((path) => path.startsWith('/v1/blocks/')).length;
+deepEqual(asked.filter((path) => !path.startsWith('/v1/blocks/')), ['/v1/chain/status', '/v1/events', '/v1/chain/status']);
+ok(read <= 1, `${read} blocks were read by their height`);
+// What the stream gave is what a read gives.
+for (const block of seen.filter(({ txIds, transitions }) => txIds.length + transitions.length > 0)) {
+  const { height, hash, parent, txIds, transitions } = await gateway.getBlock(block.height);
+  deepEqual(block, { height, hash, parent, txIds, transitions });
+}
+say(`the follower took ${seen.length - read} blocks from the stream alone and read ${read} by its height, with ${asked.length} requests`);
 const inBlocks = seen.flatMap(({ txIds }) => txIds);
 for (const { txId, height } of committed) {
   equal(inBlocks.filter((id) => id === txId).length, 1);

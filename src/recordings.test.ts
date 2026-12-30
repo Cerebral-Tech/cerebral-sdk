@@ -161,6 +161,17 @@ describe('against the recorded answers of a gateway', () => {
     }
   });
 
+  it('reads in the stream which block each one follows', async () => {
+    const gateway = new GatewayClient({ baseUrl: BASE, chainId, fetch: async () => streamed([recording.events.text]) });
+    let last: string | undefined;
+    for await (const event of gateway.streamEvents()) {
+      if (event.type !== 'block') continue;
+      expect(event.parent).toBe(last ?? event.parent);
+      expect(event.parent).toMatch(/^[0-9a-f]{64}$/);
+      last = event.hash;
+    }
+  });
+
   it('takes every recorded answer but those to what the client never asks', () => {
     expect(names.filter((name) => !taken.has(name))).toEqual(['submit_bad_tx_hex', 'submit_invalid_body', 'bad_account_hex', 'not_found']);
   });
