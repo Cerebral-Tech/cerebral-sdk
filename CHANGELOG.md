@@ -67,6 +67,13 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
 - An error that refuses an amount, a nonce or a number of blocks no longer
   repeats the value.
 
+- `require` now has type declarations of its own, for `@cerebral/sdk` as for
+  `@cerebral/sdk/devnet`, so a CommonJS file under `node16` or `nodenext` compiles.
+  An ES module file that hands a `GatewayClient`, or another object of a class, to a
+  CommonJS file now gets a type error. The two files hold two copies of the package,
+  and TypeScript now sees that: a `Network` or a reference of one copy is refused by
+  the other. Take the package in both by the same kind of import.
+
 ### Upgrading from 0.1.0-pre
 
 - An app that holds 64-character addresses puts `00` in front of each, and the

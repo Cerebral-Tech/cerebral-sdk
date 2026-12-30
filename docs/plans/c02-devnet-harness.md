@@ -1,6 +1,6 @@
 # Queue row C02: a devnet for an app's tests
 
-This is the design record of queue row C02: `@cerebral/sdk/devnet`, which starts a devnet of cerebral-node for a test, gives it a client and funded accounts, and stops it. The devnet is that of cerebral-node's `scripts/devnet.sh`, with the settings it had at `462029c`, the commit in `contract/SOURCE`.
+This is the design record of queue row C02: `@cerebral/sdk/devnet`, which starts a devnet of cerebral-node for a test, gives it a client and funded accounts, and stops it. The devnet is that of cerebral-node's `scripts/devnet.sh`, with the settings it had at `462029c`, the commit in `contract/SOURCE`. The last live run took the programs of `2612376`, whose script is the same.
 
 The row's acceptance check: "A test starts the devnet through the harness, pays, stops it and finds no process left."
 
@@ -96,6 +96,15 @@ The independent review of `a4cf53b` found ten points. The tests for nine of them
 | SIGKILL before the guard's start leaves an empty folder | The README did not say so |
 
 With the last but one, TypeScript 5.9 takes both entries from a CommonJS and from an ES module file under `node16` and `nodenext`. The code of the main entry is still byte for byte what it was.
+
+The second review asked for four more changes.
+
+| Point | What it is now |
+|---|---|
+| A gateway that asks for a wait of 100 s made a start take that long | The 60 s bound every request and every pause, and the last refusal is the error's `cause` |
+| The command for a guard that ended early found itself | It finds only what names the folder |
+| `AggregateError` stood in the README alone | The comments of `launch` and `startDevnet` name it |
+| Types for `require` make an object of one kind of import an error in a file of the other | The changelog says so, and why |
 
 ## Faults planted
 
