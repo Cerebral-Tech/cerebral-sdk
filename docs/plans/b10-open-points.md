@@ -1,0 +1,12 @@
+# Queue row B10: what remains before general use
+
+The third review of row B10 would let an app use `send` and `resume` with real money in a supervised pilot. This lists what stands between that and general use. **None of it is done.**
+
+| Point | Why it matters | What would settle it |
+|---|---|---|
+| The promise of one node | The proof that a payment cannot commit holds only when one node answers every read. An app cannot check that, and a second payment is what a broken promise costs | The gateway's operator gives it in writing, with the address it holds for, and says how a change of the node behind it is made |
+| React Native | The sender was run in Node and in Chromium. On a phone the store is `AsyncStorage`, the app is killed at any moment, and `fetch` streams nothing | A run on a device, Android and iOS, with `AsyncStorage`, an enclave's signer, and the app killed at each write, checked against the chain |
+| A long soak | The longest run against a node took a minute. Slow leaks, a node that restarts, a network that is cut for hours and a full pool have not been met | A day or more against a test network, with payments, restarts of the node and cuts, and each payment counted |
+| A long random run on a schedule | CI makes 100 random runs. A rare order of events needs thousands, and 3,000 to 4,000 were made by hand | A nightly job with `SEND_RUNS` of several thousand that reports a failing seed. It needs a change of the workflows |
+| Other browsers | The promise to tabs was tested with Chromium 145 alone. Safari and Firefox reach `localStorage` between processes in their own ways | `scripts/tabs-check.ts`, or the like of it, driven in each |
+| An enclave | A test key signs in every run. The enclave's protocol is provisional | The same live check with a real enclave on a device |

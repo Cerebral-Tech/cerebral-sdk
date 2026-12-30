@@ -1,6 +1,6 @@
 # Queue row B10: the gateway client, the event stream and safe sending
 
-This is the design record of queue row B10, the second half of P24: the SDK's client for a public gateway. What it says of cerebral-node holds at `18439cc`, the commit in `contract/SOURCE`, whose HTTP interface is version 5.
+This is the design record of queue row B10, the second half of P24: the SDK's client for a public gateway. What it says of cerebral-node holds at `462029c`, the commit in `contract/SOURCE`, whose HTTP interface is version 5.
 
 The row's acceptance check: "CI runs the client against recorded gateway responses. A live run against the devnet pays, makes a mandate and reverses a protected payment, with its log attached."
 
@@ -51,7 +51,7 @@ The fourth is chosen. `scripts/generate-gateway.ts` writes `src/gateway.generate
 
 ## Sending safely
 
-`SafeSender` does the steps of `x-send-safely`. An app gives each payment a name of its own, such as an order number, and calls `send(name, build)` as often as it likes. A review of the first version found three ways to a second payment, so the rules below were written down and the code was then held to them. A second review found no way to pay a name twice, and two ways for one payment to pass for another, which R10 and R11 close.
+`SafeSender` does the steps of `x-send-safely`. An app gives each payment a name of its own, such as an order number, and calls `send(name, build)` as often as it likes. A review of the first version found three ways to a second payment, so the rules below were written down and the code was then held to them. A second review found no way to pay a name twice, and two ways for one payment to pass for another, which R10 and R11 close. A third found that following the README could pay a receiver twice, and that a hung signer held every tab up.
 
 ### The rules
 
@@ -71,9 +71,35 @@ Two properties of the network carry everything: the id of a transaction is known
 | R10. One transaction belongs to one name | One payment that settles two orders | `two names never share a transaction` |
 | R11. `committed` is said only of the payment the name was made for | A replacement that passes for the order | `a name whose replacement was paid`, `counts the kind, the receiver` |
 
-They rest on three things that the SDK cannot check: the store keeps what it has read back, one running app uses it at a time or the tabs of a browser that has locks, and the gateway is one honest node. The last is a promise of the gateway's operator. The README says each of these to the app.
+They rest on three things that the SDK cannot check: the store keeps what it has read back, one running app uses it at a time, or the tabs of a browser as below, and the gateway is one honest node. The last is a promise of the gateway's operator. The README says each of these to the app.
 
-Two errors are left once a payment may be out, and both say so: `name_in_use`, since answering for another payment would be worse, and `store_unreadable`, since there is nothing to answer from.
+Four errors are left once a payment may be out, and each says so: `name_in_use`, since answering for another payment would be worse, `store_unreadable` and `lock_refused`, since there is nothing to answer from, and `aborted`, when the store did not even give the record in time.
+
+### The steps of the contract
+
+The contract's `x-send-safely` at `462029c`, step by step:
+
+| Step | The sender |
+|---|---|
+| 1. Store the bytes, the id and the chain before sending, for every copy at the nonce | The record is kept by chain and account, and each copy's bytes hold the chain. R2, R3 |
+| 2. Send | Once for each round, never repeated below it |
+| 3. On any doubt read the chain first. On another one stop, and sign nothing | It reads the chain before it looks, in each round that is in doubt, and ends the call as `unknown` with `wrong_chain`. A refusal as `wrong_chain` ends it too, with no second sending |
+| 4. While none is found send the same bytes again | The stored bytes |
+| 5. After `nonce_too_low` read the account, then every id, at one node | R5, with the chain read before each of two passes |
+| 6. A dropped copy ends no doubt | Time never ends one |
+| 7. Replace at the same nonce | `replace`, for a payment that may commit and for no other |
+
+### After each outcome
+
+`replace` was once the advice for a refused payment too. The receiver was then paid, the outcome said `replaced`, and an app that did as it was told paid again under a new name. So `replace` is for a payment that may still commit. For one of which nothing is out it fails and names the way, which is to `forget` the name and `send` the corrected payment, or to `send` again. `forget` proves first that a payment which could not commit did not go through after all. A test follows the README's table to the letter through four cases, and each receiver is paid once.
+
+### Turns
+
+Calls for one name, signatures and writes each wait their turn, in the app by a queue and between tabs by `navigator.locks`. A call that is ended while it waits gives its place up. A signer that never answers is no longer waited for once the call is ended, and what it signs later is dropped. A store that never answers keeps its place, since its late write could fall on a newer record. The app still gets its answer.
+
+A lock alone does not do for tabs. Two tabs of Chromium 145 that counted in one `localStorage` under one lock lost 4 to 7 of 100 updates, since a tab in another process can read the old value after it has the lock. The browser's database is of one mind for every tab. So each write of the record raises a number that is put there before anything goes by it, and a tab that reads a record with a lower number waits. The same count then lost none of 12,000.
+
+`scripts/tabs-check.ts` runs the sender itself in two tabs, for one name and for two, and closes a tab in the middle of a call. Of 900 names in 600 rounds each was paid once. Without the locks 21 of 90 were paid twice, so the check does find doubles. No other browser was tested.
 
 ### What a transaction and a name are to each other
 
@@ -81,7 +107,7 @@ Two orders of one amount to one receiver, signed at one nonce, are the same byte
 
 The record keeps what the name was first asked to pay. A payment that is signed again is made from that and not from the app's builder, so its reference stays. What commits is compared with it: the kind, the receiver, the amount, the reference and the terms. Anything else is `replaced`.
 
-A payment that was signed and never sent gives way to another at its nonce and is signed again at a free one. So only one sent payment ever holds a nonce.
+A name stands for what it was first asked to pay, and a new reference makes another payment. A payment that was signed and never sent gives way to another at its nonce and is signed again at a free one. So only one sent payment ever holds a nonce.
 
 The random runs hold R1 to R11 together. A run has two senders with a store object each, two nodes of which one may stand still, answers that are lost, requests that something repeats, refusals by state, a second device with the same key, approvals that are cancelled, and an app that may end at any write. Four names pay accounts of their own, so the chain shows how often each was paid. Four more pay the same amount to the same account, two by a mandate. After each step every name that was told `committed` must have a transaction of its own in a block, which says what the name asked for, and `replaced` one that does not. CI makes 100 runs, and `SEND_RUNS` asks for more. With any of the five faults that the two reviews found put back, they fail by what the fault leads to.
 
@@ -89,7 +115,7 @@ The random runs hold R1 to R11 together. A run has two senders with a store obje
 
 | State | In the store | What sends it |
 |---|---|---|
-| signed | The bytes, and that they have not left | `send` or `replace` with its name, and nothing else |
+| signed | The bytes, and that they have not left | `send` with its name, and nothing else |
 | open | That a copy may have left | `send`, `resume`, `replace` |
 | refused, committed, cannot commit | How it ended | Nothing |
 
@@ -107,9 +133,9 @@ The third is chosen. A call that leaves out `unknown` does not compile, and thro
 |---|---|---|
 | `committed` | A block holds it. `txId` says which copy | Nothing more |
 | `unknown` | It may commit, now or later. `reason` says what stands in the way | Shows it as pending and calls `resume`, or `replace` |
-| `refused` | No node can ever take it as it is | Calls `replace` |
+| `refused` | No node can ever take it as it is | Forgets the name and sends a corrected payment, or leaves it |
 | `cannotCommit` | Another transaction used the nonce, and none of these ids is on the chain | Calls `send` again, which signs at a new nonce |
-| `replaced` | A block holds what `replace` signed. `paid` says what | Delivers nothing for the name |
+| `replaced` | A block holds what `replace` signed. `paid` says what | Looks at who was paid |
 
 ### Which refusal is final
 
@@ -139,7 +165,7 @@ A call ends early when a node gives the same reason of state twice, so that an a
 
 The app gives a store with `getItem` and `setItem`, which `localStorage` and React Native's `AsyncStorage` have. One record per account and chain holds every payment. `forget(name)` removes a payment that is over and refuses one that is not.
 
-Within one app all senders of an account wait for each other, by the name of the record and not by the store object, since a component may make a new object each time. Tabs of a browser wait for each other by `navigator.locks`, for the length of a call for one name and for as long as it takes to sign or to write. Two devices with one key are safe against each other only by the nonce, as the fifth case shows, and do not know each other's names.
+Within one app all senders of an account wait for each other, by the name of the record and not by the store object, since a component may make a new object each time.  Two devices with one key are safe against each other only by the nonce, as the fifth case shows, and do not know each other's names.
 
 ## Reads
 
@@ -201,27 +227,15 @@ Two lies cost money. One is a payment reported that was not made, so a merchant 
 
 Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `CerebralErrorDetails` and `MeasuredSource` gain members. `CerebralClient.getAccount` also reads a balance that is a decimal string, which it refused before.
 
-## Faults planted
-
-After the second review the code was tried with 54 faults, one at a time, and the tests catch each.
-
-| Group | Faults |
-|---|---|
-| What the reviews found, which the random runs alone must find | Senders wait by store object with no second look. The node is not asked whether the nonce is used. `insufficient_balance` counts as final. Two names share a transaction. A replacement is told as committed. `replace` throws once a payment is out |
-| R1 and R2 | No lock of the browser, or a page without the right to one fails. A copy is sent before it is noted, or is stored as sent at once. What was written is not read back. The copy that is wanted is not the one sent |
-| R4 and R5 | No look back, or at the last attempt alone, or stopped by one never sent. The proof is read once. The chain is not checked. A failed lookup, or any 404, counts as not found. The content is not checked. A payment never sent displaces another |
-| R6 to R8 | A refused copy goes on being sent, or refuses the payment. A used nonce is taken again. The floor is not kept. A broken record reads as empty. Damaged bytes are sent. `forget` takes an open payment. A replacement drops the first copy. The older record of a name is changed |
-| R9 to R11 | A fault after sending throws. A builder that fails stops an open payment. A name is taken for another payment. No random reference. The ids of other names are not looked for, or not where the record is written, or not for a replacement. A payment is signed again with another reference. The signature of the signer is not checked |
-| Stream and pace | Parents are not compared. No second read once the stream is open. A block is given twice. Events of another height or order are taken. A count has no bound. A block that is whole is read as well. A follower takes all it can, does not give way, stands still, or counts for one client alone. A hash is taken with no height |
-
-Three passed at first and got a test: a replacement that is the transaction of another name, a block given twice, and a count with no bound. Two of the first group were at first found by luck alone. The runs now begin in the states that lead to them, and over eight rounds found both within nine runs each time.
+@@FAULTS@@
 
 ## Risks
 
 | Risk | Why it stands |
 |---|---|
 | An app loses its store with a payment in doubt | Nothing on the chain names the app's payment. The README says to read the account's history first |
-| Two programs over one store, or two tabs of a browser without locks, can each lose what the other wrote | No store of a phone or a browser has a lock of its own. The README says one app at a time |
+| Two programs over one store can each lose what the other wrote | No store of a phone or a browser has a lock of its own. The README says one app at a time |
+| Another browser may keep the promise of tabs less well than Chromium 145 | None was tested. The README says so |
 | A payment may stay unknown for minutes | A copy sent again may add nothing while the node still holds the first. The answer is `unknown` until then |
 | An address that leads to several nodes at random can give a false proof, half of it from each | One answer of the contract does not hold both halves. The README says that this is not supported |
 | React Native measures an answer only once it is whole | Its `fetch` gives no body that streams |

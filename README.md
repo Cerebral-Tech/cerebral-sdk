@@ -481,9 +481,9 @@ const outcome = await sender.send('order-42', (slot) =>
 outcome.match({
   committed: ({ txId, height }) => show(`paid by ${txId} in block ${height}`),
   unknown: ({ reason }) => show(`pending ${reason ?? ''}`), // it may still be paid: call resume, and pay in no other way
-  refused: ({ reason }) => show(`this payment is not possible: ${reason}`),
-  cannotCommit: () => show('not paid, and it can be asked for again'),
-  replaced: ({ paid }) => show(`not paid: a ${paid.type} was made in its place`), // deliver nothing
+  refused: ({ reason }) => show(`this payment is not possible: ${reason}`), // correct it: forget the name, then send
+  cannotCommit: () => show('not paid: pay again?'), // yes: send with the same name
+  replaced: ({ paid }) => show(`a ${paid.type} was made in its place`), // only after you called replace
 });
 ```
 
@@ -494,27 +494,29 @@ case (`OutcomeCases`). Leaving one out does not compile.
 | --- | --- | --- |
 | `committed` (`CommittedPayment`) | A block holds the payment as the name was first asked to make it. Final | Deliver |
 | `unknown` (`UnknownPayment`) | It may be paid now or later | Show it as pending, with its `reason`, and call `resume` |
-| `refused` (`RefusedPayment`) | No node of the network can ever take it as it is, for example an amount of zero or a payment to oneself | Call `replace` with a payment that is possible |
-| `cannotCommit` (`SentPayment`) | Another transaction used its nonce, and no copy is on the chain | Call `send` with the same name, which signs it at a new nonce |
-| `replaced` (`ReplacedPayment`) | A block holds what you signed with `replace`, and `paid` says what that was. The payment itself can no longer be made | Deliver nothing for the name. To pay after all, use a new name |
+| `refused` (`RefusedPayment`) | No node of the network can ever take it as it is, for example an amount of zero or a payment to oneself. Nothing was paid | Leave it, or correct it: `forget` the name, then `send` the corrected payment with it |
+| `cannotCommit` (`SentPayment`) | Another transaction used its nonce, and no copy is on the chain. Nothing was paid | Call `send` with the same name, which signs it at a new nonce. To pay something else instead, `forget` the name first |
+| `replaced` (`ReplacedPayment`) | A block holds what you signed with `replace`, and `paid` says what that was. The payment itself can no longer be made | Look at `paid`. If it went to the same receiver, they have that money: do not pay it again. If it went to an account of your own, nothing was paid for the order, and a new name pays it |
 
 What depends on the state of a node, such as `insufficient_balance` or a limit of
 a mandate, is `unknown` with that `reason`. One node judged by what it knew then,
 and another may hold a copy that still goes through. Show the reason, and when it
 is mended call `resume`.
 
-A payment that stays `unknown` has one way out: `replace` it, at the same nonce, by
-one that goes through, such as a small one to another account of your own. Then wait
+A payment that stays `unknown` has one way out, and `replace` is for that alone. It
+signs another payment at the same nonce, one that goes through, such as a small one to another account of your own. Then wait
 until one of the two is in a block, which gives `replaced` or `committed`. Until
 then the first may still be paid, so do not tell the customer that it failed, and
-do not take the money in another way.
+do not take the money in another way. For a payment of which nothing is out,
+`replace` fails with the reason `nothing_to_replace`, and its message names the way on.
 
 - The replacement needs balance too, for its amount and its fee. If the account
   holds less than that, fund it first. Then `resume` may already be enough.
 - A payment waits for the one at the nonce before it. If that one is `unknown`,
-  `resume` it or `replace` it. If nothing is left at that nonce, because the
-  payment was `refused` or was stored and never sent, then `send` that name again
-  or make any new payment: it takes the free nonce, and the ones behind it go on.
+  `resume` it or `replace` it. If nothing is left at that nonce, make any new
+  payment: it takes the free nonce, and the ones behind it go on. That is so after
+  a `refused` payment, and after one that was stored and never sent, which you can
+  also `send` again.
 
 When the app starts, go on with what was sent and is in doubt. An order for which
 you have no outcome at all may have been stored and not sent: call `send` for it
@@ -531,12 +533,26 @@ for (const name of await sender.unfinished()) {
   second one, however often it is called. Take an order number, and store it
   before you pay.
 - `send` fails with an error only while nothing new has been sent. After that it
-  always gives an outcome, but for two errors that say that the payment may have been
-  made: `name_in_use`, when the name stands for another payment, and
-  `store_unreadable`. What it did not store for certain (`not_stored`) is not sent
-  later by itself either.
+  always gives an outcome. Four errors do not tell what became of a payment that was
+  sent before, and say so. After each of them `resume` the name:
+  - `name_in_use`: the name stands for another payment.
+  - `store_unreadable`: the record in the store is damaged or lost. Do not delete it.
+  - `lock_refused`: see the browser tabs below.
+  - the code `aborted`: your `signal` ended the call before it had looked.
+- What was not stored for certain (`not_stored`) is not sent later by itself.
+- Pass a `signal`, and end the call when the person walks away. A signer that never
+  answers holds up every other payment of the account until then. A store that never
+  answers does so until the app is closed.
 - The builder (`TransactionBuilder`) may make any kind of transaction, for the
-  account and the nonce it is given.
+  account and the nonce it is given. It must make the same payment each time.
+- Give a `reference` that you drew once and keep with the order, or give none. A
+  builder that draws a new one each time makes another payment each time: `send`
+  then fails with `name_in_use`, and `replace` ends as `replaced`.
+- What a builder throws, `send` throws, while nothing of the payment may have left.
+  Once something may have, `send` goes on with what is stored.
+- When the gateway serves another network than `chainId`, for example a test network
+  that was started afresh, a payment stays `unknown` with the reason `wrong_chain`.
+  Nothing is sent or signed there. That network can tell nothing of the payment.
 - One transaction belongs to one name. Two orders of one amount to one receiver
   would be the same transaction, so an instant payment or a refund that you give no
   `reference` gets a random one. A kind that takes none is signed at the next nonce
@@ -566,9 +582,14 @@ That no payment is made twice rests on three things which the SDK cannot check:
 - **The store keeps what it has read back.** `SendStore` is `localStorage`,
   `AsyncStorage` or your own. One that can lose a confirmed write, for example in a
   power cut, can forget that a payment was sent.
-- **One running app uses the store at a time.** Browser tabs are the exception: where
-  the browser has `navigator.locks`, they wait for each other. Where it has none, and
-  for two programs over one store, each can lose what the other wrote.
+- **One running app uses the store at a time.** Browser tabs may share a
+  `localStorage`: they wait for each other by `navigator.locks`, and tell each other
+  what was written last through the browser's `indexedDB`, since a tab can read an old
+  `localStorage` even when its turn has come. This was tested with two tabs of
+  Chromium 145 and with no other browser. Where a browser refuses either, as on a page
+  in a sandbox, the call fails with `lock_refused`. With `withoutLocks` you see to it
+  yourself that one tab pays. A browser that has no `navigator.locks` at all gives no
+  error, and there, as for two programs over one store, each can overwrite the other.
 
 Bytes that another program signed and keeps go through
 `gateway.submitTransaction(raw)`, whose `SubmitAnswer` speaks of that one copy
@@ -592,8 +613,8 @@ of one connection as they come, with `StreamOptions`.
 
 What following costs:
 
-- A new block costs no request where the gateway names a block's parent in the
-  stream, and one request where it does not.
+- A new block costs no request. It costs one where an older gateway does not name a
+  block's parent in the stream.
 - A block that the app missed costs one request. A gateway takes 10 requests a second
   from one address, and following keeps to half of them, over all the clients of that
   gateway in the app. So it catches up by at most 5 blocks a second: a day of blocks
@@ -685,6 +706,7 @@ scripts/refresh-vectors.sh <cerebral-node checkout> [<commit>]   # re-vendor the
 scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the commit in vectors/SOURCE
 scripts/refresh-contract.sh <cerebral-node checkout> [<commit>]  # copy the gateway's contract again, and generate its types
 scripts/record-gateway.sh <cerebral-node checkout>               # record the gateway's answers again
+CHROMIUM=<program> npm run test:tabs -- 300                      # two tabs of a real browser pay at once
 ```
 
 `test:devnet` starts a devnet with the checkout's `scripts/devnet.sh`, on ports
