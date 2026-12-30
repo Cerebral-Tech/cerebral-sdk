@@ -1,0 +1,138 @@
+/**
+ * The built server as a process, spoken to over stdio, before a gateway on this
+ * machine that gives the recorded answers. Run by `npm test` of this package.
+ */
+
+import { deepEqual, equal, match, ok, doesNotMatch } from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { after, before, test } from 'node:test';
+import { REVISIONS, SERVER, connect } from './client.ts';
+
+const recording = JSON.parse(readFileSync(new URL('../../recordings/gateway.json', import.meta.url), 'utf8'));
+const exchange = (name: string): any => recording.exchanges.find((one: any) => one.name === name);
+const { ann } = recording.accounts;
+const KEY = '7e'.repeat(16) + '3c'.repeat(16); // a fixed test value
+
+/** Everything that was asked of the gateway: the line of each request and its body. */
+const asked: string[] = [];
+const gateway = createServer(async (request, response) => {
+  let body = '';
+  for await (const chunk of request) body += chunk;
+  asked.push(`${request.method} ${request.url} ${body}`);
+  const one = ['status', 'account', 'tx_not_found', 'submit_accepted'].map(exchange).find(({ path, method }) => path === request.url && method === request.method);
+  response.writeHead(one?.status ?? 404, { 'content-type': 'application/json' }).end(one?.text ?? '{"reason":"not_found","detail":""}');
+});
+let env: Record<string, string> = {};
+let port = 0;
+before(async () => {
+  await once(gateway.listen(0, '127.0.0.1'), 'listening');
+  ({ port } = gateway.address() as AddressInfo);
+  env = { CEREBRAL_GATEWAY_URL: `http://127.0.0.1:${port}`, CEREBRAL_MCP_SUBMIT: 'on' };
+});
+after(() => gateway.close());
+
+for (const revision of REVISIONS) {
+  test(`serves a client of revision ${revision}`, async () => {
+    const { client, call, log } = await connect(env, revision);
+    try {
+      equal(client.getNegotiatedProtocolVersion(), revision);
+      const { tools } = await client.listTools();
+      deepEqual(tools.map(({ name }) => name), ['get_chain_status', 'get_account', 'get_transaction', 'get_account_history', 'submit_signed_transaction']);
+      ok(tools.every(({ outputSchema, annotations }) => outputSchema && annotations));
+      match(client.getInstructions() ?? '', /data/);
+
+      equal((await call('get_chain_status')).chainId, recording.chainId);
+      equal((await call('get_account', { account: ann })).balance, JSON.parse(exchange('account_new').text).balance);
+      equal((await call('get_transaction', { id: `tx:${recording.payment.id}` })).state, 'not_in_a_block');
+      equal((await call('submit_signed_transaction', { signedTransaction: recording.payment.raw })).state, 'waits');
+      equal((await call('get_account', { account: KEY })).error, 'maybe_private_key');
+      equal((await call(KEY)).error, 'no_such_tool');
+    } finally {
+      await client.close();
+    }
+    match(log(), /get_chain_status/);
+    doesNotMatch(log(), new RegExp([ann, KEY, recording.payment.id, recording.payment.raw].join('|')));
+  });
+}
+
+test('connects to nothing but the gateway, and what prints goes to stderr', async () => {
+  // Reports each connection of the server's process, and prints as a careless dependency would.
+  const spy = `import net from 'node:net';
+const { connect } = net.Socket.prototype;
+net.Socket.prototype.connect = function (...args) {
+  const { host, port } = [args].flat(9)[0] ?? {};
+  process.stderr.write('CONNECT ' + host + ':' + port + '\\n');
+  return connect.apply(this, args);
+};
+setInterval(() => { console.log('NOISE'); console.info('NOISE'); console.debug('NOISE'); }, 20).unref();`;
+  const { client, call, log } = await connect(env, '2026-07-28', ['--import', `data:text/javascript,${encodeURIComponent(spy)}`]);
+  await call('get_account', { account: ann });
+  await new Promise((done) => setTimeout(done, 100));
+  await call('submit_signed_transaction', { signedTransaction: recording.payment.raw });
+  await client.close();
+  const connections = [...log().matchAll(/^CONNECT (.*)$/gm)].map(([, to]) => to);
+  ok(connections.length > 0);
+  deepEqual([...new Set(connections)], [`127.0.0.1:${port}`]);
+  match(log(), /NOISE/);
+});
+
+/** Write lines to the server and end its input. */
+async function raw(lines: string[], settings: Record<string, string>, args: string[] = []) {
+  const child = spawn(process.execPath, [SERVER, ...args], { env: settings, stdio: 'pipe' });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => (stdout += chunk));
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  child.stdin.on('error', () => undefined);
+  const closed = once(child, 'close');
+  child.stdin.write(lines.map((line) => `${line}\n`).join(''));
+  if (lines.length > 0) await new Promise((done) => setTimeout(done, 700));
+  child.stdin.end();
+  const [code] = await closed;
+  return { stdout, stderr, code };
+}
+const initialize = JSON.stringify({
+  jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'raw', version: '0' } },
+});
+
+test('writes nothing but messages to stdout, repeats no input that does not read, and ends with its input', async () => {
+  const { stdout, stderr, code } = await raw(
+    [initialize, `{"key": "${KEY}"`, KEY, JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 7, arguments: KEY } }), JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' })],
+    env,
+  );
+  equal(code, 0);
+  const messages = stdout.trimEnd().split('\n').map((line) => JSON.parse(line));
+  ok(messages.every(({ jsonrpc }) => jsonrpc === '2.0'));
+  deepEqual(messages.map(({ id }) => id).filter((id) => id === 1 || id === 3), [1, 3]);
+  doesNotMatch(stdout + stderr, new RegExp(KEY.slice(0, 12)));
+});
+
+test('does not start without its address, or with arguments, and says why on stderr alone', async () => {
+  for (const [settings, args, why] of [
+    [{}, [], /CEREBRAL_GATEWAY_URL/], [{ ...env, CEREBRAL_MCP_SUBMIT: 'yes' }, [], /CEREBRAL_MCP_SUBMIT/], [env, [KEY], /no arguments/],
+  ] as const) {
+    const { stdout, stderr, code } = await raw([], settings as Record<string, string>, [...args]);
+    equal(code, 2);
+    equal(stdout, '');
+    match(stderr, why);
+    doesNotMatch(stderr, new RegExp(KEY));
+  }
+});
+
+test('submits nothing when that is not turned on', async () => {
+  const { CEREBRAL_GATEWAY_URL = '' } = env;
+  const { client, call } = await connect({ CEREBRAL_GATEWAY_URL });
+  const before = asked.length;
+  equal((await call('submit_signed_transaction', { signedTransaction: recording.payment.raw })).error, 'submit_off');
+  equal(asked.length, before);
+  await client.close();
+});
+
+test('gave the gateway no key in all of this', () => {
+  ok(asked.length > 5);
+  ok(asked.every((one) => !one.includes(KEY)));
+});
