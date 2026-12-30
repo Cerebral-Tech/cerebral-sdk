@@ -69,6 +69,21 @@ const sub = await cerebral.subscribe('block.committed', (event) => {
 await sub.close();
 ```
 
+### Addresses
+
+An address is the encoded account in hex: a scheme byte, then the public key of
+that scheme. This is what the node's interface version 5 takes and returns.
+
+| Scheme | Key | Address |
+| --- | --- | --- |
+| `0`, Ed25519 | 32 bytes | 66 characters, `00` first |
+| `1`, ECDSA P-256, the key a phone keystore holds | 33 bytes, compressed | 68 characters, `01` first |
+
+A bare 64-character key is refused: put `00` in front of it. The signer, the
+receiver, the payee and the subject of a transaction may each be of either
+scheme. A network takes scheme 1 accounts only where its genesis file enables
+scheme 1. Validator ids in a `Network` are bare 32-byte Ed25519 keys.
+
 If you need the signed transaction before submitting it (for inspection or
 batching), split the step:
 
@@ -178,8 +193,10 @@ one. What depends on the chain, such as a balance, a held payment or a limit of
 the network, stays the node's to refuse.
 
 Two checks are the SDK's own: the one on references above, and one that refuses
-a receiver no key can sign for (`not_a_point`, `non_canonical` or `small_order`,
-as `checkReceivingAddress` does), since funds paid there are lost.
+a receiver no key can sign for, since funds paid there are lost. It is the check
+of `checkReceivingAddress`, which reads the scheme from the address: a scheme 0
+key is refused as `not_a_point`, `non_canonical` or `small_order`, and a scheme 1
+key that is no point of P-256 as `not_a_p256_point`.
 
 `sign` checks a transaction written by hand too, before the enclave sees it. It
 refuses bytes that are no transaction, a reserved kind, a receiver no key can
@@ -216,11 +233,18 @@ signs for whatever network that endpoint reports.
 
 ### Enclave signing contract
 
-The enclave signs `SHA-256(utf8(tag) || 0x00 || bytes)` with pure Ed25519
-(RFC 8032), the 32-byte digest being the message. It does not use Ed25519ph and
-does not sign `tag || bytes` directly. For a transaction the tag is
-`cerebral:tx:v2` and the digest is the transaction id, the input the node
-verifies.
+The enclave signs the digest `SHA-256(utf8(tag) || 0x00 || bytes)` under the
+scheme of the signing account, and does not sign `tag || bytes` directly. For a
+transaction the tag is `cerebral:tx:v2` and the digest is the transaction id,
+the input the node verifies. Either signature is 64 bytes.
+
+| Account | Signature over the 32-byte digest |
+| --- | --- |
+| Scheme 0 | pure Ed25519 (RFC 8032), the digest being the message. Not Ed25519ph |
+| Scheme 1 | ECDSA P-256 with SHA-256, the digest being the message: `SHA256withECDSA` on Android, `.ecdsaSignatureMessageX962SHA256` on iOS. `r` then `s`, each 32 bytes big-endian, with `s` at most half the group order |
+
+A keystore returns a DER signature with either `s`, so the enclave converts it
+and replaces a high `s` with the group order less `s`.
 
 ### Platform attestation
 
@@ -288,8 +312,8 @@ for (const { block, payload } of blocks) {
 }
 ```
 
-A `Network` holds the chain identifier, the validators (each a `Validator`) and
-the kinds that the genesis file enables. A `BlockRequest` asks for a range of
+A `Network` holds the chain identifier, the validators (each a `Validator`), and
+the kinds and the key schemes that the genesis file enables. A `BlockRequest` asks for a range of
 heights, both ends included. In the `VerifiedBlockResponse`, each `VerifiedBlock`
 is a `CommittedBlock` (the `Block`, and its `CommitCertificate` with a
 `CertificateSigner` for each signature it holds) and its decoded `BlockPayload`.
@@ -371,14 +395,16 @@ The SDK encodes the signed transaction layout of cerebral-node ADR-011 under
 the format revision of ADR-010, byte for byte:
 
 ```text
-version u16 = 2 | chain_id [32] | kind u8 | signer (scheme u8, key [32]) |
+version u16 = 2 | chain_id [32] | kind u8 | signer (account) |
 nonce u64 | body (fixed length per kind) | signature (scheme u8, 64 bytes)
+account = scheme u8 | key [32] at scheme 0, [33] at scheme 1
 ```
 
-Integers are little-endian. Scheme `0` is Ed25519. Scheme `1` (P-256) is
-assigned, and this SDK refuses it before every key and signature, as the node
-refuses it in every account field today, whether or not its genesis file enables
-the scheme. The enclave signs
+Integers are little-endian. Scheme `0` is Ed25519 and scheme `1` ECDSA P-256.
+A transaction grows by one byte for each scheme 1 account:
+`signedTxLength(kind, scheme1Accounts)` gives the length, from `MIN_TX_BYTES`
+(173) to `MAX_TX_BYTES` (256). The signature's scheme byte is always the
+signer's. The enclave signs
 `SHA-256("cerebral:tx:v2" || 0x00 || bytes before the signature)`, and that
 digest is the transaction id. Every kind encodes and decodes through
 `encodeTransaction`, `encodeSignedTx` and `decodeSignedTx`; the node applies
@@ -386,7 +412,9 @@ every kind but the reserved `IdentityAttest` and `NameRegister`, once the
 genesis file of its network enables it.
 `decodeSignedTx` refuses what the node refuses before it checks the signature,
 with the node's reason code (`bad_tx_encoding`, `unknown_kind`,
-`kind_not_enabled`, `wrong_chain`, `signature_invalid`).
+`kind_not_enabled`, `wrong_chain`, `signature_invalid`). It reads scheme 0
+accounts alone unless `rules.enabledSchemes` holds 1, so pass the network's
+list, as `networkFromGenesis` gives it.
 
 The golden vectors of cerebral-node are vendored in `vectors/node/`, pinned to
 the commit in `vectors/SOURCE`, and `src/codec.test.ts` holds the encoders and
@@ -411,9 +439,10 @@ scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with 
 ```
 
 `test:devnet` starts a devnet with the checkout's `scripts/devnet.sh`, on ports
-of its own, and stops it again. Two accounts that its faucet funds send a
-transaction of every kind but the arbiter's and the reserved ones through the
-package, and the node's record of each is held to what was asked. The devnet's
+of its own, and stops it again. Two scheme 0 accounts that its faucet funds send
+a transaction of every kind but the arbiter's and the reserved ones through the
+package, a scheme 1 account is paid by one of them and pays each scheme, and the
+node's record of each is held to what was asked. The devnet's
 programs are built with cargo, or taken from the folder that `DEVNET_BIN` names.
 The test needs Node 22.18 or later (of version 23, 23.6 or later), which runs
 its TypeScript as it is.

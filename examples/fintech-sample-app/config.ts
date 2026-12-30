@@ -12,9 +12,10 @@
 export const CEREBRAL_CHAIN_ID: string | undefined = undefined;
 
 /**
- * The account this app sends from and the account it pays, each 64 hex
- * characters (the Ed25519 public key of the account). A real app takes the
- * sender from enrollment and the recipient from the user.
+ * The account this app sends from and the account it pays, each an address:
+ * `00` then an Ed25519 key (66 hex characters), or `01` then a compressed P-256
+ * key (68). A real app takes the sender from enrollment and the recipient from
+ * the user.
  *
  * There are no defaults on purpose. Nobody can sign for a placeholder such as
  * all zeros, so funds sent there are lost, and a sender nobody holds the key
