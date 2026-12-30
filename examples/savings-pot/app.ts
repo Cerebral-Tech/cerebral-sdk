@@ -6,7 +6,7 @@ import { buildInstantPayment, checkReceivingAddress } from '@cerebral/sdk';
 import { accountOf, fund, makeAccount, pay, senderOf, type Net } from '../shared/account.ts';
 import { nameOf, runCommand, whole } from '../shared/cli.ts';
 import type { Store } from '../shared/store.ts';
-import { contribute, describe, payOut, readPot, type Terms } from './pot.ts';
+import { agreement, contribute, describe, payOut, readPot, type Terms } from './pot.ts';
 
 const senderFor = (net: Net, store: Store) => senderOf(net, accountOf(store, 'me'), store);
 
@@ -38,17 +38,17 @@ await runCommand(import.meta.dirname, {
     };
     writeFileSync(file as string, `${JSON.stringify(terms, null, 2)}\n`);
     store.setItem('terms', JSON.stringify(terms));
-    console.log(`${members.length} rounds of ${terms.roundBlocks} blocks, ${terms.contribution} from each of ${members.length} members`);
+    agreement(terms).forEach((line) => console.log(line));
   }],
   join: ['<name> <file>', async ({ chainId }, store, name, file) => {
     const terms = JSON.parse(readFileSync(file as string, 'utf8')) as Terms;
     if (store.getItem('terms') !== null) throw new Error('This person is in a pot already.');
     if (terms.chainId !== chainId) throw new Error('This pot is on another network.');
-    const turn = terms.members.findIndex((one) => one.name === name && one.address === accountOf(store, 'me').address) + 1;
-    if (turn === 0) throw new Error(`These terms do not have ${name} with the address of their account.`);
+    if (!terms.members.some((one) => one.name === name && one.address === accountOf(store, 'me').address)) throw new Error(`These terms do not have ${name} with the address of their account.`);
     store.setItem('terms', JSON.stringify(terms));
-    console.log(`${name} pays ${terms.contribution} in each of ${terms.members.length} rounds, and is paid in round ${turn}`);
+    agreement(terms).forEach((line) => console.log(line));
   }],
+  terms: ['<name>', async (_net, store) => agreement(termsOf(store)).forEach((line) => console.log(line))],
   show: ['<name>', async ({ gateway }, store) => {
     const terms = termsOf(store);
     describe(terms, await readPot(gateway, terms)).forEach((line) => console.log(line));

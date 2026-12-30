@@ -28,17 +28,18 @@ Each example has its own `README.md` with prerequisites and run instructions. `d
 
 ## Take an example out
 
-`debit-orders/` runs outside this repository too, with `shared/` beside it and the SDK installed in the folder above both. From this folder, with the SDK built:
+`debit-orders/` and `savings-pot/` run outside this repository too, with `shared/` beside them and the SDK installed in the folder above. From this folder, with the SDK built, and for the one that you want:
 
 ```bash
+APP=debit-orders  # or savings-pot
 NEW=$(mktemp -d)  # or a folder of your own
 SDK=$(dirname "$PWD")
-cp -r debit-orders shared "$NEW"
+cp -r "$APP" shared "$NEW"
 cd "$NEW"
 rm -rf */node_modules */data */*.test.ts
 npm init -y >/dev/null
 npm pkg set type=module
-npm pkg delete dependencies --prefix debit-orders
+npm pkg delete dependencies --prefix "$APP"
 npm install --silent --no-audit --no-fund "$SDK"
 ```
 
@@ -48,7 +49,7 @@ The app then starts as its README says, without the `npm install` there:
 
 ```bash
 export NODE_OPTIONS=--disable-warning=ExperimentalWarning
-cd debit-orders
+cd "$APP"
 SHOP=$(node merchant.ts start)
 node merchant.ts collect
 ```

@@ -186,7 +186,9 @@ The first is built, since the row asks for a pot. The README opens with who hold
 |---|---|
 | Who has paid for which round? | A member's payments of the agreed amount are counted in the order of the chain: the first is for round 1, the second for round 2 |
 | Who was paid out? | A payment of the whole sum from the organiser's account to the member whose turn it is |
-| Is the money there? | What the account holds is compared with all that was paid in, less all that was paid out. Every other payment of the account is listed |
+| Is the money there? | What the account holds is compared with all that members paid in, less all that was paid out or given back to them. Every other payment of the account is listed with its amount and the other side, also one by a mandate or a protected payment |
+| Can somebody else empty the account? | The mandates that let others collect from it are listed as long as they are in effect, also those from before the pot was opened |
+| Do all members have the same terms? | The chain cannot tell. `join` prints the account, the amounts and the members in their order, and the README has the members compare them without the organiser |
 
 A reference in each payment that names its round was the first plan. The SDK refuses a reference that another process made, also when it is computed again from a salt that the group shares (see the findings). Counting needs no reference, and a payment made twice is then the next round's and not lost.
 
@@ -196,28 +198,42 @@ The history and the balance come from two requests. When a payment arrives betwe
 
 A contribution and a payout each have one name for `SafeSender`, by the round. The chain is also read before each, so a person whose records are lost does not pay a round again that a block holds. A payment that no block holds yet cannot be seen in that way. For a contribution it then counts for the next round. For a payout it would be paid twice, so the organiser's file matters most.
 
+The builder of a payout refuses any account but the pot's. Paid from another one, the payout would not count, and the organiser would pay the round again. That of a contribution refuses any but the member's.
+
 A payout waits until everybody has paid for the round. What a group does about a member who never pays is for its agreement, and the app only shows it.
 
 ### What the tests cover
 
 | Test | What it holds |
 |---|---|
-| `readme.live.ts` | The README's commands and output against a devnet. After each part, every payment of the organiser's account in its order, and the balances of all |
+| `readme.live.ts` | The README's commands and output against a devnet, also with 35 seconds before each block. After each part, every payment of the organiser's account in its order, and the balances of all |
 | `pot.test.ts` | Each rule above against the chain in memory. One test kills the program at each request and each write of a contribution and a payout, and starts it again |
 
-The tests of `pot.test.ts` were first run against an empty stand-in for `pot.ts`, and each failed.
+The first tests of `pot.test.ts` were run against an empty stand-in for `pot.ts`, and those of the review against the app as it was. Each failed.
+
+### What the review found
+
+| Point | What the new test said before the fix |
+|---|---|
+| `pay-out` with a member's name paid the round from that member's account, and the organiser then paid it again | Planted again as a fault, a test fails |
+| Members could hold different terms and each see `enough` | `agreement is not a function` |
+| Money that left by a mandate or a protected payment had no amount and no receiver | The line was not there |
+| A mandate from before the pot was not shown | The line was not there |
+| What a member paid too much was not in what the account must hold | `mustHold` was 0 and not 50000 |
+
+The README had one pot with rounds of 90 blocks, so that a slow reader saw other lines. It now has a pot with rounds of a month, and a small one with rounds of 40 blocks whose first round stands in one block of commands.
 
 ### Faults planted
 
-20 faults were planted one at a time, and a test failed for each. In a first round the fault "What was paid out is not taken off" passed, and a check was added for it.
+29 faults were planted one at a time, and a test failed for each.
 
 | Fault | Tests | The first of them |
 |---|---|---|
-| A member's payment is counted twice | 5 | each member pays once in each round, and one is paid out |
-| The amount of a contribution is not looked at | 1 | a payment counts once, and one that was made twice is for the next round |
+| A member's payment is counted twice | 6 | each member pays once in each round, and one is paid out |
+| The amount of a contribution is not looked at | 2 | a payment counts once, and one that was made twice is for the next round |
 | Anybody's payment counts for the first who has not paid | 1 | a payment counts once, and one that was made twice is for the next round |
 | A round is paid out although a member has not paid | 2 | each member pays once in each round, and one is paid out |
-| A payout goes to the first member each time | 1 | each member pays once in each round, and one is paid out |
+| A payout goes to the first member each time | 2 | each member pays once in each round, and one is paid out |
 | Each run gives a contribution a new name | 1 | killed at any step and started again, each round is paid in once and out once |
 | Each run gives a payout a new name | 1 | killed at any step and started again, each round is paid in once and out once |
 | The outcome unknown is taken as failed and the payment is sent under a new name | 1 | an answer that is lost is no failure: run again, it is the same payment |
@@ -228,11 +244,20 @@ The tests of `pot.test.ts` were first run against an empty stand-in for `pot.ts`
 | A member is late one block early | 1 | shows who has paid, who has not, and who is late |
 | Payments from before the pot count | 2 | what was paid before the pot was opened does not count |
 | The missing money is not told | 1 | money that the organiser takes is shown, and is no payout |
-| What was paid out is not taken off | 1 | each member pays once in each round, and one is paid out |
+| What was paid out is not taken off | 2 | each member pays once in each round, and one is paid out |
 | A member pays for a round that has not begun | 3 | each member pays once in each round, and one is paid out |
 | The organiser is not stopped when the money is short | 1 | money that the organiser takes is shown, and is no payout |
-| Other money is not shown | 2 | a payment counts once, and one that was made twice is for the next round |
-| A restart does not ask the chain what was paid | 3 | each member pays once in each round, and one is paid out |
+| Other money is not shown | 4 | a payment counts once, and one that was made twice is for the next round |
+| A restart does not ask the chain what was paid | 4 | each member pays once in each round, and one is paid out |
+| Any account can pay out | 1 | only the account that holds the pot pays out, and only a member pays in |
+| Any account can pay a member's contribution | 1 | only the account that holds the pot pays out, and only a member pays in |
+| What a member paid too much is not in what must be held | 2 | a payment counts once, and one that was made twice is for the next round |
+| What is given back is not taken off | 1 | what a member paid too much is still theirs: the account must hold it until it is given back |
+| More than was paid too much counts as given back | 2 | money that the organiser takes is shown, and is no payout |
+| Money that leaves by a mandate has no amount | 1 | money that leaves by a mandate or a protected payment is shown with its amount and who gets it |
+| Money that leaves by a protected payment has no amount | 1 | money that leaves by a mandate or a protected payment is shown with its amount and who gets it |
+| The terms are printed without the order of the members | 1 | what was agreed names the account, the terms and the members in their order, so that two copies can be compared |
+| A mandate from before the pot is not shown | 1 | a mandate that the organiser signed before the pot was opened is shown while it is in effect |
 
 ## Findings about the SDK
 

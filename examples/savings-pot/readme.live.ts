@@ -21,50 +21,47 @@ test('the steps of the README pay each round in once and out once', async (t) =>
     try {
       const run = async (heading: string): Promise<void> => t.diagnostic(`${heading}:\n${await readme.run(heading)}`);
       await run('Set up');
-      const people = ['sam', 'ada', 'bob', 'cy'].map((name) => {
+      /** The address of a person, by the key in their file. */
+      const addressOf = (name: string): string => {
         const store = new Store(join(data, `${name}.db`));
         const { address } = accountOf(store, 'me');
         store.close();
-        return { name, address };
-      });
-      const nameOf = (address: string): string => people.find((one) => one.address === address)?.name ?? 'other';
+        return address;
+      };
+      const people = new Map(['sam', 'ada', 'bob', 'cy'].map((name) => [addressOf(name), name]));
       const baseFee = BigInt((await gateway.getChainParams()).ledger.baseFee);
-      /** Every payment between the people, the oldest first, read from the account of sam and not through the app. */
-      const payments = async (): Promise<string[]> => {
+      /** Every payment of a person's account, the oldest first, read from the chain and not through the app. */
+      const paymentsOf = async (person: string): Promise<string[]> => {
         const found: string[] = [];
-        for await (const { items } of gateway.pages((cursor) => gateway.getAccountHistory(people[0]?.address as string, { limit: 5, ...(cursor === undefined ? {} : { cursor }) }))) {
+        for await (const { items } of gateway.pages((cursor) => gateway.getAccountHistory(addressOf(person), { limit: 5, ...(cursor === undefined ? {} : { cursor }) }))) {
           for (const item of items) {
             const tx = item.type === 'tx' ? await gateway.getTransaction(item.id) : undefined;
-            if (tx?.kind === 'instant_payment') found.push(`${nameOf(tx.signer)} to ${nameOf(tx.fields.to)}: ${tx.fields.amount}`);
+            if (tx?.kind === 'instant_payment') found.push(`${people.get(tx.signer) ?? 'other'} to ${people.get(tx.fields.to) ?? 'other'}: ${tx.fields.amount}`);
           }
         }
         return found.reverse().slice(1); // the first is the faucet's
       };
-      const balances = (): Promise<bigint[]> => Promise.all(people.map(async ({ address }) => BigInt((await gateway.getAccount(address)).balance)));
+      const balanceOf = async (person: string): Promise<bigint> => BigInt((await gateway.getAccount(addressOf(person))).balance);
 
       await run('Agree on the terms');
-      deepEqual(await payments(), []);
+      deepEqual(await paymentsOf('sam'), []);
       deepEqual(readdirSync(data).map((file) => statSync(join(data, file)).mode & 0o777), [0o600, 0o600, 0o600, 0o600]);
 
-      const into = (...names: string[]): string[] => names.map((name) => `${name} to sam: 50000`);
-      const expected = [...into('ada', 'bob', 'cy'), 'sam to ada: 150000'];
-      await run('Round 1');
-      deepEqual(await payments(), expected);
-      const [, ada, bob, cy] = await balances();
-      deepEqual([ada, bob, cy], [1_100_000n - baseFee, 950_000n - baseFee, 950_000n - baseFee]);
+      await run('Pay in and pay out');
+      const expected = ['ada to sam: 50000', 'bob to sam: 50000'];
+      deepEqual(await paymentsOf('sam'), expected);
 
-      expected.push(...into('ada', 'bob', 'cy'), 'sam to bob: 150000');
-      await run('A late member');
-      deepEqual(await payments(), expected);
-
-      expected.push(...into('ada', 'bob', 'cy'), 'sam to other: 1100000', 'other to sam: 1000000', 'sam to cy: 150000');
       await run('What nobody can stop');
+      expected.push('cy to sam: 50000', 'sam to other: 1100000', 'other to sam: 1000000', 'sam to ada: 150000');
+      deepEqual(await paymentsOf('sam'), expected);
+      deepEqual(await Promise.all(['ada', 'bob', 'cy'].map(balanceOf)), [1_100_000n - baseFee, 950_000n - baseFee, 950_000n - baseFee]);
+
+      await run('A late member');
       readme.finish();
-      deepEqual(await payments(), expected);
-      // Each member paid in three times and got it all back once, less the fees.
-      const [sam, ...members] = await balances();
-      deepEqual(members, Array(3).fill(1_000_000n - 3n * baseFee));
-      equal(sam, 900_000n - 4n * baseFee);
+      for (const name of ['kim', 'dan', 'eve']) people.set(addressOf(name), name);
+      deepEqual(await paymentsOf('kim'), ['dan to kim: 50000', 'eve to kim: 50000', 'kim to dan: 100000', 'dan to kim: 50000', 'eve to kim: 50000', 'kim to eve: 100000']);
+      // Each member paid in twice and got it all back once, less the fees.
+      for (const name of ['kim', 'dan', 'eve']) equal(await balanceOf(name), 1_000_000n - 2n * baseFee);
     } finally {
       await readme.close();
     }

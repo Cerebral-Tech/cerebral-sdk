@@ -1,29 +1,35 @@
-import { GatewayClient, SafeSender, buildInstantPayment } from '@cerebral/sdk';
+import { GatewayClient, SafeSender, buildInstantPayment, buildMandateCollect, buildMandateCreate, buildProtectedPayment, type TransactionBuilder } from '@cerebral/sdk';
 import { beforeEach, expect, test } from 'vitest';
 import { makeAccount, type Account } from '../shared/account.ts';
 import { CHAIN_ID, FEE, FakeChain } from '../shared/fake-chain.ts';
 import { MemoryRecords } from '../shared/memory-records.ts';
-import { contribute, describe, payOut, readPot, type Terms } from './pot.ts';
+import { agreement, contribute, describe, payOut, readPot, type Terms } from './pot.ts';
 
 const ROUND = 20;
 let chain: FakeChain;
 let gateway: GatewayClient;
 let stores: Record<string, MemoryRecords>;
 let terms: Terms;
+/** How long a sender waits, in milliseconds: long, so that a busy machine fails no test, and BRIEF where nothing can go through. */
+let patience: number;
+const BRIEF = 40;
 
 const storeOf = (name: string): MemoryRecords => (stores[name] ??= new MemoryRecords());
 const accountFor = (name: string): Account => makeAccount(storeOf(name), 'me');
 /** The sender of a program that has just started. It knows what the person's store holds. */
 const senderOf = (name: string): SafeSender => {
   const { address, signer } = accountFor(name);
-  return new SafeSender({ gateway, chainId: CHAIN_ID, from: address, signer, store: storeOf(name), waitMs: 40, pollMs: 1, settleMs: 1 });
+  return new SafeSender({ gateway, chainId: CHAIN_ID, from: address, signer, store: storeOf(name), waitMs: patience, pollMs: 1, settleMs: 1 });
 };
 const paysIn = (name: string): Promise<string> => contribute(gateway, terms, name, senderOf(name));
 const paysOut = (): Promise<string> => payOut(gateway, terms, senderOf('sam'));
-const pays = async (from: string, to: string, amount: string, what = `${amount} to ${to}`): Promise<void> => {
-  const outcome = await senderOf(from).send(what, (slot) => buildInstantPayment(CHAIN_ID, { ...slot, to: accountFor(to).address, amount }));
-  expect(outcome.toJSON()).toMatchObject({ outcome: 'committed' });
+const sends = async (from: string, what: string, build: TransactionBuilder): Promise<string> => {
+  const outcome = (await senderOf(from).send(what, build)).toJSON() as { outcome: string; txId: string };
+  expect(outcome).toMatchObject({ outcome: 'committed' });
+  return outcome.txId;
 };
+const pays = (from: string, to: string, amount: string, what = `${amount} to ${to}`): Promise<string> =>
+  sends(from, what, (slot) => buildInstantPayment(CHAIN_ID, { ...slot, to: accountFor(to).address, amount }));
 const seen = async (): Promise<string[]> => describe(terms, await readPot(gateway, terms));
 /** What each round has: who paid, and whether it is paid out. */
 const rounds = async (): Promise<Array<[string, boolean]>> => (await readPot(gateway, terms)).rounds.map(({ paid, paidOut }) => [[...paid.keys()].join(' '), paidOut !== undefined]);
@@ -34,6 +40,7 @@ beforeEach(() => {
   chain = new FakeChain();
   gateway = new GatewayClient({ baseUrl: 'http://127.0.0.1:1', chainId: CHAIN_ID, fetch: chain.fetch, readRetries: 0 });
   stores = {};
+  patience = 5_000;
   for (const name of ['sam', 'ada', 'bob', 'cy', 'eve']) chain.balances.set(accountFor(name).address, 1_000_000n);
   terms = {
     chainId: CHAIN_ID, pot: accountFor('sam').address, contribution: '50000', startsAt: chain.height + 1, roundBlocks: ROUND,
@@ -79,9 +86,9 @@ test('a payment counts once, and one that was made twice is for the next round',
   await pays('eve', 'sam', '50000');
   expect(await rounds()).toEqual([['ada', false], ['ada', false], ['', false]]);
   const lines = await seen();
-  expect(lines).toContain('other money: 49999 in, from bob, in block 13');
+  expect(lines).toContain('other money: 49999 in, from bob: for no round, in block 13');
   expect(lines).toContain(`other money: 50000 in, from ${accountFor('eve').address}, in block 14`);
-  expect(lines.at(-1)).toBe("the organiser's account holds 1199999 and must hold 100000: enough");
+  expect(lines.at(-1)).toBe("the organiser's account holds 1199999 and must hold 149999: enough");
 });
 
 test('money that the organiser takes is shown, and is no payout', async () => {
@@ -108,15 +115,79 @@ test('what was paid before the pot was opened does not count', async () => {
 
 test('an answer that is lost is no failure: run again, it is the same payment', async () => {
   chain.auto = false;
+  patience = BRIEF;
   chain.after = (path) => {
     if (path === '/v1/submit_tx') throw new Error('the answer was lost');
   };
   const impatient = async (name: string): Promise<string> => contribute(gateway, terms, name, senderOf(name));
   await expect(impatient('ada')).rejects.toThrow('may still be made (gateway_unreachable). Run the same command again, and pay in no other way.');
   chain.after = () => undefined;
+  patience = 5_000;
   chain.block();
   expect(await paysIn('ada')).toMatch(/nothing to pay before/);
   expect(chain.nonce(accountFor('ada').address)).toBe(1);
+});
+
+test('only the account that holds the pot pays out, and only a member pays in', async () => {
+  await expect(contribute(gateway, terms, 'sam', senderOf('sam'))).rejects.toThrow('sam is no member');
+  await expect(contribute(gateway, terms, 'ada', senderOf('bob'))).rejects.toThrow('not the account of ada');
+  for (const name of ['ada', 'bob', 'cy']) await paysIn(name);
+  await expect(payOut(gateway, terms, senderOf('bob'))).rejects.toThrow('Only the organiser');
+  expect(['sam', 'bob'].map((name) => chain.nonce(accountFor(name).address))).toEqual([0, 1]);
+  expect(await paysOut()).toMatch(/paid out to ada/);
+});
+
+test('what a member paid too much is still theirs: the account must hold it until it is given back', async () => {
+  for (const round of [1, 2, 3]) {
+    if (round > 1) goTo(round);
+    for (const name of ['ada', 'bob', 'cy']) await paysIn(name);
+    await paysOut();
+  }
+  await pays('ada', 'sam', '50000');
+  expect(await readPot(gateway, terms)).toMatchObject({ mustHold: 50_000n, other: [{ what: '50000 in, from ada: for no round' }] });
+  await pays('sam', 'ada', '50000');
+  expect(await readPot(gateway, terms)).toMatchObject({ mustHold: 0n, other: [{}, { what: '50000 out, to ada: given back' }] });
+  await pays('sam', 'ada', '50000', 'once more');
+  expect(await readPot(gateway, terms)).toMatchObject({ mustHold: 0n, other: [{}, {}, { what: '50000 out, to ada' }] });
+});
+
+test('one payment for two rounds is for no round, and is shown', async () => {
+  await pays('ada', 'sam', '100000');
+  expect(await rounds()).toEqual([['', false], ['', false], ['', false]]);
+  expect(await seen()).toContain('other money: 100000 in, from ada: for no round, in block 11');
+});
+
+test('money that leaves by a mandate or a protected payment is shown with its amount and who gets it', async () => {
+  const { address: eve } = accountFor('eve');
+  for (const name of ['ada', 'bob', 'cy']) await paysIn(name);
+  const mandateId = await sends('sam', 'mandate', (slot) => buildMandateCreate(CHAIN_ID, { ...slot, payee: eve, capPerPeriod: '900000', periodBlocks: 10, termBlocks: 1_000 }));
+  await sends('eve', 'collect', (slot) => buildMandateCollect(CHAIN_ID, { ...slot, mandateId, amount: '900000' }));
+  await sends('sam', 'protected', (slot) => buildProtectedPayment(CHAIN_ID, { ...slot, to: accountFor('bob').address, amount: '70000', windowBlocks: 5 }));
+  const lines = await seen();
+  expect(lines).toContain(`other money: a mandate that lets ${eve} collect, in block 14`);
+  expect(lines).toContain(`other money: 900000 out, to ${eve}, by a mandate, in block 15`);
+  expect(lines).toContain('other money: 70000 out, to bob, as a protected payment, in block 16');
+  expect(lines.at(-1)).toMatch(/must hold 150000: enough|SHORT BY/);
+});
+
+test('a mandate that the organiser signed before the pot was opened is shown while it is in effect', async () => {
+  const { address: eve } = accountFor('eve');
+  await sends('sam', 'mandate', (slot) => buildMandateCreate(CHAIN_ID, { ...slot, payee: eve, capPerPeriod: '900000', periodBlocks: 10, termBlocks: 30 }));
+  terms = { ...terms, startsAt: chain.height + 1 };
+  const warning = `WARNING: ${eve} may collect up to 900000 from this account every 10 blocks, until block 41`;
+  expect(await seen()).toContain(warning);
+  chain.block(40);
+  expect(await seen()).not.toContain(warning);
+});
+
+test('what was agreed names the account, the terms and the members in their order, so that two copies can be compared', () => {
+  const lines = agreement(terms);
+  expect(lines).toEqual([
+    `the pot is the account ${terms.pot}`,
+    '50000 from each member in each round, 3 rounds of 20 blocks from block 11',
+    ...['ada', 'bob', 'cy'].map((name, i) => `round ${i + 1} is for ${name}, ${accountFor(name).address}`),
+  ]);
+  expect(agreement({ ...terms, members: [...terms.members].reverse() })).not.toEqual(lines);
 });
 
 test('who lost their records, and not their key, does not pay a round again', async () => {
@@ -145,7 +216,9 @@ test('killed at any step and started again, each round is paid in once and out o
       setItem(item, value);
       count(true);
     };
+    patience = BRIEF;
     await run().catch(() => undefined);
+    patience = 5_000;
     chain.before = chain.after = () => undefined;
     store.setItem = setItem;
     return step < dies;
