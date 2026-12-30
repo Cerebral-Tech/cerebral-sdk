@@ -201,7 +201,20 @@ Two lies cost money. One is a payment reported that was not made, so a merchant 
 
 Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `CerebralErrorDetails` and `MeasuredSource` gain members. `CerebralClient.getAccount` also reads a balance that is a decimal string, which it refused before.
 
-@@FAULTS@@
+## Faults planted
+
+After the second review the code was tried with 54 faults, one at a time, and the tests catch each.
+
+| Group | Faults |
+|---|---|
+| What the reviews found, which the random runs alone must find | Senders wait by store object with no second look. The node is not asked whether the nonce is used. `insufficient_balance` counts as final. Two names share a transaction. A replacement is told as committed. `replace` throws once a payment is out |
+| R1 and R2 | No lock of the browser, or a page without the right to one fails. A copy is sent before it is noted, or is stored as sent at once. What was written is not read back. The copy that is wanted is not the one sent |
+| R4 and R5 | No look back, or at the last attempt alone, or stopped by one never sent. The proof is read once. The chain is not checked. A failed lookup, or any 404, counts as not found. The content is not checked. A payment never sent displaces another |
+| R6 to R8 | A refused copy goes on being sent, or refuses the payment. A used nonce is taken again. The floor is not kept. A broken record reads as empty. Damaged bytes are sent. `forget` takes an open payment. A replacement drops the first copy. The older record of a name is changed |
+| R9 to R11 | A fault after sending throws. A builder that fails stops an open payment. A name is taken for another payment. No random reference. The ids of other names are not looked for, or not where the record is written, or not for a replacement. A payment is signed again with another reference. The signature of the signer is not checked |
+| Stream and pace | Parents are not compared. No second read once the stream is open. A block is given twice. Events of another height or order are taken. A count has no bound. A block that is whole is read as well. A follower takes all it can, does not give way, stands still, or counts for one client alone. A hash is taken with no height |
+
+Three passed at first and got a test: a replacement that is the transaction of another name, a block given twice, and a count with no bound. Two of the first group were at first found by luck alone. The runs now begin in the states that lead to them, and over eight rounds found both within nine runs each time.
 
 ## Risks
 

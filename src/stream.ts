@@ -297,10 +297,7 @@ async function* blocksOf(events: AsyncIterable<Gateway.StreamEvent>): AsyncGener
   let open: { block: ChainBlock; txs: number; transitions: number } | undefined;
   for await (const event of events) {
     if (event.type === 'block') {
-      if (open !== undefined) {
-        yield { height: open.block.height }; // the next one began before it was whole
-        open = undefined;
-      }
+      open = undefined; // one that is not whole by now is read with this one
       const { height, hash, parent, txCount, transitionCount } = event;
       if (parent === undefined || txCount + transitionCount > MAX_BLOCK_EVENTS) {
         yield { height };

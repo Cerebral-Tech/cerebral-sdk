@@ -172,6 +172,13 @@ describe('what following costs', () => {
     }
   });
 
+  it('passes over a block that a stream gives twice, and reads one that names more events than it waits for', async () => {
+    const twice = chain(7, [() => streamed([later(() => withParent(8) + withParent(8) + withParent(9))], true)]);
+    expect(heights(await follow(twice.gateway, 2, { after: 7 }))).toEqual([8, 9]);
+    const endless = chain(7, [() => streamed([later(() => withParent(8).replace('"tx_count":2', '"tx_count":9000000'))], true)]);
+    expect(heights(await follow(endless.gateway, 1, { after: 7 }))).toEqual([8]);
+  });
+
   it('takes at most half of what one address may ask, and less while others ask', async () => {
     const at: number[] = [];
     const { fetch } = gatewayFetch(({ url }) => {
