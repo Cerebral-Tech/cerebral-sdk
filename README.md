@@ -533,7 +533,7 @@ for (const name of await sender.unfinished()) {
   second one, however often it is called. Take an order number, and store it
   before you pay.
 - `send` fails with an error only while nothing new has been sent. After that it
-  always gives an outcome. Five errors do not tell what became of a payment that was
+  always gives an outcome. Six errors do not tell what became of a payment that was
   sent before, and say so. Never take one for a failed payment:
   - `name_in_use`: the name stands for another payment. `resume` tells what became of
     that one.
@@ -542,6 +542,8 @@ for (const name of await sender.unfinished()) {
     in the same way until it does. Try again later, and see the browser tabs below.
   - `store_unreadable` and `store_lost`: the record is damaged, or it is gone or old.
     Every call fails until you [recover the store](#when-the-store-is-lost).
+  - `name_lost`: the store was recovered, and what became of this name was lost. Read
+    the history of the account before you `forget` it.
 - The reason `time_up` in an unknown outcome means that the call ran out of `waitMs`
   before it had learned more, and `aborted` that your `signal` ended it. `resume` in
   both cases.
@@ -592,9 +594,12 @@ That no payment is made twice rests on three things which the SDK cannot check:
   `localStorage`: they wait for each other by `navigator.locks`, and tell each other
   what was written last through the browser's `indexedDB`, since a tab can read an old
   `localStorage` even when its turn has come. Two tabs of Chromium 145 were tested, and
-  no other browser. There the locks kept 900 orders from being paid twice. The old
-  read is rare: it cost a count in the store 2 and 10 of 50,000 steps in two runs, and
-  none with the number in the database. Where a browser refuses either, as on a page in a sandbox,
+  no other browser. Of 900 orders each was paid once there, and without the locks 21
+  of 90 were paid twice. The old read is rare, and no order met one. It was counted
+  apart from any payment: in two runs of 50,000 steps a count in the store lost 2 and
+  10 without the number in the database, and none with it. In the first of the runs
+  with it an old read came up 3 times and was caught. In the second none came up.
+  Where a browser refuses either, as on a page in a sandbox,
   or has locks and no database, the call fails with `lock_refused`. With
   `withoutLocks` you see to it yourself that one tab pays. A browser that has no
   `navigator.locks` at all gives no error, and there, as for two programs over one
@@ -603,42 +608,66 @@ That no payment is made twice rests on three things which the SDK cannot check:
 #### When the store is lost
 
 A store that was cleared, that lost its last writes or that is damaged no longer says
-what was sent. A lost payment may wait in a node and still commit. So the sender
-refuses every call with `store_lost` or `store_unreadable`, and goes on only when you
-tell it to:
+what was sent. A lost payment may wait in a node and still commit. The sender can
+tell in two cases only:
+
+- The record does not read: every call fails with `store_unreadable`.
+- The browser's database outlived the record: every call fails with `store_lost`.
+
+In every other case the account looks like one that has never paid, and **the sender
+pays without a warning**. "Clear site data", and a browser that makes room, remove
+`localStorage` and the database together. Node and React Native have no such database.
+So an app that knows or suspects that its store was cleared calls `recover` before it
+sends anything, for example when it holds no order of an account whose nonce
+(`getAccount`) is above 0.
 
 ```typescript
-import { buildInstantPayment } from '@cerebral/sdk';
+import { buildInstantPayment, CerebralError } from '@cerebral/sdk';
 
-const { settledBelow, known } = await sender.recover({
-  // A small payment to another account of your own, never one that somebody is owed.
-  settle: (slot) => buildInstantPayment(chainId, { ...slot, to: ownOtherAddress, amount: '1' }),
+const { settledBelow, lost } = await sender.recover().catch(async (error: unknown) => {
+  // Without settle it spends nothing. Where payments are needed it fails as not_settled and says how many.
+  if (!CerebralError.is(error) || error.details?.unsettled === undefined) throw error;
+  await askToSpend(error.details.unsettled);
+  return sender.recover({
+    // A small payment to another account of your own, never one that somebody is owed.
+    settle: (slot) => buildInstantPayment(chainId, { ...slot, to: ownOtherAddress, amount: '1' }),
+  });
 });
-console.log('every lost payment is decided, below nonce', settledBelow, 'and these are still known', known);
+console.log('every lost payment is decided, below nonce', settledBelow, 'and of these the record still told', lost);
 ```
 
-1. Pay none of the lost orders again yet, in this way or any other. The history shows
-   what has committed, and not what still may. No amount of waiting settles that.
+1. Send nothing yet. **Stop whatever sends by itself**, above all a start-up routine
+   that calls `send` for each order without an outcome. The sender refuses the names
+   that the old record still told of (`lost`). It cannot refuse a name that is in no
+   record, and such an order may be paid already. The history does not help yet: it
+   shows what has committed, and not what still may.
 2. Call `recover`. A lost copy can commit only while its nonce is unused, so this uses
    up every nonce at which one may have left. At each, either the lost payment commits
    or that of `settle`. In a browser its database knows how many there are, often
-   none. Elsewhere it takes 16, one for each nonce that a node may hold ahead. Each
-   needs a signature, a fee and a block. If it fails as `not_settled`, call it again.
-3. `resume` each name in `known`, which the record still told of.
-4. For every other order since the last one you know of, read `getAccountHistory` of
-   the account, with `pages`, from the same gateway. An order that is there is paid.
-   One that is not can never be paid by a lost copy any more. Tell them apart by
-   receiver, amount and the `reference` you gave. Where two orders are alike and had
-   none, count them.
-5. Now pay what is missing, under its old name if you like.
+   none. Elsewhere it takes 16, one for each nonce that a node may hold ahead, also
+   for an account that has never paid. Each needs a signature, a fee and a block. If
+   it fails as `not_settled` or is ended, call it again: it goes on to the same nonce,
+   and until then every other call fails with `store_lost`.
+3. Read `getAccountHistory` of the account, with `pages`, from the same gateway, back
+   to the last order you are sure of. Do so for **every** order since then, those in
+   `lost` too. An order that is there is paid. One that is not can never be paid by a
+   lost copy any more. Tell them apart by receiver, amount and the `reference` you
+   gave. Where two orders are alike and had none, count them. A name proves nothing:
+   an order that was refused, forgotten and corrected may be there with another amount.
+4. Look for mandates and protected payments in the same way. A lost one may be the
+   copy that committed, and it is then in force: the payee can debit you, or the amount
+   is held. Cancel or reverse the ones you do not want.
+5. `forget` each name in `lost` once you know what became of its order. Until then
+   `send`, `resume` and `replace` refuse it as `name_lost`.
+6. Now pay what is missing, under its old name if you like, and start your routine again.
 
 `recover` fails as `nothing_lost` for a record that reads and is the last one, and
-never touches it. A damaged record is kept aside under a name with `:lost:`. The same
+never touches it. That holds for a new record too, so call it before the first payment
+after a clear: later it can no longer tell that something was lost. A damaged record is kept aside under a name with `:lost:`. The same
 `store_lost` comes when a second tab uses a store of its own, such as
 `sessionStorage`: give it the store that the first one has, and recover nothing.
-Outside a browser nothing tells the sender that a store was cleared. If you know that
-it was, call `recover` before you pay. `RecoverOptions` and `RecoveredStore` are its
-types.
+A call that still runs when the record goes sends nothing more, and only looks.
+`RecoverOptions` and `RecoveredStore` are the types of `recover`.
 
 Bytes that another program signed and keeps go through
 `gateway.submitTransaction(raw)`, whose `SubmitAnswer` speaks of that one copy
