@@ -747,8 +747,16 @@ Without `settle` it says how many, and changes nothing.
 
 - `restored` is a text of your own for this one time that the store was put back. Note
   it before you begin, and send nothing while the note stands. Pass the same text until
-  `confirmHistoryRead` has ended, also after a restart: the recovery then goes on and
-  does not begin again. Then remove the note. Take a new text the next time.
+  `confirmHistoryRead` has ended, also after a restart of the program: the recovery then
+  goes on and does not begin again. Then remove the note.
+- **Take a new text after every restore, also when a note still stands.** A note that
+  came back with the copy belongs to an earlier restore. With its text, `recover` can
+  give the old answer and settle nothing, and an order can then be paid twice. Keep the
+  note where a restore does not bring it back, if you can.
+- Stop every program and close every tab that pays from the account before you begin,
+  and start them again afterwards. After a virtual machine was set back, restart the
+  program too: calls that were in its memory go on, and can send before you have said
+  anything.
 - Never write it into your start-up routine as a fixed text. Each start would make the
   payments again.
 - `recovery_begun` means that the record holds a recovery that began without this text,
@@ -761,7 +769,8 @@ Without `settle` it says how many, and changes nothing.
 safe. When a second phone is set up from the backup of the first and both stay in use,
 each has a record that lacks what the other sends, from then on. Each can pay an order
 that the other has paid, also right after a recovery. Use one of them: stop the first for
-good, and then recover on the second. Or give each an account of its own.
+good, and then call `recover` with `restored` on the second. Or give each an account of
+its own.
 
 Bytes that another program signed and keeps go through
 `gateway.submitTransaction(raw)`, whose `SubmitAnswer` speaks of that one copy

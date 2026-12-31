@@ -156,8 +156,9 @@ export interface RecoverOptions extends CallOptions {
    * Declare that the store was put back from an old copy, such as a backup, so that later payments are missing from a
    * record that reads well. It is then recovered like a lost one. The text stands for this one time that it was put back,
    * for example `restored on 31 December, 14:05`: note it, pass the same one until you have called
-   * {@link SafeSender.confirmHistoryRead}, and a new one the next time. For a record that is not old it costs some 16
-   * payments and nothing else.
+   * {@link SafeSender.confirmHistoryRead}. Take a new one after every restore, also when a note still stands: one that
+   * came back with the copy can make this settle nothing. For a record that is not old it costs some 16 payments and
+   * nothing else.
    */
   restored?: string;
 }
