@@ -6,11 +6,13 @@
 import ts from 'typescript';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { buildInstantPayment, buildMandateCreate } from './build.js';
+import { buildInstantPayment, buildMandateCreate, buildNameRegister } from './build.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
+import { DomainTag } from './types.js';
 import { bytesToHex, hexToBytes } from './codec.js';
 import { SUBMIT_REASONS } from './gateway.generated.js';
 import { GatewayClient, type GatewayFetch } from './gateway.js';
+import { HANDLE_RULE, nameFromHex } from './names.js';
 import { revisions, type Last } from './tabs.js';
 import { answer, CHAIN, FakeNetwork, refusal, wallet, type Way } from './gateway-helpers.js';
 import { SafeSender, type SafeSenderOptions, type SendOutcome, type TransactionBuilder } from './send.js';
@@ -1685,6 +1687,73 @@ describe('a restart or a fault at each step', () => {
   });
 });
 
+describe('a registration of a name', () => {
+  const take = (name: string): TransactionBuilder => (slot) => buildNameRegister(CHAIN, { ...slot, name, shown: HANDLE_RULE });
+  /** Have another account's registration of `name` wait at the node, before anything of ours. */
+  async function rival(network: FakeNetwork, name: string): Promise<void> {
+    const eve = wallet(0xee);
+    const tx = take(name)({ from: eve.address, nonce: 0 });
+    const { signature } = await eve.sign({ domain: DomainTag.Transaction, bytes: bytesToHex(encodeTransaction(tx)) });
+    network.submit(bytesToHex(encodeSignedTx({ tx, signature })));
+  }
+
+  it('goes through as a payment does, once', async () => {
+    const { network, sender, start } = setup();
+    commitAtOnce(network);
+    const outcome = read(await sender.send('my handle', take('corner-shop')));
+    expect(outcome).toMatchObject({ is: 'committed', nonce: 0 });
+    expect(read(await start().send('my handle', take('corner-shop'))).is).toBe('committed');
+    expect((await failure(start().send('my handle', take('other-shop')))).details?.reason).toBe('name_in_use');
+    expect(network.names.size).toBe(1);
+  });
+
+  it('that loses the race is refused, costs nothing, and leaves its nonce to what comes next', async () => {
+    const { network, sender, start } = setup({ waitMs: 200 });
+    await rival(network, 'corner-shop');
+    // Both wait. The block takes the other one, and the node drops ours.
+    expect(read(await sender.send('my handle', take('corner-shop')))).toMatchObject({ is: 'unknown', waits: true });
+    const before = network.balance(payer.address);
+    network.commit();
+    expect(read(await start().resume('my handle'))).toMatchObject({ is: 'refused', reason: 'name_taken', nonce: 0 });
+    expect(network.balance(payer.address)).toBe(before);
+    expect(network.nonce(payer.address)).toBe(0);
+    commitAtOnce(network);
+    expect(read(await start().send('order 1', pay(5)))).toMatchObject({ is: 'committed', nonce: 0 });
+  });
+
+  it('is tried again with another handle, and an account never gets two', async () => {
+    const { network, sender, start } = setup({ waitMs: 200 });
+    await rival(network, 'corner-shop');
+    network.commit();
+    expect(read(await sender.send('my handle', take('corner-shop')))).toMatchObject({ is: 'refused', reason: 'name_taken' });
+    expect(read(await start().send('my handle', take('corner-shop'))).is).toBe('refused'); // the same again is no second try
+    await start().forget('my handle');
+    commitAtOnce(network);
+    expect(read(await start().send('my handle', take('corner-shop-2'))).is).toBe('committed');
+    expect(read(await start().send('a second one', take('corner-shop-3')))).toMatchObject({ is: 'refused', reason: 'account_has_name' });
+    expect([...network.names.values()].filter((account) => account === payer.address)).toHaveLength(1);
+  });
+
+  it('whose answer was lost is found, and is no lost race', async () => {
+    const { network, sender } = setup();
+    network.submitWay = () => 'lost_after';
+    network.after = ({ url }) => {
+      if (url.endsWith('/submit_tx')) network.commit();
+    };
+    expect(read(await sender.send('my handle', take('corner-shop'))).is).toBe('committed');
+  });
+
+  it('is told by its name when it was made in place of a payment', async () => {
+    const { network, sender, start } = setup();
+    network.submitWay = () => 'lost_before';
+    await sender.send('order 1', pay(5));
+    network.submitWay = () => 'pass';
+    commitAtOnce(network);
+    const outcome = read(await start().replace('order 1', take('corner-shop')));
+    expect([outcome.is, outcome.paid.type, nameFromHex(outcome.paid.name)]).toEqual(['replaced', 'NameRegister', 'corner-shop']);
+  });
+});
+
 /** A payment of nothing, which the builders refuse and every node does. */
 const nothing: TransactionBuilder = ({ from, nonce }) => ({
   ...buildInstantPayment(CHAIN, { from, nonce, to: shop, amount: '1' }), body: { type: 'InstantPayment', to: shop, amount: 0n, reference: '00'.repeat(32) },
@@ -1696,7 +1765,7 @@ describe('a refusal', () => {
     expect([verdictOf('later_reason'), verdictOf('toString')]).toEqual(['state', 'state']);
   });
 
-  it('R6: is final for the reasons of the bytes and the genesis file alone', async () => {
+  it('R6: is final for the reasons of the bytes, the genesis file and the names, which never change', async () => {
     for (const reason of [...SUBMIT_REASONS, 'later_reason']) {
       const { network, sender } = setup({ waitMs: 15, settleMs: 1000 });
       network.instead = ({ url }) => (url.endsWith('/submit_tx') ? refusal(400, reason) : undefined);
@@ -1706,8 +1775,8 @@ describe('a refusal', () => {
     }
     // Each that is final is one that no later state of a node can change.
     expect(Object.entries(VERDICTS).filter(([, verdict]) => verdict === 'final').map(([reason]) => reason).sort()).toEqual([
-      'arbiter_is_party', 'bad_commitment', 'bad_tx_encoding', 'fee_account_is_party', 'fee_account_signer', 'kind_not_enabled',
-      'not_arbiter', 'not_attestation_issuer', 'period_out_of_range', 'self_mandate', 'self_payment', 'term_out_of_range',
+      'account_has_name', 'arbiter_is_party', 'bad_commitment', 'bad_name', 'bad_tx_encoding', 'fee_account_is_party', 'fee_account_signer', 'kind_not_enabled',
+      'name_like_number', 'name_starts_with_digit', 'name_taken', 'name_without_letter', 'not_arbiter', 'not_attestation_issuer', 'period_out_of_range', 'self_mandate', 'self_payment', 'term_out_of_range',
       'unknown_kind', 'window_out_of_range', 'zero_amount',
     ]);
   });

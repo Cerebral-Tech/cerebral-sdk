@@ -98,6 +98,8 @@ const consensus = vectorFile('consensus.json');
 const state = vectorFile('state.json');
 const genesis = vectorFile('genesis.json');
 const signatures = vectorFile('signatures.json');
+const names = vectorFile('names.json');
+const identity = vectorFile('identity.json');
 const transactionsP256 = vectorFile('transactions_p256.json');
 const signaturesP256 = vectorFile('signatures_p256.json');
 
@@ -153,7 +155,7 @@ function refusal(fn: () => unknown): CerebralError['details'] {
 
 const refusalReason = (fn: () => unknown): string | undefined => refusal(fn)?.reason;
 
-const signedVectors = transactions.vectors.filter((v) => v.type === 'SignedTx');
+const signedVectors = [transactions, names, identity].flatMap(({ vectors }) => vectors).filter((v) => v.type === 'SignedTx');
 const refusedVectors = transactions.vectors.filter((v) => v.type === 'RefusedTx');
 
 /** The rules the node checks a refusal vector under (crates/cerebral-cli/tests/golden_vectors.rs). */
@@ -162,6 +164,8 @@ const TEN_KINDS: PayloadRules = {
   chainId: transactions.chain_id,
   enabledKinds: [0x01, 0x02, 0x10, 0x11, 0x12, 0x13, 0x14, 0x20, 0x21, 0x22],
 };
+/** With the kinds that a network may add: an attestation and a name. */
+const ALL_KINDS: PayloadRules = { ...TEN_KINDS, enabledKinds: [...(TEN_KINDS.enabledKinds ?? []), 0x30, 0x40] };
 const TEN_KIND_VECTORS = new Set(['tx_refused_kind_swapped', 'tx_refused_trailing_byte', 'tx_refused_truncated']);
 
 describe('vendored golden vectors', () => {
@@ -188,10 +192,11 @@ describe('vendored golden vectors', () => {
   });
 
   it('carry the format this reader understands', () => {
-    for (const file of [transactions, consensus, state, genesis, signatures, transactionsP256, signaturesP256]) {
+    for (const file of [names, identity, transactions, consensus, state, genesis, signatures, transactionsP256, signaturesP256]) {
       expect(file.format).toBe('cerebral-golden-vectors/1');
     }
-    expect(signedVectors.length).toBe(12);
+    expect(signedVectors.length).toBe(16);
+    expect([names.chain_id, identity.chain_id]).toEqual([transactions.chain_id, transactions.chain_id]);
     expect(refusedVectors.length).toBe(15);
     expect(signatures.chain_id).toBe(transactions.chain_id);
     expect(signatures.vectors.length).toBe(8);
@@ -227,7 +232,7 @@ describe('golden vectors: signed transactions', () => {
 
   it.each(signedVectors.map((v) => [v.name, v] as const))('%s decodes to its fields and re-encodes', (_, v) => {
     const bytes = bytesOf(v);
-    const decoded = decodeSignedTx(bytes, TEN_KINDS);
+    const decoded = decodeSignedTx(bytes, ALL_KINDS);
     expect(decoded.tx).toEqual(transactionFromFields(v['fields'] as Record<string, unknown>));
     expect(decoded.signature).toBe(v['signature_hex']);
     expect(encodeSignedTx(decoded)).toEqual(bytes);
@@ -731,6 +736,6 @@ describe('golden vectors: none left out', () => {
       .flatMap((file) => vectorFile(file).vectors.map((v) => v.name))
       .filter((name) => /^(tx|block)_/.test(name));
     expect(names.filter((name) => !READ.has(name))).toEqual([]);
-    expect(names).toHaveLength(48);
+    expect(names).toHaveLength(52);
   });
 });

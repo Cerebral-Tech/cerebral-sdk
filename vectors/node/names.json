@@ -1,0 +1,277 @@
+{
+  "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+  "description": "The names of queue row X6: registrations, the rows that read a name alone, and the state root with table 5 filled. Accounts outside a transaction's fields are encoded: the scheme byte, then the key",
+  "format": "cerebral-golden-vectors/1",
+  "group": "names",
+  "vectors": [
+    {
+      "bytes_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3514000884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b05000000000000007468616e64692d7370617a61000000000000000000000000000000000000000000c9147c5954c647e55a2e456ad39cfcd04e4e890120ccf51f44f76a5b780a54a6507777cd84f7fb754552300651f0e3fd36f9c5298f64ad3799ccf23c9e756b01",
+      "description": "Kind 0x40: the signer takes the name thandi-spaza, its characters and then zero bytes to fill 32",
+      "fields": {
+        "body": {
+          "name": "7468616e64692d7370617a610000000000000000000000000000000000000000"
+        },
+        "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+        "kind": 64,
+        "nonce": "5",
+        "signer": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+        "version": 2
+      },
+      "length": 173,
+      "name": "tx_name_register",
+      "signature_hex": "c9147c5954c647e55a2e456ad39cfcd04e4e890120ccf51f44f76a5b780a54a6507777cd84f7fb754552300651f0e3fd36f9c5298f64ad3799ccf23c9e756b01",
+      "signing_seed": "2121212121212121212121212121212121212121212121212121212121212121",
+      "tx_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3514000884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b05000000000000007468616e64692d7370617a610000000000000000000000000000000000000000",
+      "tx_id": "f4e6af4c214aaf2069b51cbde2bcc4100e9d3248ee11e010c7efd46235d0cbff",
+      "type": "SignedTx"
+    },
+    {
+      "bytes_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3514000884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b06000000000000007468652d6c6f6e676573742d6e616d652d616e2d6163636f756e742d746f6f6b0094d317deb7122884187fd370e2711ee7879989b1fd71d6d5a3dd60c966ed46d874771dbcdd1a2b7ea42f3f7b623d2d470f9c89668f503c456e113cacca32110a",
+      "description": "Kind 0x40 with a name of 32 characters, which no zero byte follows",
+      "fields": {
+        "body": {
+          "name": "7468652d6c6f6e676573742d6e616d652d616e2d6163636f756e742d746f6f6b"
+        },
+        "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+        "kind": 64,
+        "nonce": "6",
+        "signer": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+        "version": 2
+      },
+      "length": 173,
+      "name": "tx_name_register_longest",
+      "signature_hex": "94d317deb7122884187fd370e2711ee7879989b1fd71d6d5a3dd60c966ed46d874771dbcdd1a2b7ea42f3f7b623d2d470f9c89668f503c456e113cacca32110a",
+      "signing_seed": "2121212121212121212121212121212121212121212121212121212121212121",
+      "tx_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3514000884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b06000000000000007468652d6c6f6e676573742d6e616d652d616e2d6163636f756e742d746f6f6b",
+      "tx_id": "c49caa9c3c8fd0ce137bc3e2337328a38242cf3ae9bd2aee89e8b16274ea7673",
+      "type": "SignedTx"
+    },
+    {
+      "description": "Rows NR1 to NR4 of ADR-011: for each text the 32 bytes of a transaction, and either the reason a node refuses them with or the reading form of the name, by which row NR6 compares names: no hyphens, 0 as o and 1 as l",
+      "name": "name_rules",
+      "names": [
+        {
+          "name_hex": "6100000000000000000000000000000000000000000000000000000000000000",
+          "reading": "a",
+          "reason": null,
+          "text": "a"
+        },
+        {
+          "name_hex": "7468616e64692d7370617a610000000000000000000000000000000000000000",
+          "reading": "thandispaza",
+          "reason": null,
+          "text": "thandi-spaza"
+        },
+        {
+          "name_hex": "7061792d70613100000000000000000000000000000000000000000000000000",
+          "reading": "paypal",
+          "reason": null,
+          "text": "pay-pa1"
+        },
+        {
+          "name_hex": "6730306731650000000000000000000000000000000000000000000000000000",
+          "reading": "google",
+          "reason": null,
+          "text": "g00g1e"
+        },
+        {
+          "name_hex": "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a",
+          "reading": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+          "reason": null,
+          "text": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+        },
+        {
+          "name_hex": "7432323232000000000000000000000000000000000000000000000000000000",
+          "reading": "t2222",
+          "reason": null,
+          "text": "t2222"
+        },
+        {
+          "name_hex": "73686f702d323032360000000000000000000000000000000000000000000000",
+          "reading": "shop2o26",
+          "reason": null,
+          "text": "shop-2026"
+        },
+        {
+          "name_hex": "636166652d616262610000000000000000000000000000000000000000000000",
+          "reading": "cafeabba",
+          "reason": null,
+          "text": "cafe-abba"
+        },
+        {
+          "name_hex": "6465616462656566000000000000000000000000000000000000000000000000",
+          "reading": "deadbeef",
+          "reason": null,
+          "text": "deadbeef"
+        },
+        {
+          "name_hex": "6465616438656500000000000000000000000000000000000000000000000000",
+          "reading": "dead8ee",
+          "reason": null,
+          "text": "dead8ee"
+        },
+        {
+          "name_hex": "6465616438656567000000000000000000000000000000000000000000000000",
+          "reading": "dead8eeg",
+          "reason": null,
+          "text": "dead8eeg"
+        },
+        {
+          "name_hex": "6f6c642d63616665000000000000000000000000000000000000000000000000",
+          "reading": "oldcafe",
+          "reason": null,
+          "text": "old-cafe"
+        },
+        {
+          "name_hex": "6f6c61662d323032360000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_like_number",
+          "text": "olaf-2026"
+        },
+        {
+          "name_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "bad_name",
+          "text": ""
+        },
+        {
+          "name_hex": "2d00000000000000000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "bad_name",
+          "text": "-"
+        },
+        {
+          "name_hex": "2d61000000000000000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "bad_name",
+          "text": "-a"
+        },
+        {
+          "name_hex": "612d000000000000000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "bad_name",
+          "text": "a-"
+        },
+        {
+          "name_hex": "612d2d6200000000000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "bad_name",
+          "text": "a--b"
+        },
+        {
+          "name_hex": "5468616e64690000000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "bad_name",
+          "text": "Thandi"
+        },
+        {
+          "name_hex": "7468616e64695f6d000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "bad_name",
+          "text": "thandi_m"
+        },
+        {
+          "name_hex": "7468c3a46e646900000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "bad_name",
+          "text": "thändi"
+        },
+        {
+          "name_hex": "3700000000000000000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_without_letter",
+          "text": "7"
+        },
+        {
+          "name_hex": "312d320000000000000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_without_letter",
+          "text": "1-2"
+        },
+        {
+          "name_hex": "356b000000000000000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_starts_with_digit",
+          "text": "5k"
+        },
+        {
+          "name_hex": "3078376600000000000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_starts_with_digit",
+          "text": "0x7f"
+        },
+        {
+          "name_hex": "7432323232320000000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_like_number",
+          "text": "t22222"
+        },
+        {
+          "name_hex": "742d32322d323232000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_like_number",
+          "text": "t-22-222"
+        },
+        {
+          "name_hex": "6465616438656566000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_like_number",
+          "text": "dead8eef"
+        },
+        {
+          "name_hex": "646561642d386565660000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_like_number",
+          "text": "dead-8eef"
+        },
+        {
+          "name_hex": "6f6f656134613663363300000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_like_number",
+          "text": "ooea4a6c63"
+        },
+        {
+          "name_hex": "6f6c616231326364333400000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_like_number",
+          "text": "olab12cd34"
+        },
+        {
+          "name_hex": "6f312d61622d3132000000000000000000000000000000000000000000000000",
+          "reading": null,
+          "reason": "name_like_number",
+          "text": "o1-ab-12"
+        }
+      ]
+    },
+    {
+      "accounts": [
+        {
+          "balance": "999000",
+          "id": "00884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+          "nonce": "0"
+        },
+        {
+          "balance": "1000",
+          "id": "00a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+          "nonce": "0"
+        }
+      ],
+      "description": "State root of a ledger with two accounts at nonce 0 and two names, the other three tables empty. Table 5 holds the 32 bytes of each name and then its account, in ascending order of the name",
+      "name": "state_root_names",
+      "names": [
+        {
+          "account": "00a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+          "name": "corner-shop",
+          "name_hex": "636f726e65722d73686f70000000000000000000000000000000000000000000"
+        },
+        {
+          "account": "00884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+          "name": "thandi-spaza",
+          "name_hex": "7468616e64692d7370617a610000000000000000000000000000000000000000"
+        }
+      ],
+      "state_root": "511f86709cf7014244abe8093ab1e55522b7935c7ec19efaf89bfa85845f50e2"
+    }
+  ]
+}

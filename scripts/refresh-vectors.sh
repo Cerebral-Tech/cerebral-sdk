@@ -55,7 +55,7 @@ LIMITS=(
   "MAX_GENESIS_ENABLED_KINDS genesis:enabled_kinds Most transaction kinds a genesis file enables, a literal of the node's genesis decoder."
 )
 # The ADR-011 rows whose reason code a builder checks (RULE_REASONS).
-ROWS=(IP1 IP2 PP1 PP2 PP4 MC1 MC2 MC3 MC4 ML3)
+ROWS=(IP1 IP2 PP1 PP2 PP4 MC1 MC2 MC3 MC4 ML3 NR1 NR2 NR3 NR4)
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="$root/vectors"
