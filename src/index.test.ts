@@ -152,7 +152,7 @@ describe('the package entry point', () => {
       }),
     );
     expect(faults).toEqual([]);
-    expect(EXAMPLES.size).toBe(16);
+    expect(EXAMPLES.size).toBe(17);
   });
 
   it("i16_builds a transaction to the node's bytes by the names it exports", () => {

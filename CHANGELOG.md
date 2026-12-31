@@ -37,7 +37,8 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
   `SendOutcome` of five cases and the count `send`. It gives a payment without a
   reference a random one. Tabs of a browser may share its store. `recover` begins a new
   record after a store was lost. Every call is then refused as `history_not_read` until
-  the app has looked for each order in the history and says so with `confirmHistoryRead`. `details.unsettled` says how many payments that takes.
+  the app has looked for each order in the history and says so with `confirmHistoryRead`. `restored` declares that a record was put back from a
+  backup, which the sender cannot see. `details.unsettled` says how many payments that takes.
 - `@cerebral/sdk/devnet`, a second entry for an app's tests in Node: `startDevnet`
   and `withDevnet` start a devnet of cerebral-node, give its gateway, a client and
   funded accounts, and stop it. The main entry takes in nothing of it.
