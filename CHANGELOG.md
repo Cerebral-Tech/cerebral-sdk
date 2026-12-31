@@ -44,6 +44,12 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
   funded accounts, and stop it. The main entry takes in nothing of it.
 - A `prepare` script, so that npm builds the package when it installs it from git.
   Before, such an install ended without an error and without a build.
+- Names of accounts, for a network that takes them: `buildNameRegister` registers one,
+  once it is given `HANDLE_RULE`, the text that a wallet shows first. `checkName` says
+  whether an account could take a name. `getName` of `GatewayClient` looks one up and
+  gives a `NameLookup` of five cases, which remembers the accounts that a person
+  confirmed. `name` and `names` stand in the answers of an account, a transaction and
+  a history of a node that gives them. `nameFromHex` reads a registration.
 - `mcp/`, an MCP server for AI clients, in a package of its own that is not
   published: it reads the chain through a gateway and, when its operator turns
   that on, passes signed transactions on. `@cerebral/sdk` does not change by it.
@@ -54,6 +60,9 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
 
 ### Changed
 
+- `buildNameRegister` builds a transaction where it refused every call, and takes
+  `shown`. `sign` takes a registration whose name an account can have.
+- A name in place of an account is refused with the reason `name_in_place_of_account`.
 - `getAccount` and `getBalance` read a balance that the node writes as a decimal
   string, and still read a number.
 - An `Address` is the encoded account in hex, 66 characters at scheme 0 (`00`

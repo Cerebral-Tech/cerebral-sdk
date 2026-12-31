@@ -54,7 +54,7 @@ What a hurried developer writes, and what comes of it:
 | `(await gateway.getName(name, memory)).account` | Does not compile |
 | `match` with `known` alone | Does not compile, and throws in JavaScript |
 | `first: (payee) => payee.confirm()`, with no question | It pays. The name `accountToCheck`, the word `confirm` and its comment say what was left out. No code can see a person |
-| `free: ({ lookAlike }) => lookAlike.name` as the account | A builder refuses it, since it is a name |
+| `free: ({ lookAlike }) => lookAlike.registered` as the account | A builder refuses it, since it is a name |
 
 **Who remembers.** The app gives a store with `getItem` and `setItem`, such as `localStorage`, as it does for `SafeSender`. The SDK keeps under `cerebral-names:<chain>` the account of each name that was confirmed, and the height at which it last saw a name free, for the newest 200. That second list is what NW7 asks for: whoever sees a lookup can register the name before the payee does. The store is a second argument of `getName` that cannot be left out.
 

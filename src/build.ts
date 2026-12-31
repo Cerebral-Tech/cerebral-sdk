@@ -23,13 +23,22 @@
  * | `MandateCreate` | `periodBlocks` of 0 | MC3 | `period_out_of_range` |
  * | `MandateCreate` | `termBlocks` of 0 | MC4 | `term_out_of_range` |
  * | `MandateCollect` | `amount` of 0 | ML3 | `zero_amount` |
+ * | `NameRegister` | a `name` out of its form | NR1 | `bad_name` |
+ * | `NameRegister` | a `name` with no letter | NR2 | `name_without_letter` |
+ * | `NameRegister` | a `name` with a digit first | NR3 | `name_starts_with_digit` |
+ * | `NameRegister` | a `name` that reads as a number or a part of an account | NR4 | `name_like_number` |
  *
- * A rule that reads the chain, such as a balance, a held payment or a limit of
+ * A rule that reads the chain, such as a balance, a held payment, a name that is
+ * taken (NR5 and NR6) or a limit of
  * the genesis file, stays the node's to judge, as the signature does.
  *
- * Two checks are the SDK's own, made after the node's. The node takes any 32
- * bytes in either place, and a block is public and permanent:
+ * Four checks are the SDK's own. The last two are made after the node's, which
+ * takes any 32 bytes in either place, and a block is public and permanent:
  *
+ * - a name in place of an account is refused, as `name_in_place_of_account`,
+ *   since a payer signs an account that a person checked (row ND4);
+ * - a registration of a name is refused, as `rule_not_shown`, until it is given
+ *   {@link HANDLE_RULE}, which a wallet shows first;
  * - a receiver no key can sign for is refused ({@link checkReceivingAddress}),
  *   since funds paid there are lost;
  * - a payment or a refund carries a reference only when `randomReference()` or
@@ -37,13 +46,14 @@
  *   refused, as `not_opaque` when it reads as text or as a padded value and as
  *   `reference_not_made` otherwise: it may be the hash of a personal value.
  *
- * `IdentityAttest` and `NameRegister` are reserved: their builders refuse every
- * call, as every network refuses the kinds (rule G3, `kind_not_enabled`).
+ * `IdentityAttest` is reserved: its builder refuses every call, as every network
+ * refuses the kind (rule G3, `kind_not_enabled`).
  */
 
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { checkChainId, parseAccount, parseAmount, parseHex32, parseU64 } from './intent.js';
 import { measured } from './measure.js';
+import { HANDLE_RULE, nameFromHex, nameToHex } from './names.js';
 import { NODE_REASONS, RULE_REASONS } from './node.generated.js';
 import {
   MADE_REFERENCES,
@@ -58,14 +68,16 @@ import type { Address, Balance, ChainId, Hex, TransferIntent } from './types.js'
 
 /**
  * Why a builder refuses an intent, in the error's `details.reason`: a reason of
- * the table above, one of the SDK's own two checks, or the reserved kinds'.
+ * the table above, one of the SDK's own checks, or the reserved kind's.
  */
 export type BuilderRefusalReason =
   | (typeof RULE_REASONS)[keyof typeof RULE_REASONS]
   | Extract<(typeof NODE_REASONS)[number], 'reference_not_zero' | 'kind_not_enabled'>
   | UnspendableAddressReason
   | 'not_opaque'
-  | 'reference_not_made';
+  | 'reference_not_made'
+  | 'name_in_place_of_account'
+  | 'rule_not_shown';
 
 /** What every intent holds: the account that signs, and its nonce. */
 export interface SignerIntent {
@@ -168,10 +180,15 @@ export interface IdentityAttestIntent extends SignerIntent {
   expiresAt: number | bigint;
 }
 
-/** The reserved `NameRegister` (0x40), which no network enables yet. */
+/** A `NameRegister` (0x40): a handle for the account that signs, public and permanent. */
 export interface NameRegisterIntent extends SignerIntent {
-  /** The name. */
+  /**
+   * The handle, such as `corner-shop`: 1 to 32 letters, digits and hyphens. It is not the person's name. Never fill it
+   * from a profile, an e-mail address or a form that asks who somebody is.
+   */
   name: string;
+  /** {@link HANDLE_RULE}, once the person has read it in their own language. The builder refuses a call without it. */
+  shown: typeof HANDLE_RULE;
 }
 
 /**
@@ -284,14 +301,26 @@ export function buildIdentityAttest(chainId: ChainId, intent: IdentityAttestInte
 }
 
 /**
- * The builder of the reserved `NameRegister` (0x40): it refuses every call, as
- * every network refuses the kind (`kind_not_enabled`). A name is text, which a
- * user can fill with a legal name or an identity number, so the SDK builds no
- * registration until the kind's design settles what it may hold.
+ * Build a `NameRegister` (0x40), by which an account takes a handle.
+ *
+ * **A name is public and permanent, and it leads to every payment of this
+ * account. Nobody can change or remove it. Never use a legal name, a phone
+ * number or an identity number.** No check can tell a person's name from a
+ * handle, so show the person that rule ({@link HANDLE_RULE}) and let them
+ * choose the handle themselves.
+ *
+ * A network takes it when 64 is in the `enabledKinds` of its parameters. An
+ * account takes one name. Whether the name is free is the chain's word:
+ * `name_taken` when another account has it, or has one that reads the same,
+ * and `account_has_name` when this account has one. Neither costs a fee.
  */
 export function buildNameRegister(chainId: ChainId, intent: NameRegisterIntent): Transaction {
   return build(chainId, intent, () => {
-    throw reserved('NameRegister');
+    const name = nameToHex(intent.name);
+    if (intent.shown !== HANDLE_RULE) {
+      throw refusal('rule_not_shown', 'shown must be HANDLE_RULE, and the person must have read it: a name is public and permanent, and nobody can remove it.');
+    }
+    return { type: 'NameRegister', name };
   });
 }
 
@@ -299,7 +328,8 @@ export function buildNameRegister(chainId: ChainId, intent: NameRegisterIntent):
  * The checks that keep funds and personal data safe, on a transaction however
  * it was made: a receiver it names is one a key can sign for, and a reference
  * it holds is all zero where the node asks that, and opaque or all zero
- * elsewhere. A reserved kind is refused as its builder refuses it. The checks
+ * elsewhere, and a name it registers is one that an account can take. A reserved
+ * kind is refused as its builder refuses it. The checks
  * are for what the client asks the enclave to sign, so that a transaction
  * written by hand meets them too. Internal: the package does not export them.
  *
@@ -330,8 +360,10 @@ export function checkBeforeSigning({ body }: Transaction): void {
     case 'ReversalAccept':
     case 'MandateCancel':
       return;
-    case 'IdentityAttest':
     case 'NameRegister':
+      nameFromHex(body.name);
+      return;
+    case 'IdentityAttest':
       throw reserved(body.type);
     default:
       body satisfies never;
@@ -391,7 +423,7 @@ function madeReference(given: Hex | undefined): Hex {
   return reference;
 }
 
-function reserved(kind: 'IdentityAttest' | 'NameRegister'): CerebralError {
+function reserved(kind: 'IdentityAttest'): CerebralError {
   return refusal('kind_not_enabled', `${kind} is reserved: every network refuses it, and the SDK neither builds nor signs one.`);
 }
 

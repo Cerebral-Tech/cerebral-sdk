@@ -20,10 +20,13 @@ import { CerebralError, CerebralErrorCode } from './errors.js';
 import type * as Gateway from './gateway.generated.js';
 import { INTERFACE_VERSION, MAX_PAGE_ITEMS, REASONS, REQUESTS_PER_SECOND, SUBMIT_REASONS } from './gateway.generated.js';
 import { checkChainId, parseAccount, parseHex32 } from './intent.js';
+import { NameLookup, NameMemory } from './lookup.js';
 import { measure } from './measure.js';
+import { checkName, readingOf } from './names.js';
 import { Pace } from './pace.js';
+import type { SendStore } from './send.js';
 import { followBlocks, readEvents, type ChainBlock, type FollowOptions, type StreamOptions } from './stream.js';
-import { decodeTransaction, transactionId } from './tx.js';
+import { TxKind, decodeTransaction, transactionId } from './tx.js';
 import type { Address, ChainId, Hex } from './types.js';
 
 export type { ChainBlock, FollowOptions, StreamOptions } from './stream.js';
@@ -153,6 +156,8 @@ export class GatewayClient {
   private readonly readRetries: number;
   private readonly retryBaseMs: number;
   private readonly pace: Pace;
+  /** The rules of the network, once a lookup has asked for them. They never change. */
+  private params: Gateway.ChainParams | undefined;
 
   /** @throws {CerebralError} `invalid_argument` for an address or a chain identifier that is none, or `platform_unsupported` without a `fetch`. */
   constructor(options: GatewayClientOptions) {
@@ -216,6 +221,47 @@ export class GatewayClient {
   /** What an account holds. One the network does not know reads as zeros with `exists: false`. */
   async getAccount(account: Address, options: CallOptions = {}): Promise<Gateway.AccountState> {
     return this.readAccount<Gateway.AccountState>('AccountState', account, '', options);
+  }
+
+  /**
+   * Look a name up, and say what a payer must know before they pay the account that has it.
+   *
+   * The answer has no proof. A false account at the first lookup cannot be seen, so a person checks the account with the
+   * payee before `confirm` gives it. Each lookup tells the gateway who is about to pay whom.
+   *
+   * The client must have been given `chainId` or `network`.
+   *
+   * @param memory Where this device keeps which names were confirmed, and which it saw free: `localStorage`, React
+   *   Native's `AsyncStorage`, or the store of a `SafeSender`. It holds which names the person looked up.
+   * @throws {CerebralError} `invalid_argument` with the reason of {@link checkName} for a text that no account can take,
+   *   with `names_unreadable` when the memory is damaged, or with `not_stored` when it keeps nothing; `bad_answer` for
+   *   an answer that contradicts itself, and with the reason `node_behind` when the node has not come as far as it had
+   *   when the name was confirmed.
+   */
+  async getName(name: string, memory: SendStore, options: CallOptions = {}): Promise<NameLookup> {
+    checkName(name);
+    if (typeof memory?.getItem !== 'function' || typeof memory.setItem !== 'function') {
+      throw CerebralError.invalidArgument('memory must have getItem and setItem, as localStorage and AsyncStorage have.');
+    }
+    if (this.chainId === undefined) {
+      throw CerebralError.invalidArgument('getName needs a client with chainId or network: a gateway that says which chain it serves could make a payee that was confirmed look like a new one.');
+    }
+    const { proposeIntervalMs, ledger } = (this.params ??= await this.getChainParams(options));
+    if (!ledger.enabledKinds.includes(TxKind.NameRegister)) {
+      return new NameLookup({ lookup: 'noNames', with: undefined });
+    }
+    const path = `/v1/names/${name}`;
+    let answer: Gateway.NameRecord;
+    try {
+      answer = await this.readFor<Gateway.NameRecord>('NameRecord', path, options, 'name', name);
+    } catch (error) {
+      if (CerebralError.is(error) && error.details?.httpStatus === 404 && error.details.reason === 'not_found') {
+        return new NameLookup({ lookup: 'noNames', with: undefined });
+      }
+      throw error;
+    }
+    checkRecord(answer, path);
+    return new NameMemory(memory, this.chainId).judge(answer, proposeIntervalMs);
   }
 
   /** One page of what happened to an account, newest first. */
@@ -497,6 +543,20 @@ export function checkContent(chainId: ChainId, tx: Gateway.Transaction, id: Hex,
   }
   if (made !== undefined && made !== id) {
     throw badAnswer(where, 'what it says does not give the id of the transaction', 'id_mismatch');
+  }
+}
+
+/** Refuse a record of a name that contradicts itself. */
+function checkRecord({ name, height, account, txId, registeredAt, similar }: Gateway.NameRecord, path: string): void {
+  const given = [account, txId, registeredAt].filter((part) => part !== null).length;
+  if (given !== 0 && given !== 3) {
+    throw badAnswer(path, 'it gives a part of a registration alone');
+  }
+  if (registeredAt !== null && (registeredAt < 1 || registeredAt > height)) {
+    throw badAnswer(path, 'the name was registered at a height that the chain does not have');
+  }
+  if (similar !== null && (account !== null || similar === name || readingOf(similar) !== readingOf(name))) {
+    throw badAnswer(path, "its 'similar' is no other name that reads the same");
   }
 }
 

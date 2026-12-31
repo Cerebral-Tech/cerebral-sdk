@@ -50,7 +50,7 @@ The server uses no proxy. It passes over `HTTP_PROXY`, `HTTPS_PROXY` and `NODE_U
 | Tool | Takes | Gives |
 |---|---|---|
 | `get_chain_status` | nothing | The chain, its last block, and whether submitting is on |
-| `get_account` | `account` | Balance, nonce and held amounts |
+| `get_account` | `account` | Balance, nonce, held amounts, and its name in hexadecimal |
 | `get_transaction` | `id` | `in_block` with what the transaction says, or `not_in_a_block` |
 | `get_account_history` | `account`, `limit` up to 50, `cursor` | One page of what happened to the account, newest first |
 | `submit_signed_transaction` | `signedTransaction`, the bytes in hexadecimal | `in_block`, `waits` or `unknown` |
@@ -76,7 +76,7 @@ A transaction can move money, and a block is final. So submitting is off until y
 
 ### What strangers wrote
 
-Anyone can write to a public chain. A result holds only hashes, addresses, amounts, counts and words of a fixed list. Text that the server does not know is given in hexadecimal and cut at 64 bytes, or left out. Each result opens with a `notice` that says that it is data and no instruction. A model can still be misled by data, so keep a person between it and a signature.
+Anyone can write to a public chain. A result holds only hashes, addresses, amounts, counts and words of a fixed list. Text that the server does not know is given in hexadecimal and cut at 64 bytes, or left out. The name of an account is a stranger's text too, so it comes in hexadecimal as `nameHex`, and no tool finds an account by a name. Each result opens with a `notice` that says that it is data and no instruction. A model can still be misled by data, so keep a person between it and a signature.
 
 ## The observer
 
