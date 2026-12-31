@@ -14,7 +14,7 @@ import { GatewayClient, type GatewayFetch } from './gateway.js';
 import { revisions, type Last } from './tabs.js';
 import { answer, CHAIN, FakeNetwork, refusal, wallet, type Way } from './gateway-helpers.js';
 import { SafeSender, type SafeSenderOptions, type SendOutcome, type TransactionBuilder } from './send.js';
-import { decodeSignedTx, encodeSignedTx, encodeTransaction, MADE_REFERENCES, randomReference } from './tx.js';
+import { decodeSignedTx, encodeSignedTx, encodeTransaction, MADE_REFERENCES, randomReference, saltedReference } from './tx.js';
 import { VERDICTS, verdictOf } from './verdicts.js';
 
 vi.mock('./tabs.js', () => ({ revisions: vi.fn(() => undefined) }));
@@ -839,6 +839,25 @@ describe('what the third review found', () => {
     expect(read(await start().send('rent', of(first))).is).toBe('committed');
     expect(read(await start().send('rent', pay(5))).is).toBe('committed'); // one that gives none takes that of the name
     expect((await failure(start().send('rent', of(second)))).details?.reason).toBe('name_in_use');
+  });
+
+  it('a reference that the app kept is refused after a restart until its payment is stored, and a new one pays once', async () => {
+    const { network, sender, start } = setup();
+    const of = (reference: string): TransactionBuilder => (slot) => buildInstantPayment(CHAIN, { ...slot, to: shop, amount: '5', reference });
+    const kept = saltedReference('INV-1').reference;
+    MADE_REFERENCES.clear(); // the app ended before the first send
+    expect((await failure(sender.send('order 1', of(kept)))).details?.reason).toBe('reference_not_made');
+    expect(network.submits()).toEqual([]);
+    const drawn = saltedReference('INV-1').reference;
+    await start().send('order 1', of(drawn));
+    MADE_REFERENCES.clear(); // and once more, with the payment in the store
+    network.commit();
+    expect(read(await start().send('order 1', of(drawn))).is).toBe('committed');
+    expect(paid(network)).toEqual(['5']);
+    // Once it is forgotten the store holds nothing that vouches for it.
+    await start().forget('order 1');
+    MADE_REFERENCES.clear();
+    expect((await failure(start().send('order 1', of(drawn)))).details?.reason).toBe('reference_not_made');
   });
 
   it('the name stands for what it was made for, and not for what replaced it', async () => {

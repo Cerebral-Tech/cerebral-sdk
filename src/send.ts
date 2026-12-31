@@ -95,10 +95,12 @@ export interface SendStore {
 /**
  * Makes the transaction of a payment for the account and the nonce it is given.
  * It may be called more than once, and must always make the same payment: the
- * same kind, receiver, amount, terms and reference. So draw a reference once and
- * keep it with the order, or give none. A builder that draws a new one each time
- * makes another payment each time: `send` then refuses the name as `name_in_use`,
- * and what `replace` signs with it is told as `replaced`.
+ * same kind, receiver, amount, terms and reference. So give no reference, or draw
+ * one before the first `send` and keep it with the order. A builder that draws a
+ * new one each time makes another payment each time: `send` then refuses the name
+ * as `name_in_use`, and what `replace` signs with it is told as `replaced`. After a
+ * restart a kept one is taken for a name that the store holds, and refused as
+ * `reference_not_made` for any other.
  *
  * What it throws, `send` throws, while nothing of the payment may have left. Once
  * something may have, `send` goes on with what is stored.

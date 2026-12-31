@@ -14,13 +14,27 @@ TypeScript SDK for fintech apps building on Cerebral. Sign transactions, submit 
 
 ## Install
 
+The SDK is not on npm yet. Install a commit of this repository, which npm fetches
+and builds:
+
 ```bash
-npm install @cerebral/sdk
-# or
-pnpm add @cerebral/sdk
-# or
-yarn add @cerebral/sdk
+npm install --allow-git=root github:Cerebral-Tech/cerebral-sdk#<commit>
 ```
+
+- Give the full id of a commit. A branch moves, and your lock file keeps the commit
+  that it was at.
+- From version 12 on npm installs nothing from git unless `allow-git` says so. Put
+  `allow-git=root` into the `.npmrc` of your app, so that `npm ci` of a colleague or
+  of your CI works too. Version 10 needs neither.
+- npm 12 with `ignore-scripts=true` installs the SDK without its build and reports no
+  error, and the first import then fails. Add `--ignore-scripts=false` to the command.
+- To work on the SDK beside your app, clone this repository, run `npm ci` in it, which
+  builds it, and `npm install <its folder>` in your app. That links the folder. After a
+  change run `npm run build` in it.
+- This was tried with npm 10, 11 and 12, and not with pnpm or yarn.
+
+Once the SDK is on npm, `npm install @cerebral/sdk` takes the place of the command. It
+comes built then and needs neither git nor `allow-git`. Your imports stay as they are.
 
 ## Usage
 
@@ -126,8 +140,10 @@ All zero counts as no reference. Any other 32 bytes are refused, as `not_opaque`
 when they read as text or as a padded value and as `reference_not_made`
 otherwise. A block is public and permanent, and 32 bytes made elsewhere may be
 the hash of something personal, which no check can tell from a salted one. The
-SDK knows the last 65,536 references it made, until the process ends, so after a
-restart a transfer takes a new one. To let the payee match the payment, send them
+SDK knows the last 65,536 references it made, until the process ends. One that you
+stored is refused after a restart, so draw a new one for a transfer that was not
+signed before it. A `SafeSender` keeps the reference of a payment for you:
+[see there](#a-reference-for-a-payment). To let the payee match the payment, send them
 the text and its salt outside the chain.
 
 ### Other kinds of transaction
@@ -555,19 +571,16 @@ for (const name of await sender.unfinished()) {
   answers does so until the app is closed.
 - The builder (`TransactionBuilder`) may make any kind of transaction, for the
   account and the nonce it is given. It must make the same payment each time.
-- Give a `reference` that you drew once and keep with the order, or give none. A
-  builder that draws a new one each time makes another payment each time: `send`
-  then fails with `name_in_use`, and `replace` ends as `replaced`.
+- Give no `reference` unless you need one of your own. See
+  [below](#a-reference-for-a-payment).
 - What a builder throws, `send` throws, while nothing of the payment may have left.
   Once something may have, `send` goes on with what is stored.
 - When the gateway serves another network than `chainId`, for example a test network
   that was started afresh, a payment stays `unknown` with the reason `wrong_chain`.
   Nothing is sent or signed there. That network can tell nothing of the payment.
 - One transaction belongs to one name. Two orders of one amount to one receiver
-  would be the same transaction, so an instant payment or a refund that you give no
-  `reference` gets a random one. A kind that takes none is signed at the next nonce
-  when another name has that very transaction. A payment that is signed again keeps
-  its reference.
+  would be the same transaction, so the reference sets them apart. A kind that takes
+  none is signed at the next nonce when another name has that very transaction.
 - The same payment means the same kind, receiver, amount and reference, and for a
   mandate the same terms. What `replace` signs is `replaced` when any of them differs.
 - Once a payment may have left, `replace` answers `unknown` with the reason when the
@@ -606,6 +619,27 @@ That no payment is made twice rests on three things which the SDK cannot check:
   `withoutLocks` you see to it yourself that one tab pays. A browser that has no
   `navigator.locks` at all gives no error, and there, as for two programs over one
   store, each can overwrite the other.
+
+#### A reference for a payment
+
+Give an instant payment or a refund no `reference`. The sender then draws a random one,
+keeps it with the payment and uses it each time the payment is signed again, also after
+a restart. `getTransaction` shows it once a block holds the payment.
+
+You need one of your own only where the payee is to match the payment by a text, such as
+an invoice number:
+
+1. Call `saltedReference(text)` once for the order, before the first `send`. Store the
+   salt and the reference with the order, and send the payee the text and the salt.
+2. Have the builder give that reference each time. One that draws a new one each time
+   makes another payment each time: `send` then fails with `name_in_use`, and `replace`
+   ends as `replaced`.
+3. After a restart `send` takes the stored reference where the sender's store holds the
+   payment of that name. Where it does not, because the app ended before the payment was
+   signed or because you called `forget`, `send` fails with `reference_not_made`. Then
+   call `saltedReference(text)` anew, store the new salt and reference in place of the old,
+   and call `send` again. If the store itself may have been lost, do
+   [what follows from that](#when-the-store-is-lost) first.
 
 #### When the store is lost
 
