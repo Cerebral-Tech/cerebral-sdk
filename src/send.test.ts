@@ -506,6 +506,7 @@ describe('what the fourth review found', () => {
         await expect(start({ signer: person }).recover(old)).rejects.toThrow('the user said no');
         expect(await reasonOf(start().send('order B', pay(6)))).toBe('store_lost');
         expect(await start().recover({ ...old, restored })).toEqual({ settledBelow: 18, lost: ['order A'] });
+        expect(await start().recover(old)).toEqual({ settledBelow: 18, lost: ['order A'] }); // it is the same one still
         expect(paidTo(network, own)).toHaveLength(16);
       }
     });
