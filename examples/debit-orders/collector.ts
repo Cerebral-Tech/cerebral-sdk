@@ -24,8 +24,8 @@ export interface Order {
   endedAt?: number;
   /** What was collected: the period, how much, and the transaction and the block that did it. */
   paid: Array<{ period: number; amount: string; txId: string; height: number }>;
-  /** What was sent last. */
-  sent?: { period: number; amount: string };
+  /** What was sent last. `replaced`: its replacement was sent as well, and not only signed. */
+  sent?: { period: number; amount: string; replaced?: true };
   /** How often a collection for a period was given up. Each further one needs a name of its own. */
   givenUp: Record<number, number>;
   /** Why the last collection did not go through, or was not tried. */
@@ -215,7 +215,7 @@ export class Collector {
         order.note = undefined;
         return 'paid';
       },
-      // It may still go through, so it is no failure yet. Two ids say that it is being replaced already.
+      // It may still go through, so it is no failure yet. A second id is that of a replacement, which a kill may have left signed and not sent.
       unknown: ({ reason, txIds }) => ({ stuck: reason ?? 'no block has taken it', first: txIds.length === 1 }),
       refused: ({ reason }) => {
         order.note = `the network can never take it: ${reason}`;
@@ -241,7 +241,7 @@ export class Collector {
       this.#keep(order);
       return end;
     }
-    if (end.first && (await this.#isHopeless(order, amount, end.stuck))) return this.#giveUp(order, period);
+    if ((end.first || !order.sent?.replaced) && (await this.#isHopeless(order, amount, end.stuck))) return this.#giveUp(order, period);
     order.note = `sent and in doubt, ${end.stuck === 'insufficient_balance' ? 'since the shop cannot pay the fee' : end.stuck}`;
     this.#keep(order);
     this.#say(`${order.customer}: period ${period} ${order.note}. It may still be collected`);
@@ -264,6 +264,8 @@ export class Collector {
   async #giveUp(order: Order, period: number): Promise<End> {
     const { chainId } = this.#net;
     const outcome = await this.#sender.replace(nameOf(order, period), (slot) => buildInstantPayment(chainId, { ...slot, to: this.#spare, amount: '1' }));
+    if (order.sent) order.sent.replaced = true; // only now that it has left
+    this.#keep(order);
     return this.#settle(order, period, outcome);
   }
 
@@ -274,6 +276,11 @@ export class Collector {
    */
   async watch(until: number, customer?: string): Promise<void> {
     const { gateway } = this.#net;
+    const goOn = (error: unknown): false => {
+      if (!isPassing(error)) throw error;
+      this.#say('the gateway did not answer: the next block asks again');
+      return false;
+    };
     /** The block at which an order that is not paid up is looked at again, by its mandate. */
     const again = new Map<string, number>();
     let settled = false; // the first round looks for what an earlier run left
@@ -284,11 +291,7 @@ export class Collector {
       const isDue = (order: Order): boolean => running(order) && unpaid(order, height + 1).length > 0 && height >= (again.get(order.mandateId) ?? 0);
       // What is in doubt holds up everybody, so it is asked for with each block.
       if (!settled || this.orders().some(isDue)) {
-        settled = await this.collectDue().catch((error: unknown) => {
-          if (!isPassing(error)) throw error;
-          this.#say('the gateway did not answer: the next block asks again');
-          return false;
-        });
+        settled = await this.collectDue().catch(goOn);
         for (const order of settled ? this.orders() : []) {
           // Who could not pay is tried ten times in a period, and at once when the next one begins.
           const next = order.createdAt + lastPeriod(order, height + 1) * order.periodBlocks - 1;
@@ -296,7 +299,7 @@ export class Collector {
         }
       }
       // The chain says when a term is over. `list` then says the same.
-      for (const order of this.orders()) if (order.state === 'active' && height >= order.expiresAt) await this.#look(order);
+      for (const order of this.orders()) if (order.state === 'active' && height >= order.expiresAt) await this.#look(order).catch(goOn);
       const watched = this.orders().filter((order) => customer === undefined || order.customer === customer);
       if (settled && watched.every((order) => order.state !== 'active' || lastPeriod(order, height + 1) >= until)) return;
     }

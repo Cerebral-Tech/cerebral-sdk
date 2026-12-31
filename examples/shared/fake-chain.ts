@@ -37,9 +37,9 @@ export class FakeChain {
   after: (path: string) => void = () => undefined;
 
   readonly fetch: GatewayFetch = async (url, init) => {
-    const path = new URL(url).pathname;
+    const { pathname: path, searchParams } = new URL(url);
     this.before(path);
-    const [status, body] = this.#answer(path, init.body === undefined ? undefined : JSON.parse(init.body));
+    const [status, body] = this.#answer(path, init.body === undefined ? undefined : JSON.parse(init.body), Number(searchParams.get('limit') ?? 50));
     this.after(path);
     return { status, headers: { get: () => null }, text: async () => JSON.stringify(body) };
   };
@@ -127,7 +127,8 @@ export class FakeChain {
     return [202, { status: 'accepted', mempool_size: this.pool.size }];
   }
 
-  #answer(path: string, body: { tx?: string } | undefined): [number, unknown] {
+  /** `limit` holds for the collections of a mandate. The other lists here are given whole. */
+  #answer(path: string, body: { tx?: string } | undefined, limit: number): [number, unknown] {
     const parts = path.split('/').slice(2);
     const [route, id = '', part] = parts;
     if (route === 'submit_tx') return this.#submit(body?.tx as string);
@@ -154,7 +155,7 @@ export class FakeChain {
       const state = cancelledAt !== undefined ? 'cancelled' : this.height >= expiresAt ? 'expired' : 'active';
       return [200, {
         mandate_id: id, payer, payee, cap_per_period: String(cap), period_blocks: period, created_at: createdAt, expires_at: expiresAt,
-        state, end_height: cancelledAt ?? (state === 'expired' ? expiresAt : null), collections, next_cursor: null,
+        state, end_height: cancelledAt ?? (state === 'expired' ? expiresAt : null), collections: collections.slice(0, limit), next_cursor: collections.length > limit ? String(limit) : null,
       }];
     }
     return [404, { reason: 'mandate_not_found', detail: `nothing at ${path}` }];
