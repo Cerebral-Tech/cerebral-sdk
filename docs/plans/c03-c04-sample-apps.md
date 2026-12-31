@@ -70,6 +70,7 @@ The instalment of the present period is collected first, since the room under it
 | The customer cancels in the block that collects | The period is then not owed, and its collection is still looked for. It was sent, and that is all that counts |
 | Two programs run at once | The file is locked |
 | An old copy of the file is put back | The chain's collections are compared with the records before each collection. One that is unknown stops that customer |
+| It is killed after it has signed the replacement of a dead collection and before it has noted that it leaves | The order notes `replaced` only once the replacement has left. Without that note the next run calls `replace` again, and all copies have one place in the order |
 | A collection was given up and is tried again | The number of the try rises only after the outcome `replaced`, by which the first can never commit |
 
 ### Watching
@@ -97,12 +98,12 @@ The app's own code was run through it by hand against a devnet, with a wrong ans
 | Test | What it holds |
 |---|---|
 | `readme.live.ts` | The README's commands and output against a devnet, also with 35 seconds before each block, the collections of each mandate on the chain after each part, no period above its cap, and at the end the shop's nonce and balance, which leave room for no other transaction |
-| `collector.test.ts` | Each rule above against the chain in memory. One test kills the program at each request and each write, before and after it, starts it again and counts the collections. Another makes random runs with kills, lost answers, a gateway that lags, cancels and empty accounts, and compares the records with the chain. It is the reviewer's. `COLLECT_RUNS=500` passes, and with the code before it four of 500 stood still |
+| `collector.test.ts` | Each rule above against the chain in memory. One test kills the program at each request and each write, before and after it, starts it again and counts the collections. Another makes random runs with kills, lost answers, a gateway that lags, cancels and empty accounts, and compares the records with the chain. It is the reviewer's, and kills at any request and any write of the store. `COLLECT_RUNS=1000` passes, and with the code before the third review two of 500 stood still |
 | `shared/*.test.ts` | The store's lock and mode, and the runner of the README |
 
 ### Faults planted
 
-54 faults were planted one at a time, and a test fails for each. Some passed at first and got a test: 5 of our own, and those of the two reviews that no test had caught. One of our own led to a fault of the app: `watch` ended at once when all that an earlier run had left was a collection of a mandate that had ended.
+59 faults were planted one at a time, and a test fails for each. Some passed at first and got a test: 5 of our own, and those of the two reviews that no test had caught. One of our own led to a fault of the app: `watch` ended at once when all that an earlier run had left was a collection of a mandate that had ended.
 
 | Fault | Tests | The first of them |
 |---|---|---|
@@ -160,6 +161,11 @@ The app's own code was run through it by hand against a devnet, with a wrong ans
 | Commands within a comment pass | 1 | refuses commands within a comment |
 | A damaged record is taken for an empty one | 1 | a sender whose record is damaged stops everything, and is not taken for one that sent nothing |
 | watch ends a block before the chain says that the term is over | 2 | watch collects as periods begin, and ends when the last period has been tried |
+| A replacement that was signed and not sent is taken for sent | 2 | killed after the replacement was signed and before it was noted as sent, it is sent by the next run |
+| The note of the replacement is made before it leaves | 2 | killed after the replacement was signed and before it was noted as sent, it is sent by the next run |
+| watch ends when the gateway fails in the block that ends a term | 1 | watch goes on when the gateway fails in the block in which a term ends |
+| One collection of a mandate is read | 1 | each collection of the chain is compared with the records, and not the newest alone |
+| Who had no funds is tried again only in the next period | 1 | watch tries a customer without funds again within the period |
 
 ### What the review found
 
@@ -182,6 +188,8 @@ The second review found these:
 | A collection that was signed and never sent kept its place for good | `collectDue` gave `false` for ever |
 | The commands that took an app out could delete a developer's files | None. A script now copies and deletes nothing. A test runs it against a folder that is there |
 | Five faults that no test caught | They are in the table above |
+
+The third review found one more: a kill between the two writes of `replace` left a replacement that was signed and not sent. The app took it for one that was on its way, and stood still for good. The new tests said `expected false to be true` for a shop that settles.
 
 The first point of the first review was run on a devnet as well, by hand: a cancel and a kill in the first block of a period. The shop gave the dead collection up and collected from the next customer.
 

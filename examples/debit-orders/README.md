@@ -182,7 +182,7 @@ A customer who signs a new mandate after that is added again under the same name
 
 Keep `data/shop.db` safe and do not put back an old copy. It also holds the shop's key, without which nobody can collect or use what was collected. When the file is gone or empty the app says so, and makes a new shop only when you run `start`.
 
-When the sender's part of the file is damaged, each command says so and sends nothing. What was sent is then not known, and the way on is that of ["When the store is lost"](../../README.md#when-the-store-is-lost) in the SDK's README. This app has no command for it.
+When the sender's part of the file is damaged, each command that sends says so and sends nothing. `list` still shows what the shop had noted, which may lack the last collection. A customer whose file is damaged cannot cancel with this app either. What was sent is then not known, and the way on is that of ["When the store is lost"](../../README.md#when-the-store-is-lost) in the SDK's README. This app has no command for it.
 
 It rests on the three things that the [SDK's README](../../README.md#pay-through-it-and-never-twice) names at the end of that section. The first is that the gateway is one honest node, and always the same one.
 

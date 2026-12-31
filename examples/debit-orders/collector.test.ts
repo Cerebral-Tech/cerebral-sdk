@@ -444,6 +444,113 @@ test('a collection is replaced once, however many runs it takes until a block ha
   expect(chain.balance(spare.address)).toBe(1n);
 });
 
+/** A shop whose first customer spends the money just before the first collection arrives, and a node that holds what no block takes. */
+async function spentJustBefore(): Promise<{ ada: string; bob: string }> {
+  const [ada, bob] = [await customer('ada'), await customer('bob')];
+  for (const mandate of chain.mandates.values()) Object.assign(mandate, { period: 1_000_000, expiresAt: 5_000_000 });
+  await start().add('ada', ada.mandateId, '20000');
+  await start().add('bob', bob.mandateId, '20000');
+  chain.holds = 15;
+  chain.before = (path) => {
+    if (path === '/v1/submit_tx') chain.balances.set(ada.account.address, 5n);
+  };
+  return { ada: ada.mandateId, bob: bob.mandateId };
+}
+/** Run it again and again while blocks go on. */
+async function settles(): Promise<boolean> {
+  for (let run = 0; run < 40; run += 1) {
+    patience = BRIEF + 5 * run;
+    if (await start().collectDue()) return true;
+    chain.block(3);
+  }
+  return false;
+}
+const senderRecord = (value: string): { payments: Array<{ copies: Array<{ sent: boolean }> }> } => JSON.parse(value);
+
+test('killed after the replacement was signed and before it was noted as sent, it is sent by the next run', async () => {
+  const { ada, bob } = await spentJustBefore();
+  let isDead = false;
+  const alive = (): void => {
+    if (isDead) throw new Error('killed');
+  };
+  const records: Records = {
+    getItem: (name) => (alive(), store.getItem(name)),
+    all: (prefix) => store.all(prefix),
+    setItem: (name, value) => {
+      isDead ||= name.startsWith('cerebral-sends') && senderRecord(value).payments.some(({ copies }) => copies.length === 2 && copies.every(({ sent }) => sent));
+      alive();
+      store.setItem(name, value);
+    },
+  };
+  patience = BRIEF;
+  await start(records).collectDue().catch(() => undefined);
+  expect(isDead).toBe(true);
+  expect(await settles()).toBe(true);
+  expect([collections(ada).length, collections(bob).length]).toEqual([0, 1]);
+  expect(chain.balance(spare.address)).toBe(1n);
+});
+
+test('killed at any write of a run that gives a collection up, the next runs settle it', async () => {
+  for (const late of [false, true]) {
+    for (let dies = 1, isWhole = false; !isWhole; dies += 1) {
+      [store, chain, said] = [new MemoryRecords(), new FakeChain(), []];
+      gateway = new GatewayClient({ baseUrl: 'http://127.0.0.1:1', chainId: CHAIN_ID, fetch: chain.fetch, readRetries: 0 });
+      [shop, spare] = [makeAccount(store, 'shop'), makeAccount(store, 'spare')];
+      chain.balances.set(shop.address, 100_000n);
+      patience = 5_000;
+      const { ada, bob } = await spentJustBefore();
+      let writes = 0;
+      const alive = (): void => {
+        if (writes > dies || (writes === dies && late)) throw new Error('killed');
+      };
+      const records: Records = {
+        getItem: (name) => (alive(), store.getItem(name)),
+        all: (prefix) => store.all(prefix),
+        setItem: (name, value) => {
+          writes += 1;
+          if (writes > dies || (writes === dies && !late)) throw new Error('killed');
+          store.setItem(name, value);
+          alive();
+        },
+      };
+      patience = BRIEF;
+      await start(records).collectDue().catch(() => undefined);
+      isWhole = writes < dies;
+      expect(await settles(), `killed at write ${dies}, ${late ? 'after' : 'before'} it`).toBe(true);
+      expect([collections(ada).length, collections(bob).length]).toEqual([0, 1]);
+      expect(dies).toBeLessThan(60);
+    }
+  }
+});
+
+test('watch goes on when the gateway fails in the block in which a term ends', async () => {
+  const ada = await customer('ada', { term: PERIOD });
+  await start().add('ada', ada.mandateId, '20000');
+  blocksCome(100);
+  let failed = 0;
+  chain.before = (path) => {
+    if (path.startsWith('/v1/mandates/') && chain.height >= orderOf('ada').expiresAt && (failed += 1) < 3) throw new Error('the gateway is away');
+  };
+  await start().watch(4, 'ada');
+  expect(failed).toBe(3);
+  expect(orderOf('ada').state).toBe('expired');
+});
+
+test('watch tries a customer without funds again within the period', async () => {
+  const ada = await customer('ada', { balance: 5n, term: 100_000 });
+  (chain.mandates.get(ada.mandateId) as { period: number }).period = 200;
+  await start().add('ada', ada.mandateId, '20000');
+  blocksCome(300);
+  const { createdAt } = orderOf('ada');
+  chain.before = () => {
+    if (chain.height >= createdAt + 50) chain.balances.set(ada.account.address, 1_000_000n);
+    chain.before = chain.height >= createdAt + 50 ? () => undefined : chain.before;
+  };
+  await start().watch(2, 'ada');
+  expect((collections(ada.mandateId)[0] as number) - createdAt).toBeLessThan(80);
+  expect(said.filter((line) => line.includes('the account holds 5')).length).toBeLessThan(6);
+});
+
 test('each payment keeps its amount', async () => {
   const ada = await customer('ada');
   const order = await start().add('ada', ada.mandateId, '20000');
@@ -664,8 +771,9 @@ test('in random runs each instalment is collected once and noted, and the shop n
     [store, chain] = [new MemoryRecords(), new FakeChain()];
     chain.holds = [0, 3, 15][random(3)] as number;
     let [lag, dies, step, isRough] = [0, Infinity, 0, false];
+    let [writes, diesAtWrite] = [0, Infinity];
     const live = (): void => {
-      if ((step += 1) >= dies) throw new Error('killed');
+      if ((step += 1) >= dies || writes >= diesAtWrite) throw new Error('killed');
     };
     const { fetch } = chain;
     const rough: typeof fetch = async (url, init) => {
@@ -685,24 +793,32 @@ test('in random runs each instalment is collected once and noted, and the shop n
     await start().add('ada', (people[0] as { mandateId: string }).mandateId, '20000');
     await start().add('bob', (people[1] as { mandateId: string }).mandateId, '20000');
     [chain.auto, isRough, patience] = [false, true, 25];
+    // Kills come at a step, which is a request or a write, or at a write, so that no write is out of reach.
     const records: Records = {
-      getItem: (name) => store.getItem(name),
+      getItem: (name) => {
+        if (writes >= diesAtWrite) throw new Error('killed');
+        return store.getItem(name);
+      },
       all: (prefix) => store.all(prefix),
       setItem: (name, value) => {
         live();
+        writes += 0.5;
+        if (writes >= diesAtWrite) throw new Error('killed');
         store.setItem(name, value);
+        writes += 0.5;
         live();
       },
     };
     for (let round = 0; round < 14; round += 1) {
-      [lag, step, dies] = [random(4), 0, random(3) === 0 ? 1 + random(40) : Infinity];
+      [lag, step, dies] = [random(4), 0, random(5) === 0 ? 1 + random(60) : Infinity];
+      [writes, diesAtWrite] = [0, random(3) === 0 ? 0.5 + random(40) / 2 : Infinity];
       const { account, mandateId } = people[random(2)] as (typeof people)[number];
       if (random(3) === 0) chain.balances.set(account.address, random(2) === 0 ? 1_000_000n : 5n);
       if (random(9) === 0) (chain.mandates.get(mandateId) as { cancelledAt?: number }).cancelledAt ??= chain.height + random(2);
       await (random(4) === 0 ? start(records).list() : start(records).collectDue()).catch(() => undefined);
       chain.block(random(8));
     }
-    [lag, dies, isRough] = [0, Infinity, false];
+    [lag, dies, diesAtWrite, isRough] = [0, Infinity, Infinity, false];
     for (const { account } of people) chain.balances.set(account.address, 1_000_000n);
     // Blocks go on, and it has more time in each run, so that a busy machine is not taken for a shop that stands still.
     let settled = false;
