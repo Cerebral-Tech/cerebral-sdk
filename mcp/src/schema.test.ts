@@ -13,6 +13,7 @@ const schema: Schema = {
     is: { type: 'boolean' },
     height: { type: ['integer', 'null'], minimum: 1, maximum: 5 },
     none: { type: ['string', 'null'], pattern: '^x$' },
+    listed: { type: ['string', 'null'], enum: ['on'] },
     list: { type: 'array', maxItems: 2, items: { type: 'integer', minimum: 0, maximum: 9 } },
   },
 };
@@ -48,6 +49,7 @@ describe('what a value may be', () => {
     ['no boolean', { name: 'a', is: 'true' }],
     ['a list too long', { name: 'a', list: [1, 2, 3] }],
     ['an item', { name: 'a', list: [1, 10] }],
+    ['null that is not among the words', { name: 'a', listed: null }],
     ['null where it may not be', { name: null }],
   ])('refuses %s', (_, value) => {
     expect(fault(schema, value)).toBeTypeOf('string');

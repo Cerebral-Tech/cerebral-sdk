@@ -110,15 +110,16 @@ test('the program ends at once with its input, while it follows the chain', asyn
   }
 });
 
-/** Start the program, wait until it follows the stream, and see how long it stays after `act`. */
+/** Start the program, wait until it reads the chain, and see how long it stays after `act`. */
 async function staysAfter(act: (child: ReturnType<typeof spawn>) => void | Promise<void>): Promise<number> {
   const child = spawn(process.execPath, [SERVER], { env, stdio: ['pipe', 'pipe', 'ignore'] });
   child.stdin.on('error', () => undefined);
   child.stdout.resume();
   try {
     const closed = once(child, 'close');
-    const before = streams;
-    for (const end = Date.now() + 90_000; streams === before && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+    const before = chain.asked.length;
+    for (const end = Date.now() + 30_000; chain.asked.length < before + 5 && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+    ok(chain.asked.length >= before + 5, 'it observes');
     const start = performance.now();
     await act(child);
     await Promise.race([closed, new Promise((_, fail) => setTimeout(() => fail(new Error('it outlives its client')), 10_000).unref())]);

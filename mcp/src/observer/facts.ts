@@ -17,7 +17,7 @@ export type Fact =
   | (Signed & {
       readonly type: 'collected';
       readonly amount: bigint;
-      readonly mandate: { readonly id: string; readonly payer: string; /** The most of one period. */ readonly limit: bigint; /** The block that made it. */ readonly height: number };
+      readonly mandate: { readonly id: string; readonly payer: string; /** The most of one period. */ readonly limit: bigint; /** The length of a period in blocks. */ readonly period: number; /** The block that made it. */ readonly height: number };
     })
   /** A kind that no rule asks for. It may still be the first of its signer. */
   | (Signed & { readonly type: 'other' })

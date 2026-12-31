@@ -35,12 +35,13 @@ export interface ObserverOptions {
 }
 
 /**
+ * - `not_begun`: the first block to report from lies beyond the end of the chain.
  * - `catching_up`: it has blocks to read, so that newer patterns may be missing.
  * - `gateway_behind`: the gateway's node is behind, or the chain stands still.
  * - `gateway_gone`: no answer comes.
  * - `cannot_read`: the gateway gives something that does not hold. It stays there, and skips nothing.
  */
-export type ObserverState = 'live' | 'catching_up' | 'gateway_behind' | 'gateway_gone' | 'cannot_read';
+export type ObserverState = 'live' | 'not_begun' | 'catching_up' | 'gateway_behind' | 'gateway_gone' | 'cannot_read';
 
 export interface ObserverStatus {
   state: ObserverState;
@@ -115,7 +116,7 @@ export class Observer {
       const network = await this.client(this.chainId ?? this.options.chainId, 0).getNetworkStatus({ signal });
       height = network.height;
       const moves = network.state === 'live' || network.state === 'on_demand';
-      state = cannotRead(this.trouble) ? 'cannot_read' : !moves || height < this.seenTo ? 'gateway_behind' : height - this.seenTo > LIVE_WITHIN || this.trouble !== undefined ? 'catching_up' : 'live';
+      state = cannotRead(this.trouble) ? 'cannot_read' : !moves || height < this.seenTo ? 'gateway_behind' : this.from !== undefined && this.from > height ? 'not_begun' : height - this.seenTo > LIVE_WITHIN || this.trouble !== undefined ? 'catching_up' : 'live';
     } catch (error) {
       state = cannotRead(error) ? 'cannot_read' : 'gateway_gone';
     }
@@ -256,7 +257,7 @@ export class Observer {
       case 'mandate_collect': {
         const { mandateId, amount } = tx.fields;
         const made = await this.refer(client, mandateId, 'mandate_create', signal);
-        return { ...base, type: 'collected', amount: BigInt(amount), mandate: { id: mandateId, payer: made.signer, limit: BigInt(made.fields.capPerPeriod), height: made.height } };
+        return { ...base, type: 'collected', amount: BigInt(amount), mandate: { id: mandateId, payer: made.signer, limit: BigInt(made.fields.capPerPeriod), period: made.fields.periodBlocks, height: made.height } };
       }
       default:
         return { ...base, type: 'other' };

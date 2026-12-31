@@ -69,15 +69,18 @@ export class ChainTools {
     get_account_history: (args, signal) => this.history(args, signal),
     [SUBMIT_TOOL]: (args, signal) => this.submit(args, signal),
   };
+  /** Tools that take their turns by themselves. */
+  private readonly ownTurns: ReadonlySet<string>;
   private readonly callMs: number;
   private readonly turns: Turns;
 
   constructor(private readonly options: ChainToolsOptions) {
-    const observer = options.observer && new ObserverTools(options.observer);
+    this.turns = new Turns(options.atOnce ?? 4, options.spacingMs ?? 200);
+    const observer = options.observer && new ObserverTools(options.observer, (signal, work) => this.turns.take(signal, work));
+    this.ownTurns = new Set(observer?.list.map(({ name }) => name));
     this.list = [...definitions(options.submit), ...(observer?.list ?? [])];
     Object.assign(this.run, observer?.run);
     this.callMs = options.callMs ?? 45_000;
-    this.turns = new Turns(options.atOnce ?? 4, options.spacingMs ?? 200);
   }
 
   /** Call a tool. It never throws, and repeats nothing of what it was given but the public values that it holds to their form. */
@@ -97,9 +100,12 @@ export class ChainTools {
       if (submits && !this.options.submit) {
         throw new Refusal('submit_off', 'The operator of this server has not turned submitting on. The operator can set CEREBRAL_MCP_SUBMIT=on and start the server again.');
       }
-      const found: Fields = { notice: NOTICE, ...(await this.turns.take(signal, () => run(args, signal))) };
+      const found: Fields = { notice: NOTICE, ...(await (this.ownTurns.has(name) ? run(args, signal) : this.turns.take(signal, () => run(args, signal)))) };
       answered = true;
       const wrong = fault(tool.outputSchema, found);
+      if (wrong !== undefined && this.ownTurns.has(name)) {
+        throw new Refusal('internal', 'The server met a fault of its own: its answer does not have the form that it must have.');
+      }
       if (wrong !== undefined) {
         throw new Refusal('bad_answer', `The gateway's answer does not have the form that it must have: ${wrong}. Do not act on it.`);
       }

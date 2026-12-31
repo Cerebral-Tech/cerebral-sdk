@@ -27,6 +27,8 @@ export const LIMITS = {
   circleKeeps: 90n,
   /** The newest payments into an account that are tried as the step before. It bounds the search. */
   circleTries: 10,
+  /** The newest payments into an account that are looked at for these, whether they fit or not. */
+  circleLooks: 100,
   refunds: 10,
   disputes: 3,
   calledBack: 5,
@@ -47,23 +49,23 @@ export type PatternName =
   | 'new_accounts_from_one_funder';
 export type Role = 'sender' | 'receiver' | 'payee' | 'funder' | 'member';
 
-/** Each rule in words that a person can check it by, and what looks the same and is harmless. */
+/** Each rule in words that a person can check it by, and what else looks the same. */
 export const PATTERNS: Readonly<Record<PatternName, { readonly rule: string; readonly looksTheSame: string }>> = {
   tiny_payments: {
-    rule: `One account signed ${LIMITS.tinyPayments} instant payments or more, or received them, each no higher than the fee paid for it, within ${WINDOW} blocks.`,
+    rule: `One account signed ${LIMITS.tinyPayments} instant payments or more, or received them, each no higher than the fee paid for it, within ${WINDOW} blocks. Held payments do not count.`,
     looksTheSame: 'A meter that pays by use, tips, or a test.',
   },
   fan_out_from_new_account: {
-    rule: `An account signed its first transaction and paid ${LIMITS.fanOut} different accounts or more, all within ${WINDOW} blocks.`,
+    rule: `An account signed its first transaction and paid ${LIMITS.fanOut} different accounts or more, by instant or held payments, all within ${WINDOW} blocks.`,
     looksTheSame: 'Wages or a prize draw, paid from an account that was made for it.',
   },
   circle: {
-    rule: `A payment went on through ${LIMITS.circleLeast} to ${LIMITS.circleMost} accounts and came back to the first, each step later than the one before and of ${LIMITS.circleKeeps} to 100 percent of its amount, within ${WINDOW} blocks.`,
+    rule: `An instant payment went on through ${LIMITS.circleLeast} to ${LIMITS.circleMost} accounts and came back to the first, each step later than the one before and of ${LIMITS.circleKeeps} to 100 percent of its amount, within ${WINDOW} blocks. Held payments do not count.`,
     looksTheSame: 'A savings club, or friends who settle what they owe each other.',
   },
   refund_series: {
     rule: `One account signed ${LIMITS.refunds} refunds or more within ${WINDOW} blocks.`,
-    looksTheSame: 'A shop that calls a product back.',
+    looksTheSame: 'A shop that calls a product back, or a school or a club that pays fees back.',
   },
   dispute_series: {
     rule: `${LIMITS.disputes} held payments or more, all to one account or all from one, became disputed within ${WINDOW} blocks, since the receiver refused to give them back or did not answer in time.`,
@@ -74,11 +76,11 @@ export const PATTERNS: Readonly<Record<PatternName, { readonly rule: string; rea
     looksTheSame: 'A shop that is out of stock, or a buyer who changes an order.',
   },
   debit_at_limit_at_once: {
-    rule: `One account collected ${LIMITS.debitTakes} percent or more of the limit of a period within ${LIMITS.debitBlocks} blocks of the signing, under debit orders of ${LIMITS.debitPayers} different payers or more, within ${WINDOW} blocks.`,
+    rule: `One account collected ${LIMITS.debitTakes} percent or more of the limit of one period, in that period and within ${LIMITS.debitBlocks} blocks of the signing, under debit orders of ${LIMITS.debitPayers} different payers or more, within ${WINDOW} blocks.`,
     looksTheSame: 'A subscription whose first fee is as high as its limit.',
   },
   new_accounts_from_one_funder: {
-    rule: `One account paid ${LIMITS.newAccounts} accounts or more, each of which signed its first transaction within ${WINDOW} blocks after that, and all of these first transactions lie within ${WINDOW} blocks.`,
+    rule: `One account paid ${LIMITS.newAccounts} accounts or more by instant payments, each of which signed its first transaction within ${WINDOW} blocks after that, and all of these first transactions lie within ${WINDOW} blocks.`,
     looksTheSame: 'The faucet of a test network, an employer, or a shop that opens accounts for its customers.',
   },
 };
@@ -104,19 +106,19 @@ export interface Finding {
   readonly accounts: readonly string[];
 }
 
-/** A finding in one sentence of this server. */
+/** A finding in one sentence of this server, that may stand behind its name. The count is that of the moment when the rule was met, so it is the least. */
 export function says({ pattern, role, count, height }: Finding): string {
   const what: Record<PatternName, string> = {
-    tiny_payments: `one account ${role === 'sender' ? 'signed' : 'received'} ${count} instant payments that were no higher than their fee`,
-    fan_out_from_new_account: `an account signed its first transaction and paid ${count} different accounts`,
+    tiny_payments: `one account ${role === 'sender' ? 'signed' : 'received'} at least ${count} instant payments that were no higher than their fee`,
+    fan_out_from_new_account: `an account signed its first transaction and paid at least ${count} different accounts`,
     circle: `a payment came back to its first account after ${count} steps`,
-    refund_series: `one account signed ${count} refunds`,
-    dispute_series: `${count} held payments ${role === 'sender' ? 'from' : 'to'} one account became disputed`,
-    held_payments_called_back: `${count} held payments ${role === 'sender' ? 'from' : 'to'} one account were asked back`,
-    debit_at_limit_at_once: `one account collected close to the limit at once under debit orders of ${count} payers`,
-    new_accounts_from_one_funder: `one account paid ${count} accounts that then signed their first transaction`,
+    refund_series: `one account signed at least ${count} refunds`,
+    dispute_series: `at least ${count} held payments ${role === 'sender' ? 'from' : 'to'} one account became disputed`,
+    held_payments_called_back: `at least ${count} held payments ${role === 'sender' ? 'from' : 'to'} one account were asked back`,
+    debit_at_limit_at_once: `one account collected close to the limit at once under debit orders of at least ${count} payers`,
+    new_accounts_from_one_funder: `one account paid at least ${count} accounts that then signed their first transaction`,
   };
-  return `This pattern was seen: ${what[pattern]}, within the ${WINDOW} blocks up to block ${height}.`;
+  return `this pattern was seen: ${what[pattern]}, within the ${WINDOW} blocks up to block ${height}.`;
 }
 
 /** One thing that a rule counts. */
@@ -324,7 +326,8 @@ export class Patterns {
     }
     let tries = 0;
     const before = this.into.of(next.from);
-    for (let i = before.length - 1; i >= 0 && tries < LIMITS.circleTries; i -= 1) {
+    const until = Math.max(0, before.length - LIMITS.circleLooks);
+    for (let i = before.length - 1; i >= until && tries < LIMITS.circleTries; i -= 1) {
       const step = before[i] as Step;
       if (step.order > next.order || (step.from === end && steps.length + 1 < LIMITS.circleLeast)) continue; // later, or only there and back
       if (next.amount > step.amount || next.amount * 100n < step.amount * LIMITS.circleKeeps || steps.some(({ from }) => from === step.from)) continue;
@@ -343,7 +346,9 @@ export class Patterns {
     if (height - mandate.height > LIMITS.debitBlocks) {
       return;
     }
-    const all = this.taken.add(mandate.id, { height, id, amount });
+    // A limit is that of one period, so what is taken in another does not add to it.
+    const period = Math.floor((height - mandate.height) / mandate.period);
+    const all = this.taken.add(`${mandate.id} ${period}`, { height, id, amount });
     const sum = all.reduce((total, one) => total + one.amount, 0n);
     const isMost = (taken: bigint): boolean => taken * 100n >= mandate.limit * LIMITS.debitTakes;
     if (!isMost(sum) || isMost(sum - amount)) {

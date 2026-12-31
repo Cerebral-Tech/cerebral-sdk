@@ -17,18 +17,19 @@ const TOOLS = ['get_observer_status', 'list_findings', 'ask_observer'];
 /** What no text of this server may say of anybody, and what it may not ask for. */
 const VERDICT = /\b(safe|harmless|innocent|honest|trustworth\w*|fraud\w*|scam\w*|crimin\w*|thie\w*|guilt\w*|suspicious|send|deposit|seed)\b/i;
 
-async function served(chain: ReplayChain, model?: FakeModel, modelMs: number | undefined = 50, options: Partial<ObserverOptions> = {}, submit = false) {
+async function served(chain: ReplayChain, model?: FakeModel, modelMs: number | 'default' = 50, options: Partial<ObserverOptions> = {}, submit = false) {
   const observer = new Observer({ gatewayUrl: 'https://gateway.example', fetch: chain.fetch, requestsPerSecond: 1e9, retryMs: 5, from: 1, ...options });
   running.push(observer);
   observer.start();
   while (observer.seenTo < chain.height) await new Promise((done) => setTimeout(done, 2));
-  const tools = new ChainTools({ gatewayUrl: 'https://gateway.example', submit, spacingMs: 0, retryBaseMs: 0, fetch: chain.fetch, observer: { observer, model, modelMs } });
+  const tools = new ChainTools({ gatewayUrl: 'https://gateway.example', submit, spacingMs: 0, retryBaseMs: 0, fetch: chain.fetch, observer: { observer, model, modelMs: modelMs === 'default' ? undefined : modelMs } });
   const call = async (name: string, args: unknown = {}): Promise<any> => {
     const { content, isError, structuredContent } = await tools.call(name, args);
     const parsed = JSON.parse(content[0].text);
     if (isError) return parsed;
     expect(parsed).toEqual(structuredContent);
     expect(fault(tools.list.find((tool) => tool.name === name)!.outputSchema, structuredContent)).toBeUndefined();
+    if (!TOOLS.includes(name)) return parsed;
     expect(parsed.label).toBe(LABEL);
     expect(JSON.stringify({ ...parsed, notice: '' })).not.toMatch(VERDICT);
     return parsed;
@@ -141,7 +142,8 @@ describe('a question', () => {
     expect(ring.answer).toContain('The account that was asked about is one of those in the circle, and the rule counts none more than another.');
     expect((await call('list_findings', { account: acct(160) })).findings[0].askedAccount).toBe('took_part');
     expect((await call('list_findings', {})).findings[0].askedAccount).toBeNull();
-    expect((await served(chain, mentions('F1'))).call('ask_observer', { question: 'q', account: acct(160) })).resolves.toMatchObject({ answer: expect.stringContaining('only took part') });
+    const byModel = await (await served(chain, mentions('F1'))).call('ask_observer', { question: 'q', account: acct(160) });
+    expect([byModel.orderedBy, byModel.answer]).toEqual(['model', expect.stringContaining('only took part')]);
   });
 
   it('about an account with no finding claims no more than is known', async () => {
@@ -282,7 +284,7 @@ describe('a model that cannot be trusted', () => {
 
   it('has 20 seconds when nothing else is set, and the gateway 5 for its status', async () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout');
-    const { call } = await served(seeded(), honest(), undefined);
+    const { call } = await served(seeded(), honest(), 'default');
     await call('ask_observer', { question: 'What was seen?', account: acct(180) });
     const times = timeout.mock.calls.map(([ms]) => ms);
     timeout.mockRestore();

@@ -44,7 +44,7 @@ export type Schema = TextSchema | NumberSchema | TruthSchema | ListSchema | Obje
 export function fault(schema: Schema, value: unknown, at = ''): string | undefined {
   const wrong = (what: string): string => `${at === '' ? 'the whole' : at} ${what}`;
   if (typeof schema.type !== 'string' && value === null) {
-    return undefined;
+    return 'enum' in schema && schema.enum ? wrong('is not one of its words') : undefined; // as in JSON Schema, whose list then lacks null
   }
   if (isNumber(schema)) {
     return Number.isSafeInteger(value) && (value as number) >= schema.minimum && (value as number) <= schema.maximum

@@ -1,7 +1,7 @@
 /** Runs the server over stdio. An AI client starts it and ends it by closing its input. `main.ts` is the program, and a test runs it with a stand-in for a language model. */
 
 import { Console } from 'node:console';
-import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/stdio';
 import { direct } from './direct.js';
 import type { AnswerModel } from './observer/answers.js';
 import { Observer } from './observer/observer.js';
@@ -29,27 +29,35 @@ function settingsOf(): Settings | undefined {
 /** How long what is under way may still take once the client is gone. Nobody reads its answer. */
 const LEAVE_MS = 1_000;
 
-/** Serve until the input ends. `model` words the answers of the observer, and code does when there is none or it takes longer than `modelMs`. */
+/** The end of the connection, whatever ended it: the input is over, nobody reads the output, or a line is too long. The MCP SDK closes this in each case, and not when it only puts one server object in place of another. */
+class Wire extends StdioServerTransport {
+  private readonly gone: () => void;
+  constructor(gone: () => void) {
+    super();
+    this.gone = gone;
+  }
+  override async close(): Promise<void> {
+    this.gone();
+    await super.close();
+  }
+}
+
+/** Serve until the connection ends. `model` chooses what an answer of the observer mentions, and code does when there is none or it takes longer than `modelMs`. */
 export function run(model?: AnswerModel, modelMs?: number): void {
   const settings = settingsOf();
-  let observer: Observer | undefined;
-  // End the process, at once when nothing is under way. The end of the input alone tells that the client is gone: the
-  // MCP SDK also closes a server when a client that asked what it speaks opens with a handshake.
-  const leave = (): void => {
-    observer?.stop();
-    setTimeout(() => process.exit(), LEAVE_MS).unref();
-  };
-  process.stdin.once('end', leave).once('close', leave);
   if (!settings) {
     return;
   }
   const { gatewayUrl, chainId, submit, observe, observeFrom } = settings;
-  if (observe) {
-    observer = new Observer({ gatewayUrl, chainId, from: observeFrom, fetch: direct });
-    observer.start();
-  }
+  const observer = observe ? new Observer({ gatewayUrl, chainId, from: observeFrom, fetch: direct }) : undefined;
+  observer?.start();
   const tools = new ChainTools({ gatewayUrl, chainId, submit, fetch: direct, observer: observer && { observer, model, modelMs } });
+  // End the process, at once when nothing is under way.
+  const leave = (): void => {
+    observer?.stop();
+    setTimeout(() => process.exit(), LEAVE_MS).unref();
+  };
   // An error of the protocol may hold the line that was read, so the log says only that there was one.
-  serveStdio(() => createServer(tools, log), { onerror: () => log('a message could not be read or answered') });
-  log(`ready. Submitting is ${submit ? 'on' : 'off'}. The observer is ${observe ? `on, with its answers worded by ${model ? 'a model' : 'code'}` : 'off'}.`);
+  serveStdio(() => createServer(tools, log), { transport: new Wire(leave), onerror: () => log('a message could not be read or answered') });
+  log(`ready. Submitting is ${submit ? 'on' : 'off'}. The observer is ${observe ? `on, with ${model ? 'a model that orders its answers' : 'answers in the order of code'}` : 'off'}.`);
 }
