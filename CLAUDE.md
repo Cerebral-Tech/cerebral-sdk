@@ -51,7 +51,7 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 |---|---|---|
 | Install | `npm ci` | pass. Its `prepare` script builds `dist/` where a file of it is missing, and else leaves it as it is |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 1291 tests in 32 files, golden vectors, recorded gateway answers and the tools of `mcp/` included |
+| Tests | `npm test` | pass, 1419 tests in 34 files on 2026-12-31, golden vectors, recorded gateway answers and the tools of `mcp/` included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |
@@ -61,6 +61,7 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 | Harness | `npm run test:harness -- <cerebral-node checkout>` | pass, 7 tests |
 | MCP server | in `mcp/`, after the root's build: `npm ci`, `npm run typecheck`, `npm test`, `npm audit` | pass, 24 tests, 0 vulnerabilities. No CI job runs it. It needs `openssl` |
 | Observer devnet | in `mcp/`: `npm run test:observer-devnet -- <cerebral-node checkout>` | pass, 12 findings, the same after a restart |
+| Names devnet | `scripts/devnet-test.sh <cerebral-node checkout> scripts/names-check.ts` | pass on 2026-12-31 at the commit in `contract/SOURCE`. The devnet must take kind 64 |
 | MCP devnet | in `mcp/`: `npm run test:devnet -- <cerebral-node checkout>` | pass, 4 tests |
 | Install from git | `npm run test:install`, for another npm with `NPM_CLI=<its npm-cli.js>` | pass with npm 10.9.9, 11.21.3 and 12.2.3. It takes the last commit |
 | Tabs | `CHROMIUM=<program> npm run test:tabs -- 600` | pass with Chromium 145: 900 names paid once each, by the locks, and a count of 50,000 steps with none lost, by the number in the database. It downloads no browser and takes some 7 minutes |
@@ -69,6 +70,8 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 There is no app to boot: the SDK needs an enclave on the device, which is not built yet. `examples/fintech-sample-app/` shows the intended use. `scripts/devnet-test.sh <cerebral-node checkout>` plays the enclave's part and tests the built package against a devnet, which no CI job does. `@cerebral/sdk/devnet` (`src/devnet.ts`) starts one for an app's tests. `src/index.ts` must never lead to it, since it uses Node's modules.
 
 ## The MCP server
+
+Names (`src/names.ts`, `src/lookup.ts`, `docs/plans/x6-names.md`): a payer signs an account and never a name, so no builder looks a name up. A lookup gives the account of a name that nobody confirmed only through `confirm`, and a registered look-alike is a warning and never an answer. The memory that does not read is an error and never empty.
 
 `mcp/` is a private package that lets an AI client read the chain and pass on signed bytes. It must hold no key and repeat no input that it refuses, must answer `unknown` and never a failure once bytes may have left, must say in every error of a submit that an earlier call may have sent the payment, must ask the gateway through `direct.ts` alone, and must give text of strangers in hexadecimal or not at all. Its tools (`mcp/src/`, without `server.ts`, `run.ts` and `main.ts`) import nothing but the SDK and Node's modules, so that the root's `npm test` runs them.
 
