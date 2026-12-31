@@ -41,8 +41,8 @@ The rules for a wallet are in the shape of the result, as those of a payment are
 | Case | When | What it gives | Rule |
 |---|---|---|---|
 | `known` | The person confirmed this name before, and the chain gives the same account | `account` | NW2 |
-| `first` | A block holds the name, and nobody here confirmed it yet | `accountToCheck`, `warnings` and `confirm()`, which keeps the account and gives it | NW1, NW7 |
-| `changed` | The chain gives another account than the one that was confirmed, or none | `kept` and `given`. No name moves, so the answer is false or of another network | NW2 |
+| `first` | A block holds the name, and nobody here confirmed it yet | `accountToCheck`, `warnings` and `confirm(check)`, which keeps the account and gives it | NW1, NW7 |
+| `changed` | The chain gives another account than the one that was confirmed, or none, or has no names at all | `kept` and `given`. No name moves, so the answer is false or of another network | NW2 |
 | `free` | No block holds the name | `lookAlike`, a warning that names a registered name that reads the same | NW4, NW8 |
 | `noNames` | The network takes no names, or its node is older | Nothing | |
 
@@ -53,10 +53,11 @@ What a hurried developer writes, and what comes of it:
 | `to: 'corner-shop'` in a payment | The builder refuses it as `name_in_place_of_account` (ND4). No builder looks a name up |
 | `(await gateway.getName(name, memory)).account` | Does not compile |
 | `match` with `known` alone | Does not compile, and throws in JavaScript |
-| `first: (payee) => payee.confirm()`, with no question | It pays. The name `accountToCheck`, the word `confirm` and its comment say what was left out. No code can see a person |
+| `first: (payee) => payee.confirm()`, with no question | Does not compile, and is refused as `not_compared` |
+| `confirm({ comparedWithPayee: 'in_person', warningsShown: warnings })`, with no question | It pays. The developer has written something untrue, which a reviewer can see. No code can see a person |
 | `free: ({ lookAlike }) => lookAlike.registered` as the account | A builder refuses it, since it is a name |
 
-**Who remembers.** The app gives a store with `getItem` and `setItem`, such as `localStorage`, as it does for `SafeSender`. The SDK keeps under `cerebral-names:<chain>` the account of each name that was confirmed, and the height at which it last saw a name free, for the newest 200. That second list is what NW7 asks for: whoever sees a lookup can register the name before the payee does. The store is a second argument of `getName` that cannot be left out.
+**Who remembers.** The app gives a store with `getItem` and `setItem`, such as `localStorage`, as it does for `SafeSender`. The SDK keeps under `cerebral-names:<chain>` the account of each name that was confirmed, and the height at which it last saw a name free, for the newest 200. A sighting is kept by the reading of the name, since whoever takes `corner-shop` takes `cornershop` with it. That second list is what NW7 asks for: whoever sees a lookup can register the name before the payee does. The store is a second argument of `getName` that cannot be left out.
 
 | What the store does | What follows |
 |---|---|
@@ -72,6 +73,10 @@ Two lookups at once in one app wait for each other, so neither loses what the ot
 
 **Letters that look alike** (NW5). A `first` warns when the name differs from a confirmed one only by `rn` and `m`, `vv` and `w`, `cl` and `d`, `i`, `1` and `l`, `5` and `s`, `0` and `o`, or hyphens.
 
+**Names that are close.** It also warns when one name holds the other, or they differ by one letter or two that changed places. Both have six letters or more, without hyphens. `mybank-support` after `mybank` is the case that ADR-011 names.
+
+**The words of `confirm`.** `in_person` and `channel_known_before` are the two ways of NW7. The second is not `known_channel`, since an invoice that brings a false name comes over a channel that is known by then. `warningsShown` is the list and not `true`, so that an app that shows two kinds and gets a third is refused as `warnings_not_shown`. Neither asks for a part of the account: a stranger can make one that ends as another does.
+
 ### A gateway that lies
 
 | Lie | Seen |
@@ -79,10 +84,12 @@ Two lookups at once in one app wait for each other, so neither loses what the ot
 | An answer for another name, half a registration, one in the future, a look-alike that reads otherwise, an account on a chain that takes no names | Yes, `bad_answer` |
 | Another account for a name that was confirmed | Yes, `changed` |
 | A false account at the first lookup | **No.** No answer has a proof. The transaction that it names could be made up as well, since no answer has its signature. That is why a person checks the account with the payee |
+| An account for a name that reads as a confirmed one, or no look-alike where one was confirmed. Row NR6 lets one account have each reading | Yes, `contradicts_confirmed_name` |
+| No names on a network where one was confirmed | Yes, `changed` for that name and `contradicts_confirmed_name` for others |
 | Another chain, under which a confirmed name would be a new one | Yes. `getName` refuses a client that was given neither `chainId` nor `network` |
 | That a name is free, or old | No |
 
-A node that is behind the height at which a name was confirmed may not have it yet. That is `node_behind`, an error that may pass, and no `changed`.
+A node from before the block that registered a confirmed name does not have it yet. That is `node_behind`, an error that may pass, and no `changed`. It holds for a day of blocks at most. Without that end, one false height at the first lookup would make every later node one that is behind.
 
 ## 4. `SafeSender`
 

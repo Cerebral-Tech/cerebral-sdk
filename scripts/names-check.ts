@@ -128,7 +128,7 @@ const alike = found(await gateway.getName('c0rnershop', phone));
 deepEqual([alike.is, alike['lookAlike']], ['free', { kind: 'another_name_reads_the_same', registered: 'corner-shop' }]);
 say('c0rnershop is free, with the warning that corner-shop reads the same');
 
-const to: string = await first['confirm']();
+const to: string = await first['confirm']({ comparedWithPayee: 'in_person', warningsShown: first['warnings'] });
 let refused: string | undefined;
 try {
   buildInstantPayment(chainId, { from: payer.address, nonce: 0, to: 'corner-shop', amount: '2500' });

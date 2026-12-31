@@ -48,7 +48,7 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
   once it is given `HANDLE_RULE`, the text that a wallet shows first. `checkName` says
   whether an account could take a name. `getName` of `GatewayClient` looks one up and
   gives a `NameLookup` of five cases, which remembers the accounts that a person
-  confirmed. `name` and `names` stand in the answers of an account, a transaction and
+  confirmed. `confirm` takes a `NameCheck`, what the app claims that the person did. `name` and `names` stand in the answers of an account, a transaction and
   a history of a node that gives them. `nameFromHex` reads a registration.
 - `mcp/`, an MCP server for AI clients, in a package of its own that is not
   published: it reads the chain through a gateway and, when its operator turns

@@ -784,10 +784,11 @@ An account can take a name, such as `corner-shop`, and a payer can look it up. T
 network decides whether it takes names: 64 is then in `enabledKinds` of
 `getChainParams`. A devnet does. The rules are proposed, and no testnet takes names yet.
 
-**A name is public and permanent, and it leads to every payment of the account.**
-Nobody can change or remove it. It must never be a legal name, a phone number or an
-identity number. No check can tell a person's name from a handle, so the person must
-read the rule before they choose.
+**A name is public and permanent, and it leads to every payment of the account, past
+and future.** Nobody can change or remove it. It must never be a legal name, a birth
+date, a phone number or an identity number, nor the name or brand of someone else. No check can tell a person's name from a handle, so the person must
+read the rule before they choose. The builder asks for the rule. A registration that
+you write by hand is signed with no word of it.
 
 ```typescript
 import { HANDLE_RULE, buildNameRegister, checkName } from '@cerebral/sdk';
@@ -804,7 +805,9 @@ first and at most four digits. Hyphens do not count, `0` reads as `o` and `1` as
 so `c0rnershop` is taken once `corner-shop` is. The outcome is `refused` with
 `name_taken` when another account was first, or `account_has_name` when this account
 has one. No fee is paid. To try another handle after `name_taken`, `forget` the name
-of the send and `send` again. After `account_has_name`, read `name` of `getAccount` first.
+of the send and `send` again. Before you tell the person that they have no name, read
+`name` of `getAccount` some blocks later: a gateway can be wrong, and a copy that waits
+at another node can still commit. After `account_has_name`, read `name` of `getAccount` first.
 
 A payer looks a name up and pays the account:
 
@@ -812,9 +815,11 @@ A payer looks a name up and pays the account:
 const payee = await gateway.getName('corner-shop', storage);
 const account = await payee.match<string | undefined | Promise<string | undefined>>({
   known: ({ account }) => account, // the person checked it before
-  first: async ({ name, accountToCheck, warnings, confirm }) =>
-    // Have the person compare the account with the payee: in person, or over a channel they knew before.
-    (await personHasChecked(name, accountToCheck, warnings)) ? confirm() : undefined,
+  first: async ({ name, accountToCheck, warnings, confirm }) => {
+    // Show each warning, and have the person compare the whole account with the payee.
+    const comparedWithPayee = await personHasChecked(name, accountToCheck, warnings); // 'in_person', 'channel_known_before' or undefined
+    return comparedWithPayee && confirm({ comparedWithPayee, warningsShown: warnings });
+  },
   changed: () => show('This name leads to another account than before. Pay nobody.'),
   free: ({ lookAlike }) => show(lookAlike ? `Nobody has this name. Careful: ${lookAlike.registered} looks the same.` : 'Nobody has this name.'),
   noNames: () => show('This network has no names.'),
@@ -826,15 +831,25 @@ The result (`NameLookup`) opens only through `match`, with a function for each c
 (`name_in_place_of_account`): a payment is signed for the account that the person saw.
 
 - **`first` is the case that matters.** Anybody can take the name of a shop or a bank.
-  `confirm` keeps the account with the name, so that the person is asked once.
+  `confirm` keeps the account with the name, so that the person is asked once. It takes
+  what your app claims (`NameCheck`): how the account was compared, and which warnings
+  were shown. A channel counts when the person had it before and it did not bring them
+  the name. The e-mail with the name in it does not.
+- **Compare the whole account**, best by a scan. Never ask for its last characters: a
+  stranger can make an account that ends the same.
 - **Show each warning** (`NameWarning`): `recent`, registered less than seven days ago;
   `seen_free`, this device saw the name free before, and whoever saw that lookup may
-  have taken it; `looks_like_one_you_know`, such as `rnodern-bank` after `modern-bank`.
+  have taken it; `looks_like_one_you_know`, such as `rnodern-bank` after `modern-bank`;
+  `close_to_one_you_know`, such as `corner-shop-pay` after `corner-shop`. The last one
+  compares names from six letters on.
 - **`lookAlike` is a warning** and never "did you mean". It may be the stranger.
 - **The store** is the second argument, `localStorage` or one like it. It keeps which
   names were confirmed and which were free, so it tells whom this person looked up.
   Without its record each name is a `first` again. A damaged record is an error
   (`names_unreadable`), since a changed account would else pass for a new one.
+- **A confirmed name proves some lies.** No two names read the same and none is removed.
+  An answer that says otherwise is `changed` for the name itself, and for another name
+  the error `bad_answer` with the reason `contradicts_confirmed_name`.
 - **No answer has a proof.** A gateway can give a false account at the first lookup, and
   only the payee can tell. Before a large payment ask a second gateway too.
 - **A lookup tells the gateway** who is about to pay whom. An account that your app keeps

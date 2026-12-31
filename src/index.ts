@@ -75,7 +75,7 @@ export {
 // The name of an account: its rule, and what a lookup of it gives.
 export { HANDLE_RULE, checkName, nameFromHex } from './names.js';
 export type { NameRefusalReason } from './names.js';
-export type { NameCases, NameLookup, NameWarning } from './lookup.js';
+export type { NameCases, NameCheck, NameLookup, NameWarning } from './lookup.js';
 export type {
   BuilderRefusalReason,
   SignerIntent,

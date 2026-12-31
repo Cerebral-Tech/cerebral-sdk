@@ -16,7 +16,7 @@ import type { Hex } from './types.js';
  * later: a block is public and permanent.
  */
 export const HANDLE_RULE =
-  'A name is public and permanent, and it leads to every payment of this account. Nobody can change or remove it. Never use a legal name, a phone number or an identity number.';
+  'A name is public and permanent. It leads to every payment of this account, past and future. Nobody can change or remove it. Never use a legal name, a birth date, a phone number or an identity number, nor the name or brand of someone else.';
 
 /** Why no account can take a name: rows NR1 to NR4, in the order in which they are checked. */
 export type NameRefusalReason = (typeof RULE_REASONS)['NR1' | 'NR2' | 'NR3' | 'NR4'];
@@ -33,6 +33,31 @@ export const readingOf = (name: string): string => name.replace(/-/g, '').replac
 /** How a name looks to a person in a hurry (rule NW5). The chain takes two names that look alike, so a wallet warns. */
 export const looksOf = (name: string): string =>
   readingOf(name).replace(/i/g, 'l').replace(/5/g, 's').replace(/rn/g, 'm').replace(/vv/g, 'w').replace(/cl/g, 'd');
+
+/** From how many letters on a name is long enough that one like it is no chance. */
+const LONG = 6;
+
+/** Whether one name is in the other, or differs by one letter or by two that changed places. Short names are not close to any. */
+export const isClose = (one: string, other: string): boolean => [readingOf, looksOf].some((form) => isNear(form(one), form(other)));
+
+function isNear(one: string, other: string): boolean {
+  const [short, long] = one.length <= other.length ? [one, other] : [other, one];
+  if (short.length < LONG) {
+    return false;
+  }
+  if (long.includes(short)) {
+    return true;
+  }
+  let at = 0;
+  while (short[at] === long[at]) {
+    at += 1;
+  }
+  if (short.length < long.length) {
+    return short.slice(at) === long.slice(at + 1);
+  }
+  const swapped = short[at] === long[at + 1] && short[at + 1] === long[at];
+  return short.slice(at + 1) === long.slice(at + 1) || (swapped && short.slice(at + 2) === long.slice(at + 2));
+}
 
 /**
  * Check that an account could take a name, as a person types it. It asks no

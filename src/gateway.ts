@@ -20,7 +20,7 @@ import { CerebralError, CerebralErrorCode } from './errors.js';
 import type * as Gateway from './gateway.generated.js';
 import { INTERFACE_VERSION, MAX_PAGE_ITEMS, REASONS, REQUESTS_PER_SECOND, SUBMIT_REASONS } from './gateway.generated.js';
 import { checkChainId, parseAccount, parseHex32 } from './intent.js';
-import { NameLookup, NameMemory } from './lookup.js';
+import { NameMemory, type NameLookup } from './lookup.js';
 import { measure } from './measure.js';
 import { checkName, readingOf } from './names.js';
 import { Pace } from './pace.js';
@@ -235,8 +235,8 @@ export class GatewayClient {
    *   Native's `AsyncStorage`, or the store of a `SafeSender`. It holds which names the person looked up.
    * @throws {CerebralError} `invalid_argument` with the reason of {@link checkName} for a text that no account can take,
    *   with `names_unreadable` when the memory is damaged, or with `not_stored` when it keeps nothing; `bad_answer` for
-   *   an answer that contradicts itself, and with the reason `node_behind` when the node has not come as far as it had
-   *   when the name was confirmed.
+   *   an answer that contradicts itself, with the reason `contradicts_confirmed_name` for one that a name confirmed here
+   *   proves false, and with `node_behind` when the node is up to a day of blocks before the one that registered the name.
    */
   async getName(name: string, memory: SendStore, options: CallOptions = {}): Promise<NameLookup> {
     checkName(name);
@@ -246,9 +246,10 @@ export class GatewayClient {
     if (this.chainId === undefined) {
       throw CerebralError.invalidArgument('getName needs a client with chainId or network: a gateway that says which chain it serves could make a payee that was confirmed look like a new one.');
     }
+    const remembered = new NameMemory(memory, this.chainId);
     const { proposeIntervalMs, ledger } = (this.params ??= await this.getChainParams(options));
     if (!ledger.enabledKinds.includes(TxKind.NameRegister)) {
-      return new NameLookup({ lookup: 'noNames', with: undefined });
+      return remembered.judgeNone(name);
     }
     const path = `/v1/names/${name}`;
     let answer: Gateway.NameRecord;
@@ -256,12 +257,12 @@ export class GatewayClient {
       answer = await this.readFor<Gateway.NameRecord>('NameRecord', path, options, 'name', name);
     } catch (error) {
       if (CerebralError.is(error) && error.details?.httpStatus === 404 && error.details.reason === 'not_found') {
-        return new NameLookup({ lookup: 'noNames', with: undefined });
+        return remembered.judgeNone(name);
       }
       throw error;
     }
     checkRecord(answer, path);
-    return new NameMemory(memory, this.chainId).judge(answer, proposeIntervalMs);
+    return remembered.judge(answer, proposeIntervalMs);
   }
 
   /** One page of what happened to an account, newest first. */

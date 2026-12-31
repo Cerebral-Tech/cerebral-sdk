@@ -303,11 +303,13 @@ export function buildIdentityAttest(chainId: ChainId, intent: IdentityAttestInte
 /**
  * Build a `NameRegister` (0x40), by which an account takes a handle.
  *
- * **A name is public and permanent, and it leads to every payment of this
- * account. Nobody can change or remove it. Never use a legal name, a phone
- * number or an identity number.** No check can tell a person's name from a
+ * **A name is public and permanent. It leads to every payment of this account,
+ * past and future. Nobody can change or remove it. Never use a legal name, a
+ * birth date, a phone number or an identity number, nor the name or brand of
+ * someone else.** No check can tell a person's name from a
  * handle, so show the person that rule ({@link HANDLE_RULE}) and let them
- * choose the handle themselves.
+ * choose the handle themselves. A registration written by hand is signed with no
+ * word of the rule: only this builder asks for it.
  *
  * A network takes it when 64 is in the `enabledKinds` of its parameters. An
  * account takes one name. Whether the name is free is the chain's word:
