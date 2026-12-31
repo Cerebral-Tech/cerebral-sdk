@@ -51,7 +51,7 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 |---|---|---|
 | Install | `npm ci` | pass. Its `prepare` script builds `dist/` where a file of it is missing, and else leaves it as it is |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 1157 tests in 28 files, golden vectors, recorded gateway answers and the tools of `mcp/` included |
+| Tests | `npm test` | pass, 1171 tests in 29 files, golden vectors, recorded gateway answers and the tools of `mcp/` included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |

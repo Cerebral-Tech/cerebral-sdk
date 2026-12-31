@@ -42,6 +42,8 @@ An install by `github:` with no SSH key worked with npm 10 and 12, although the 
 - `scripts/prepare.test.ts`, in `npm test`, runs the script in a folder of its own with a builder that only writes files.
 - `npm run test:install` installs the last commit from git into a new app, uses both entries by `import` and `require` and by their types, installs the app again by its lock file, and links a checkout, `mcp/` included. No CI job runs it.
 
+Eleven faults were planted, one at a time, and a test fails for each. In `npm test`: no `prepare`, a build each time, a look at one file alone, silence without the tools, an exit status of 0 after a problem, the status of the build or its files not looked at, and for the references a kept one that is never known and any that is taken. In `npm run test:install`: `prepack` in place of `prepare`, and `dist` left out of `files`.
+
 ## Not tested
 
 pnpm, yarn and bun. Windows and macOS. An install by `github:` of a commit that has the script, since none is pushed.
