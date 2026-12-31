@@ -51,7 +51,7 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 |---|---|---|
 | Install | `npm ci` | pass. Its `prepare` script builds `dist/` where a file of it is missing, and else leaves it as it is |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 1264 tests in 32 files, golden vectors, recorded gateway answers and the tools of `mcp/` included |
+| Tests | `npm test` | pass, 1281 tests in 32 files, golden vectors, recorded gateway answers and the tools of `mcp/` included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |
@@ -59,7 +59,7 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 | Contract | `scripts/refresh-contract.sh --check <cerebral-node checkout>` | pass at the commit in `contract/SOURCE` |
 | Devnet | `npm run test:devnet -- <cerebral-node checkout>` | pass at the same commit |
 | Harness | `npm run test:harness -- <cerebral-node checkout>` | pass, 7 tests |
-| MCP server | in `mcp/`, after the root's build: `npm ci`, `npm run typecheck`, `npm test`, `npm audit` | pass, 19 tests, 0 vulnerabilities. No CI job runs it. It needs `openssl` |
+| MCP server | in `mcp/`, after the root's build: `npm ci`, `npm run typecheck`, `npm test`, `npm audit` | pass, 23 tests, 0 vulnerabilities. No CI job runs it. It needs `openssl` |
 | Observer devnet | in `mcp/`: `npm run test:observer-devnet -- <cerebral-node checkout>` | pass, 12 findings, the same after a restart |
 | MCP devnet | in `mcp/`: `npm run test:devnet -- <cerebral-node checkout>` | pass, 4 tests |
 | Install from git | `npm run test:install`, for another npm with `NPM_CLI=<its npm-cli.js>` | pass with npm 10.9.9, 11.21.3 and 12.2.3. It takes the last commit |
@@ -72,7 +72,7 @@ There is no app to boot: the SDK needs an enclave on the device, which is not bu
 
 `mcp/` is a private package that lets an AI client read the chain and pass on signed bytes. It must hold no key and repeat no input that it refuses, must answer `unknown` and never a failure once bytes may have left, must say in every error of a submit that an earlier call may have sent the payment, must ask the gateway through `direct.ts` alone, and must give text of strangers in hexadecimal or not at all. Its tools (`mcp/src/`, without `server.ts`, `run.ts` and `main.ts`) import nothing but the SDK and Node's modules, so that the root's `npm test` runs them.
 
-Its observer (`mcp/src/observer/`, `docs/plans/x15-observer.md`) names patterns by rules that must stay plain code: the same blocks give the same findings, and a new rule must look back over no more than `LOOKBACK`. A finding never says what an account is. A language model may only word an answer, gets stand-ins for ids, and its words are held to the facts. No provider's package and no key of one belongs here.
+Its observer (`mcp/src/observer/`, `docs/plans/x15-observer.md`) names patterns by rules that must stay plain code: the same blocks give the same findings, and a new rule must look back over no more than `LOOKBACK`. A finding never says what an account is, neither way. A language model writes no text: it chooses among sentences of code, out of a closed set, and gets stand-ins for ids. No provider's package and no key of one belongs here.
 
 ## Golden vectors
 

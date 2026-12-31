@@ -82,7 +82,7 @@ Anyone can write to a public chain. A result holds only hashes, addresses, amoun
 
 With `CEREBRAL_OBSERVER=on` the server also follows the chain, names patterns in it and answers questions about them.
 
-> **This is centralised inference on a testnet, by one operator.** It is no part of the consensus of the chain, and it may be wrong. A pattern that was seen is no proof of a wrong, and says nothing of who holds an account.
+> **This is centralised inference on a testnet, by one operator.** Code finds the patterns and writes every sentence. A language model, where there is one, only chooses which of them an answer mentions, and in what order. It is no part of the consensus of the chain, and it may be wrong. A pattern that was seen is no proof of a wrong, and none that was seen is no proof that all is well.
 
 | Tool | Takes | Gives |
 |---|---|---|
@@ -90,26 +90,27 @@ With `CEREBRAL_OBSERVER=on` the server also follows the chain, names patterns in
 | `list_findings` | `pattern`, `account`, `before`, `limit` up to 20 | Patterns that were seen, newest first |
 | `ask_observer` | `question`, and `account` or `finding` | An answer, with the findings that it rests on |
 
-A pattern is found by a rule that you can check by hand. Each finding gives its rule, a harmless reading and the transactions that it rests on.
+A pattern is found by a rule that you can check by hand. Each finding gives its rule, what else looks the same and the transactions that it rests on. When you ask about an account, it says whether the rule counts that account or whether it only took part.
 
 | Pattern | Seen when, within 600 blocks |
 |---|---|
 | `tiny_payments` | One account signs or receives 20 instant payments that are no higher than their fee |
 | `fan_out_from_new_account` | An account signs its first transaction and pays 10 accounts |
-| `circle` | A payment comes back to its first account through 3 to 5 accounts, with at least 90 percent kept at each step |
+| `circle` | An instant payment comes back to its first account through 3 to 5 accounts, with at least 90 percent kept at each step |
 | `refund_series` | One account signs 10 refunds |
 | `dispute_series` | 3 held payments from or to one account become disputed |
 | `held_payments_called_back` | 5 held payments from or to one account are asked back |
 | `debit_at_limit_at_once` | One account collects 90 percent of a limit within 10 blocks of the signing, from 3 payers |
 | `new_accounts_from_one_funder` | One account pays 10 accounts that then sign their first transaction |
 
-- No language model comes with the server. Code words the answers. `AnswerModel` in `src/observer/answers.ts` is the place for one. It would word answers and decide nothing, and what it says is dropped when it does not hold to the findings. One that is run by a provider would send it the questions.
-- After a start the observer reads up to 2400 blocks at 5 requests a second, some 8 minutes on a long chain. The state is `catching_up` until then. It keeps up with some 5 transactions a second.
+- No language model comes with the server. `AnswerModel` in `src/observer/answers.ts` is the place for one. It would choose the order of an answer and write nothing.
+- One that a provider runs would get: the question, the balance and the nonce of the account that you ask about, and of each finding the pattern, the role, the count and the heights. Accounts and transactions have stand-ins, and yet a balance with a nonce, or a height with a pattern, can point to one account on a public chain. Settle that with the people whose questions these are.
+- After a start the observer reads up to 2400 blocks at 5 requests a second, some 8 minutes on a long chain. The state is `catching_up` until then, and `not_begun` where `CEREBRAL_OBSERVER_FROM` lies beyond the end of the chain. It keeps up with some 5 transactions a second.
 - When the gateway is behind or gone, the answers say so and still give what was found before.
-- It keeps the newest 1000 findings in memory and writes nothing to a disk. Each server that an AI client starts has an observer of its own.
+- It keeps the newest 1000 findings in memory and writes nothing to a disk. At its bounds it takes some 400 MB, and a few at the pace that it can read. Each server that an AI client starts has an observer of its own.
 - An account is the pseudonym of a person. Do not use a finding to decide about one.
 
-The rules, what is harmless and looks the same, and how each is evaded are in [`docs/plans/x15-observer.md`](../docs/plans/x15-observer.md).
+The rules, what else looks the same, and how each is evaded are in [`docs/plans/x15-observer.md`](../docs/plans/x15-observer.md).
 
 ## What it writes and where
 

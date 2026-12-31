@@ -50,6 +50,7 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
 - An observer in `mcp/`, off until its operator turns it on: eight rules name
   patterns in the chain, and three read-only tools list them and answer questions.
   It is centralised inference on a testnet, and no language model comes with it.
+  One could choose the order of an answer, and code writes every sentence.
 
 ### Changed
 
