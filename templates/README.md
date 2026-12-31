@@ -48,6 +48,7 @@ CEREBRAL_NODE_PROGRAMS: 'https://<where>/<file>.tar.gz#sha256=<64 hexadecimal di
 | Keep the logs of the devnet | Only when a run with a devnet fails. They stay for 14 days as `devnet-logs` |
 
 - A green mark while the setting is empty says nothing of a chain. When your repository requires this check before a merge, know that it passes in that state.
+- A new push to a branch ends the run of the push before it, on `main` too. So not every commit of `main` is tested.
 - The devnet deletes its folder when it stops. To keep the logs, your tests pass `keepFolder` when `DEVNET_KEEP` is 1, as the examples do:
 
   ```typescript

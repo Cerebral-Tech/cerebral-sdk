@@ -54,6 +54,20 @@ test('the template has the least rights, no secret, and each action at a commit'
   expect(steps.find(({ name }) => name === 'Build the SDK')?.env?.['SDK_COMMIT']).toMatch(/^[0-9a-f]{40}$/);
 });
 
+test('no value from GitHub reaches a script, and a stranger cancels no run of others', () => {
+  for (const { name, run: script = '' } of steps) expect([name, script.includes('${{')]).toEqual([name, false]);
+  expect(text).toMatch(/^  group: app-tests-\$\{\{ github\.ref \}\}$/m); // the pull request's own, where head_ref is a name that a fork chooses
+});
+
+test('a script that the app does not have fails the run', async () => {
+  expect(steps.filter(({ run: script = '' }) => script.includes('--if-present'))).toEqual([]);
+  const [workspace, temp] = [join(folder, 'app'), join(folder, 'temp')];
+  for (const made of [workspace, temp]) mkdirSync(made);
+  writeFileSync(join(workspace, 'package.json'), JSON.stringify({ private: true }));
+  const ran = await runJob(workflow, { workspace, temp, only: [OFFLINE], set: { CEREBRAL_NODE_PROGRAMS: '' } });
+  expect([ran.steps[OFFLINE], ran.passed]).toEqual(['failed', false]);
+});
+
 test('the actions are at the commits of the repository of the SDK itself', () => {
   const own = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
   for (const { uses = '' } of steps) if (/checkout|setup-node/.test(uses)) expect(own).toContain(uses);
