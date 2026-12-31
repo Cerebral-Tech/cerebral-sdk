@@ -95,7 +95,7 @@ export class ReplayChain {
       }
       case 'MandateCollect': {
         const made = this.byId.get(body.mandateId)!;
-        return { ...base, type: 'collected', amount: body.amount, mandate: { id: body.mandateId, payer: made.signer, limit: (made.body as { capPerPeriod: bigint }).capPerPeriod, height: made.height } };
+        return { ...base, type: 'collected', amount: body.amount, mandate: { id: body.mandateId, payer: made.signer, limit: (made.body as { capPerPeriod: bigint }).capPerPeriod, period: Number((made.body as { periodBlocks: bigint }).periodBlocks), height: made.height } };
       }
       default:
         return { ...base, type: 'other' };
@@ -117,8 +117,8 @@ export class ReplayChain {
   refund(from: number, to: number, paymentId: string, amount = 100): string {
     return this.add(from, { type: 'Refund', paymentId, to: acct(to), amount: BigInt(amount), reference: ZERO });
   }
-  mandate(payer: number, payee: number, limit = 1000): string {
-    return this.add(payer, { type: 'MandateCreate', payee: acct(payee), capPerPeriod: BigInt(limit), periodBlocks: 100n, termBlocks: 1000n, reference: ZERO });
+  mandate(payer: number, payee: number, limit = 1000, period = 100): string {
+    return this.add(payer, { type: 'MandateCreate', payee: acct(payee), capPerPeriod: BigInt(limit), periodBlocks: BigInt(period), termBlocks: 1000n, reference: ZERO });
   }
   collect(payee: number, mandateId: string, amount: number): string {
     return this.add(payee, { type: 'MandateCollect', mandateId, amount: BigInt(amount), reference: ZERO });

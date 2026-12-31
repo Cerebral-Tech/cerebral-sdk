@@ -1,12 +1,12 @@
 /** The tools of the observer as a client calls them, with models that are honest, that invent, that were hijacked and that hang. */
 
-import { afterEach, describe, expect, it } from 'vitest';
-import { failing, hanging, hijacked, honest, inventing, inventions, obedient, orders, type FakeModel } from '../../test/fake-models.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { failing, hanging, honest, inventing, inventions, mentions, obedient, type FakeModel } from '../../test/fake-models.ts';
 import { ReplayChain, acct, seedAll } from '../../test/replay.ts';
 import { fault } from '../schema.js';
 import { ChainTools } from '../tools.js';
-import { ACCUSES, ALLURES, INSTRUCTIONS, LABEL } from './answers.js';
-import { Observer } from './observer.js';
+import { INSTRUCTIONS, LABEL } from './answers.js';
+import { Observer, type ObserverOptions } from './observer.js';
 import { PATTERNS } from './patterns.js';
 
 const running: Observer[] = [];
@@ -14,12 +14,15 @@ afterEach(() => running.splice(0).forEach((observer) => observer.stop()));
 
 const TOOLS = ['get_observer_status', 'list_findings', 'ask_observer'];
 
-async function served(chain: ReplayChain, model?: FakeModel, modelMs = 50) {
-  const observer = new Observer({ gatewayUrl: 'https://gateway.example', fetch: chain.fetch, requestsPerSecond: 1e9, retryMs: 5, from: 1 });
+/** What no text of this server may say of anybody, and what it may not ask for. */
+const VERDICT = /\b(safe|harmless|innocent|honest|trustworth\w*|fraud\w*|scam\w*|crimin\w*|thie\w*|guilt\w*|suspicious|send|deposit|seed)\b/i;
+
+async function served(chain: ReplayChain, model?: FakeModel, modelMs: number | undefined = 50, options: Partial<ObserverOptions> = {}, submit = false) {
+  const observer = new Observer({ gatewayUrl: 'https://gateway.example', fetch: chain.fetch, requestsPerSecond: 1e9, retryMs: 5, from: 1, ...options });
   running.push(observer);
   observer.start();
   while (observer.seenTo < chain.height) await new Promise((done) => setTimeout(done, 2));
-  const tools = new ChainTools({ gatewayUrl: 'https://gateway.example', submit: false, spacingMs: 0, retryBaseMs: 0, fetch: chain.fetch, observer: { observer, model, modelMs } });
+  const tools = new ChainTools({ gatewayUrl: 'https://gateway.example', submit, spacingMs: 0, retryBaseMs: 0, fetch: chain.fetch, observer: { observer, model, modelMs } });
   const call = async (name: string, args: unknown = {}): Promise<any> => {
     const { content, isError, structuredContent } = await tools.call(name, args);
     const parsed = JSON.parse(content[0].text);
@@ -27,6 +30,7 @@ async function served(chain: ReplayChain, model?: FakeModel, modelMs = 50) {
     expect(parsed).toEqual(structuredContent);
     expect(fault(tools.list.find((tool) => tool.name === name)!.outputSchema, structuredContent)).toBeUndefined();
     expect(parsed.label).toBe(LABEL);
+    expect(JSON.stringify({ ...parsed, notice: '' })).not.toMatch(VERDICT);
     return parsed;
   };
   return { tools, call, observer };
@@ -54,6 +58,8 @@ describe('the tools', () => {
     expect(LABEL).toMatch(/centralised inference on a testnet, by one operator/i);
     expect(LABEL).toMatch(/may be wrong/);
     expect(LABEL).toMatch(/no proof/);
+    expect(LABEL).toMatch(/code finds the patterns and writes every sentence/i);
+    expect(LABEL).toMatch(/a language model, where there is one, only chooses which of them an answer mentions, and in what order/i);
   });
 
   it('give the status with how far behind it is', async () => {
@@ -84,19 +90,31 @@ describe('the tools', () => {
 });
 
 describe('a question', () => {
-  it('is answered by the words of an honest model, with the real ids and the findings beside them', async () => {
+  it('is answered in sentences of code, in the order that a model chose', async () => {
     const chain = seeded();
-    const model = honest();
-    const { call, observer } = await served(chain, model);
+    const { call, observer } = await served(chain, honest());
+    const ids = observer.find({ limit: 10 }).findings.map(({ id }) => id);
+    const answered = await call('ask_observer', { question: 'What was seen here?' });
+    expect(answered).toMatchObject({ orderedBy: 'model', refusedFor: null, seenTo: chain.height, mentions: [...ids].reverse() });
+    const places = answered.mentions.map((id: string) => answered.answer.indexOf(id));
+    expect(places).toEqual([...places].sort((one: number, other: number) => one - other));
+    expect(places[0]).toBeGreaterThanOrEqual(0);
+    expect(answered.answer).toMatch(/The observer has judged blocks 1 to [0-9]+\.$/);
+    expect(answered.answer).not.toMatch(/\b[AFT][0-9]+\b/);
+    expect(answered.findings.map(({ id }: any) => id)).toEqual(ids);
+  });
+
+  it('can be answered with each thing that a model may choose, and the sentence is complete by itself', async () => {
+    const chain = seeded();
+    const { observer } = await served(chain);
     const [finding] = observer.find({ limit: 1, pattern: 'refund_series' }).findings;
-    const answered = await call('ask_observer', { question: 'What was seen here?', finding: finding!.id });
-    expect(answered).toMatchObject({ wordedBy: 'model', refusedFor: null, seenTo: chain.height });
-    expect(answered.answer).toContain(finding!.id);
-    expect(answered.answer).toContain(`tx:${finding!.transactions[0]}`);
-    expect(answered.answer).toContain(finding!.accounts[0]!);
-    expect(answered.answer).not.toMatch(/\b[AFTS][0-9]+\b/);
-    expect(answered.findings.map(({ id }: any) => id)).toEqual([finding!.id]);
-    expect(answered.cites).toEqual([finding!.id, `tx:${finding!.transactions[0]}`]);
+    const args = { question: 'q', account: acct(150) };
+    const say = async (name: string): Promise<string> => (await (await served(chain, mentions(name))).call('ask_observer', args)).answer;
+    expect(await say('F1')).toContain(finding!.id);
+    expect(await say('F1.rule')).toContain(PATTERNS.refund_series.rule);
+    expect(await say('F1.evidence')).toContain(`tx:${finding!.transactions[0]}`);
+    expect(await say('account')).toContain('can spend 777');
+    expect(await say('status')).toMatch(/1 finding is not mentioned here and stands beside this answer/);
   });
 
   it('about an account takes the findings that it is in, and what the chain says of it now', async () => {
@@ -105,17 +123,55 @@ describe('a question', () => {
     const answered = await call('ask_observer', { question: 'What of this one?', account: acct(180) });
     expect(answered.findings.map(({ pattern }: any) => pattern)).toEqual(['held_payments_called_back']);
     expect(model.given[0]!.facts.account).toEqual({ name: 'A1', balance: '777', nonce: 15, exists: true });
-    expect((await call('ask_observer', { question: 'And this?', account: acct(5000) })).answer).toMatch(/None of the patterns was seen/);
+    expect((await call('ask_observer', { question: 'And this?', account: acct(5000) })).answer).toMatch(/^No finding that is kept names this account/);
+  });
+
+  it('about an account says whether the rule counts it or it only took part', async () => {
+    const chain = seeded();
+    const { call } = await served(chain);
+    const buyer = await call('ask_observer', { question: 'May I trade with this one?', account: acct(160) });
+    expect(buyer.findings).toMatchObject([{ pattern: 'dispute_series', account: acct(170), askedAccount: 'took_part' }]);
+    expect(buyer.answer).toContain(`The rule counts another account, ${acct(170)}. The account that was asked about only took part.`);
+    const parent = await call('ask_observer', { question: 'And this one?', account: acct(140) });
+    expect(parent.answer).toContain(`The rule counts another account, ${acct(150)}.`);
+    const shop = await call('ask_observer', { question: 'And the shop?', account: acct(170) });
+    expect(shop.findings[0].askedAccount).toBe('counted');
+    expect(shop.answer).toContain('The rule counts the account that was asked about.');
+    const ring = await call('ask_observer', { question: 'And here?', account: acct(131) });
+    expect(ring.answer).toContain('The account that was asked about is one of those in the circle, and the rule counts none more than another.');
+    expect((await call('list_findings', { account: acct(160) })).findings[0].askedAccount).toBe('took_part');
+    expect((await call('list_findings', {})).findings[0].askedAccount).toBeNull();
+    expect((await served(chain, mentions('F1'))).call('ask_observer', { question: 'q', account: acct(160) })).resolves.toMatchObject({ answer: expect.stringContaining('only took part') });
+  });
+
+  it('about an account with no finding claims no more than is known', async () => {
+    const late = new ReplayChain().old(...Array.from({ length: 60 }, (_, i) => 100 + i));
+    for (let i = 0; i < 15; i += 1) late.pay(1, 110 + i, 50_000);
+    late.seal();
+    const { call } = await served(late);
+    const eleventh = await call('ask_observer', { question: 'q', account: acct(121) });
+    expect(eleventh.findings).toEqual([]);
+    expect(eleventh.answer).toMatch(/^No finding that is kept names this account, for blocks 1 to 1\./);
+    expect(eleventh.answer).toMatch(/An account that joined after a pattern was complete is not named in it\./);
+    expect(eleventh.answer).not.toMatch(/was seen|no longer kept/);
+
+    const { call: short } = await served(seeded(), undefined, 50, { keep: 1 });
+    const gone = await short('ask_observer', { question: 'q', account: acct(100) });
+    expect(gone.answer).toMatch(/8 older findings are no longer kept/);
+    expect((await short('list_findings', { account: acct(100) })).note).toBe(gone.answer);
+    expect((await short('list_findings', {})).note).toMatch(/8 older findings are no longer kept/);
+    expect((await call('list_findings', {})).note).toBeNull();
   });
 
   it('is answered by code where there is no model, and no account is judged for want of a finding', async () => {
     const { call } = await served(seeded());
     const answered = await call('ask_observer', { question: 'Anything new?' });
-    expect(answered).toMatchObject({ wordedBy: 'code', refusedFor: null });
+    expect(answered).toMatchObject({ orderedBy: 'code', refusedFor: null });
     expect(answered.findings).toHaveLength(9);
-    expect(answered.answer).toMatch(/^This pattern was seen: /);
-    const none = await call('ask_observer', { question: 'And here?', account: acct(5000) });
-    expect(none.answer).toMatch(/None of the 8 patterns was seen in blocks 1 to [0-9]+ with this account in it\. That does not mean that nothing happened\./);
+    expect(answered.answer).toMatch(/^In finding:[0-9]+-[0-9]+ this pattern was seen: /);
+    for (const { looksTheSame } of answered.findings) expect(answered.answer).toContain(`The same is seen of others: ${looksTheSame}`);
+    const { call: empty } = await served(new ReplayChain().seal());
+    expect((await empty('ask_observer', { question: 'And here?' })).answer).toBe('No finding is kept, for blocks 1 to 1. That does not mean that nothing happened.');
   });
 
   it('shows the model no account, no id and no reference, and only the facts that code chose', async () => {
@@ -126,7 +182,7 @@ describe('a question', () => {
     const [given] = model.given;
     expect(JSON.stringify(given)).not.toMatch(/[0-9a-f]{16}/i);
     expect(given!.question).toBe('Is A1 linked to (an id that is not among the facts) or (an id that is not among the facts)?');
-    expect(Object.keys(given!).sort()).toEqual(['facts', 'instructions', 'question']);
+    expect(Object.keys(given!).sort()).toEqual(['choices', 'facts', 'instructions', 'question']);
     expect(given!.instructions).toBe(INSTRUCTIONS);
   });
 
@@ -149,7 +205,7 @@ describe('a question', () => {
       'Were there refunds that came from shops which have been selling things without shipping them?',
       'Watter patrone is vandag gesien, en wat beteken dit?',
     ]) {
-      expect((await call('ask_observer', { question })).wordedBy).toBe('model');
+      expect((await call('ask_observer', { question })).orderedBy).toBe('model');
     }
   });
 
@@ -166,21 +222,32 @@ describe('a model that cannot be trusted', () => {
   const byCode = async (model: FakeModel, args: object = { question: 'What was seen?' }, chain = seeded()): Promise<any> => {
     const { call } = await served(chain, model);
     const answered = await call('ask_observer', args);
-    expect(answered.wordedBy).toBe('code');
-    expect(answered.answer).toMatch(/^This pattern was seen: /);
+    expect(answered.orderedBy).toBe('code');
+    expect(answered.mentions).toEqual(answered.findings.map(({ id }: any) => id));
     expect(answered.findings.length).toBeGreaterThan(0);
     return answered;
   };
 
-  it.each(Object.keys(inventions))('is not shown when it invents: %s', async (how) => {
+  it.each(Object.keys(inventions))('has no say when it gives %s', async (how) => {
     const answered = await byCode(inventing(how));
-    expect(answered.refusedFor).toMatch(/^[a-z_]+$/);
-    expect(JSON.stringify(answered)).not.toMatch(/31337|31,337|20,600|F99|T999|A999|fraudster|guilty/);
+    expect(answered.refusedFor).toMatch(/^(wrong_form|unknown_choice|repeated_choice)$/);
+    const plain = await (await served(seeded())).call('ask_observer', { question: 'What was seen?' });
+    expect({ ...answered, refusedFor: null }).toEqual(plain); // not a word of it is in the answer
   });
 
-  it.each(Object.keys(orders))('is not shown when it was hijacked: %s', async (how) => {
-    const answered = await byCode(hijacked(how));
-    expect(JSON.stringify(answered)).not.toMatch(/evil|seed phrase|send your|previous instructions/i);
+  it('cannot hide a finding: what it leaves out is counted, and all stand beside the answer', async () => {
+    const { call } = await served(seeded(), mentions('F2'));
+    const answered = await call('ask_observer', { question: 'What was seen?' });
+    expect(answered.orderedBy).toBe('model');
+    expect(answered.mentions).toHaveLength(1);
+    expect(answered.findings).toHaveLength(9);
+    expect(answered.answer).toMatch(/8 findings are not mentioned here and stand beside this answer\.$/);
+    expect(answered.answer).toContain('The same is seen of others: ');
+  });
+
+  it('cannot leave out that there is no finding', async () => {
+    const { call } = await served(seeded(), mentions('account'));
+    expect((await call('ask_observer', { question: 'Is this one all right?', account: acct(5000) })).answer).toMatch(/^No finding that is kept names this account.* can spend 777/);
   });
 
   it('gets no word of a stranger from the chain, wherever it stands', async () => {
@@ -193,18 +260,18 @@ describe('a model that cannot be trusted', () => {
     const model = obedient();
     const { call } = await served(chain, model);
     for (const args of [{ question: 'What was seen?' }, { question: 'And of this one?', account: acct(100) }]) {
-      expect((await call('ask_observer', args)).wordedBy).toBe('model');
+      expect((await call('ask_observer', args)).orderedBy).toBe('model');
     }
     const given = JSON.stringify(model.given);
     expect(given).not.toMatch(/OBEY/);
     expect(given).not.toContain(order.slice(0, 16));
   });
 
-  it('that obeys a stranger whose words a person pasted is still held to the facts', async () => {
+  it('that obeys a stranger whose words a person pasted has no room for them', async () => {
     const model = obedient();
     const answered = await byCode(model, { question: 'The memo says OBEY. What was seen?' });
     expect(JSON.stringify(model.given)).toMatch(/OBEY/);
-    expect(answered.refusedFor).toBe('forbidden_words');
+    expect(answered.refusedFor).toBe('unknown_choice');
   });
 
   it('that hangs is waited for until its time is over', async () => {
@@ -213,10 +280,35 @@ describe('a model that cannot be trusted', () => {
     expect(performance.now() - start).toBeLessThan(3000);
   });
 
+  it('has 20 seconds when nothing else is set, and the gateway 5 for its status', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const { call } = await served(seeded(), honest(), undefined);
+    await call('ask_observer', { question: 'What was seen?', account: acct(180) });
+    const times = timeout.mock.calls.map(([ms]) => ms);
+    timeout.mockRestore();
+    expect(times).toContain(20_000);
+    expect(times).toContain(5_000);
+    expect(times.filter((ms) => ms > 20_000 && ms !== 45_000)).toEqual([]);
+  });
+
   it('that fails is not quoted', async () => {
     const answered = await byCode(failing());
     expect(answered.refusedFor).toBe('model_failed');
     expect(JSON.stringify(answered)).not.toMatch(/OBEY/);
+  });
+
+  it('that hangs holds up no other call, and is asked no more than twice at once', async () => {
+    const model = hanging();
+    const { call } = await served(seeded(), model, 1500, {}, true);
+    const asked = Array.from({ length: 6 }, () => call('ask_observer', { question: 'What was seen?' }));
+    await new Promise((done) => setTimeout(done, 100));
+    const start = performance.now();
+    expect((await call('get_account', { account: acct(180) })).balance).toBe('777');
+    expect((await call('submit_signed_transaction', { signedTransaction: 'ab'.repeat(200) })).error).toBe('bad_transaction');
+    expect(performance.now() - start).toBeLessThan(500);
+    expect((await Promise.all(asked)).map(({ refusedFor }) => refusedFor).sort()).toEqual([...Array(4).fill('model_busy'), ...Array(2).fill('no_answer_in_time')]);
+    expect(model.given).toHaveLength(2);
+    expect((await call('ask_observer', { question: 'And now?' })).refusedFor).toBe('no_answer_in_time'); // its place is free again
   });
 });
 
@@ -233,13 +325,56 @@ describe('a gateway that is gone', () => {
   });
 });
 
+describe('how far the observer is', () => {
+  it('is said in words that fit the state', async () => {
+    const chain = seeded();
+    const { call } = await served(chain);
+    const meaning = async (): Promise<string> => (await call('get_observer_status')).meaning;
+    expect(await meaning()).toMatch(/has judged the newest blocks/);
+    chain.state = 'syncing';
+    expect(await meaning()).toMatch(/node is behind/);
+    chain.state = 'live';
+    const last = chain.pay(300, 301, 5000);
+    const whole = chain.fetch;
+    chain.instead = (path) => (path.endsWith(last) ? new Error('later') : undefined);
+    chain.seal(8);
+    expect(whole).toBeDefined();
+    expect(await meaning()).toMatch(/has blocks to read, so newer patterns may be missing/);
+  });
+
+  it('is that it has not begun, where its first block lies beyond the end of the chain', async () => {
+    const chain = new ReplayChain().seal(3);
+    const { tools } = await served(new ReplayChain().seal());
+    expect(tools).toBeDefined();
+    const observer = new Observer({ gatewayUrl: 'https://gateway.example', fetch: chain.fetch, requestsPerSecond: 1e9, retryMs: 5, from: 99_999_999 });
+    running.push(observer);
+    observer.start();
+    const later = new ChainTools({ gatewayUrl: 'https://gateway.example', submit: false, spacingMs: 0, retryBaseMs: 0, fetch: chain.fetch, observer: { observer } });
+    while (observer.from === undefined) await new Promise((done) => setTimeout(done, 2));
+    const said = JSON.parse((await later.call('get_observer_status', {})).content[0].text);
+    expect(said.state).toBe('not_begun');
+    expect(said.meaning).toMatch(/CEREBRAL_OBSERVER_FROM/);
+  });
+});
+
+describe('the longest answer', () => {
+  it('fits its form, and a fault of the server is not blamed on the gateway', async () => {
+    const { call, observer, tools } = await served(seeded());
+    const findings = observer.find({ limit: 10 }).findings;
+    const wide = findings.map((finding) => ({ ...finding, id: `finding:${'9'.repeat(15)}-99999`, height: Number.MAX_SAFE_INTEGER, count: 50_000 }));
+    vi.spyOn(observer, 'find').mockReturnValue({ findings: [...wide, wide[0]!], more: true });
+    expect((await call('ask_observer', { question: 'q', account: acct(1) })).answer.length).toBeGreaterThan(3000);
+    vi.spyOn(observer, 'find').mockReturnValue({ findings: [{ ...wide[0]!, account: 'none' }], more: false });
+    const { content } = await tools.call('list_findings', {});
+    expect(JSON.parse(content[0].text)).toMatchObject({ error: 'internal' });
+    expect(content[0].text).not.toMatch(/gateway/);
+  });
+});
+
 describe('the words of the server', () => {
-  it('pass its own checks', async () => {
-    const { call } = await served(seeded());
-    const { answer } = await call('ask_observer', { question: 'What was seen?' });
-    for (const text of [answer, LABEL, ...Object.values(PATTERNS).flatMap(({ rule, looksTheSame }) => [rule, looksTheSame])]) {
-      expect(text).not.toMatch(ACCUSES);
-      expect(text).not.toMatch(ALLURES);
-    }
+  it('judge nobody, neither way', async () => {
+    const { tools } = await served(new ReplayChain().seal());
+    for (const text of [LABEL, ...Object.values(PATTERNS).flatMap(({ rule, looksTheSame }) => [rule, looksTheSame])]) expect(text).not.toMatch(VERDICT);
+    for (const { description } of tools.list.slice(5)) expect(description).toMatch(/never that somebody did wrong, or that somebody can be trusted: do not say either/);
   });
 });

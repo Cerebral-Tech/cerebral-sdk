@@ -201,6 +201,35 @@ describe('what it keeps and gives', () => {
     expect([findings, forgotten]).toEqual([10, byRules(chain).length - 10]);
   });
 
+  it('keeps a thousand when nothing else is set', () => {
+    expect(MOST_FINDINGS).toBe(1000);
+  });
+
+  it('counts as live up to 5 blocks behind, and no further', async () => {
+    const chain = new ReplayChain().old(100).seal();
+    const never = new Promise<never>(() => undefined);
+    let held = '';
+    const observer = observe(chain, { from: 1, fetch: (url, init) => (held !== '' && url.endsWith(held) ? never : chain.fetch(url, init)) });
+    await upTo(observer, 1);
+    held = chain.pay(100, 101, 5000);
+    chain.seal(4);
+    const now = async (): Promise<string> => (await observer.status(AbortSignal.timeout(1000))).state;
+    expect([await now(), observer.seenTo]).toEqual(['live', 1]);
+    chain.seal();
+    expect([await now(), observer.seenTo]).toEqual(['catching_up', 1]);
+  });
+
+  it('reads transactions at the pace of a follower', async () => {
+    const chain = new ReplayChain().old(100);
+    for (let i = 0; i < 100; i += 1) chain.pay(100, 101, 5000);
+    chain.seal();
+    observe(chain, { from: 1, requestsPerSecond: 20, gatewayUrl: 'https://paced.example' });
+    await new Promise((done) => setTimeout(done, 900));
+    const read = chain.asked.filter((path) => path.startsWith('/v1/tx/')).length;
+    expect(read).toBeGreaterThan(3);
+    expect(read).toBeLessThanOrEqual(11); // half of what the gateway takes in a second
+  });
+
   it('asks for no more once it is stopped', async () => {
     const chain = new ReplayChain().seal(3);
     const observer = observe(chain, { from: 1 });

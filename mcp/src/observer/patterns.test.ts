@@ -2,7 +2,6 @@
 
 import { describe, expect, it } from 'vitest';
 import { ReplayChain, acct, seedAll } from '../../test/replay.ts';
-import { ACCUSES } from './answers.js';
 import { LOOKBACK, PATTERNS, WINDOW, Patterns, says, type Finding } from './patterns.js';
 
 /** Every finding of a chain, read from the block after `after`. */
@@ -67,6 +66,12 @@ describe('the threshold from both sides', () => {
     expect(seen(spread(WINDOW - 1))).toEqual([]); // blocks 1 and 601
   });
 
+  it('tiny_payments: held payments do not count', () => {
+    const chain = chainOf(...BUSY);
+    for (const i of upTo(20)) chain.hold(100, 101 + i, 1), chain.seal();
+    expect(seen(chain)).toEqual([]);
+  });
+
   const fan = (n: number, { old = false, twice = 0, wait = 0 } = {}): ReplayChain => {
     const chain = chainOf(...BUSY, ...(old ? [1] : []));
     if (wait > 0) chain.pay(1, 199, 5000), chain.seal(wait);
@@ -104,6 +109,44 @@ describe('the threshold from both sides', () => {
     steps.push(chain.pay(102, 100, 1_000_000));
     const [finding] = run(chain.seal());
     expect(finding).toMatchObject({ pattern: 'circle', account: null, count: 3, transactions: steps, accounts: [acct(100), acct(101), acct(102)] });
+  });
+
+  it('circle: no account twice', () => {
+    const chain = chainOf(...BUSY);
+    for (const [from, to] of [[100, 101], [101, 102], [102, 101], [101, 100]] as const) chain.pay(from, to, 1_000_000), chain.seal();
+    expect(seen(chain)).toEqual([]);
+  });
+  it('circle: held payments do not count', () => {
+    const chain = chainOf(...BUSY);
+    for (const i of upTo(3)) chain.hold(100 + i, 100 + ((i + 1) % 3), 1_000_000), chain.seal();
+    expect(seen(chain)).toEqual([]);
+  });
+  it('circle: looks at the 100 newest payments into an account, and takes no long time over more', () => {
+    const behind = (n: number): ReplayChain => {
+      const chain = chainOf(...BUSY);
+      chain.pay(100, 101, 1_000_000);
+      chain.pay(101, 102, 1_000_000);
+      for (const i of upTo(n)) chain.pay(110 + (i % 80), 102, 5000);
+      chain.pay(102, 100, 1_000_000);
+      return chain.seal();
+    };
+    expect(seen(behind(99))).toEqual(['circle/member']);
+    expect(seen(behind(100))).toEqual([]);
+
+    // Ten fitting payments into each of ten accounts, over three steps, and thousands that do not fit.
+    const chain = chainOf(...upTo(6000));
+    for (const c of upTo(10)) for (const d of upTo(10)) chain.pay(300 + d, 200 + c, 1_000_000);
+    for (const b of upTo(10)) for (const c of upTo(10)) chain.pay(200 + c, 100 + b, 1_000_000);
+    for (const b of upTo(10)) chain.pay(100 + b, 1, 1_000_000);
+    for (const i of upTo(5000)) chain.pay(1000 + i, 300 + (i % 10), 5000);
+    chain.seal();
+    for (const i of upTo(200)) chain.pay(1, 400 + i, 1_000_000);
+    chain.seal();
+    const patterns = new Patterns();
+    patterns.take(chain.facts[0]!);
+    const start = performance.now();
+    patterns.take(chain.facts[1]!);
+    expect(performance.now() - start).toBeLessThan(1500);
   });
 
   const refunds = (n: number): ReplayChain => {
@@ -148,12 +191,15 @@ describe('the threshold from both sides', () => {
     }
   });
 
-  const debits = ({ payers = 3, takes = [900], wait = 9, orders = 0 } = {}): ReplayChain => {
+  const debits = ({ payers = 3, takes = [900], wait = 9, orders = 0, times = 1, period = 100 } = {}): ReplayChain => {
     const chain = chainOf(...BUSY);
-    const made = upTo(orders || payers).map((i) => chain.mandate(110 + (i % payers), 100, 1000));
+    const made = upTo(orders || payers).map((i) => chain.mandate(110 + (i % payers), 100, 1000, period));
     chain.seal(wait);
-    for (const id of made) for (const amount of takes) chain.collect(100, id, amount);
-    return chain.seal();
+    for (const _ of upTo(times)) {
+      for (const id of made) for (const amount of takes) chain.collect(100, id, amount);
+      chain.seal();
+    }
+    return chain;
   };
   it('debit_at_limit_at_once: 90 percent, 10 blocks, 3 payers', () => {
     expect(seen(debits())).toEqual(['debit_at_limit_at_once/payee']);
@@ -162,12 +208,16 @@ describe('the threshold from both sides', () => {
     expect(seen(debits({ wait: 10 }))).toEqual([]);
     expect(seen(debits({ payers: 2 }))).toEqual([]);
     expect(seen(debits({ payers: 2, orders: 3 }))).toEqual([]);
+    // A tenth of the limit in each of nine periods is no limit taken at once.
+    expect(seen(debits({ takes: [100], times: 9, period: 1, wait: 0 }))).toEqual([]);
+    expect(seen(debits({ takes: [450], times: 2, period: 5, wait: 0 }))).toEqual(['debit_at_limit_at_once/payee']); // blocks 1 and 2 after it: one period
+    expect(seen(debits({ takes: [450], times: 2, period: 2, wait: 0 }))).toEqual([]); // and here two
   });
 
-  const funded = (n: number, { wait = 0, old = false, first = true } = {}): ReplayChain => {
+  const funded = (n: number, { wait = 0, old = false, first = true, held = false } = {}): ReplayChain => {
     const chain = chainOf(...BUSY);
     if (old) chain.old(...upTo(n));
-    for (const i of upTo(n)) chain.pay(100, i, 50_000);
+    for (const i of upTo(n)) if (held) chain.hold(100, i, 50_000); else chain.pay(100, i, 50_000);
     chain.seal(wait);
     if (first) for (const i of upTo(n)) chain.pay(i, 101, 5000 + i);
     return chain.seal();
@@ -178,6 +228,7 @@ describe('the threshold from both sides', () => {
     expect(seen(funded(10, { wait: WINDOW - 2 }))).toEqual(['new_accounts_from_one_funder/funder']);
     expect(seen(funded(10, { wait: WINDOW - 1 }))).toEqual([]);
     expect(seen(funded(10, { old: true }))).toEqual([]); // wages to people who have been there
+    expect(seen(funded(10, { held: true }))).toEqual([]);
     expect(seen(funded(10, { first: false }))).toEqual([]); // nobody has used the money yet
   });
 });
@@ -291,13 +342,17 @@ describe('the same input', () => {
 });
 
 describe('the words of a finding', () => {
-  it('say that a pattern was seen, name its harmless reading, and accuse nobody', () => {
+  it('say that a pattern was seen, and that the count is the least', () => {
     const chain = new ReplayChain();
     seedAll(chain);
     for (const finding of run(chain)) {
-      const { rule, looksTheSame } = PATTERNS[finding.pattern];
-      expect(says(finding)).toMatch(/^This pattern was seen: /);
-      for (const text of [says(finding), rule, looksTheSame]) expect(text).not.toMatch(ACCUSES);
+      expect(says(finding)).toMatch(/^this pattern was seen: /);
+      if (finding.pattern !== 'circle') expect(says(finding)).toMatch(/at least [0-9]+ /);
     }
+  });
+  it('name instant payments where held ones do not count', () => {
+    for (const name of ['tiny_payments', 'circle', 'new_accounts_from_one_funder'] as const) expect(PATTERNS[name].rule).toMatch(/instant payment/i);
+    expect(PATTERNS.fan_out_from_new_account.rule).toMatch(/instant or held/i);
+    expect(PATTERNS.refund_series.looksTheSame).toMatch(/school or a club/);
   });
 });

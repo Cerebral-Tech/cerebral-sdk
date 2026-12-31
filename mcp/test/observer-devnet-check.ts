@@ -164,7 +164,7 @@ test('each pattern, made with real transactions, is seen and can be asked about'
       t.diagnostic(`${id} ${pattern}, ${transactions.length} transactions`);
     }
     const answered = await server.call('ask_observer', { question: 'What was seen at this account?', account: spreader.address });
-    deepEqual([answered.wordedBy, answered.refusedFor], ['model', null]);
+    deepEqual([answered.orderedBy, answered.refusedFor], ['model', null]);
     t.diagnostic(answered.answer);
     t.diagnostic(answered.label);
   }, { server: FAKE });

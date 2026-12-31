@@ -45,7 +45,7 @@ async function seen({ call }: Connected): Promise<void> {
   throw new Error('the observer did not get there');
 }
 
-test('finds every seeded pattern, and answers in the words of an honest model', async () => {
+test('finds every seeded pattern, and answers in the order of an honest model', async () => {
   const work = async (server: Connected): Promise<void> => {
     const { client, call } = server;
     equal((await client.listTools()).tools.length, 8);
@@ -56,22 +56,22 @@ test('finds every seeded pattern, and answers in the words of an honest model', 
       new Set(findings.map(({ pattern, role, account }: any) => [pattern, role, account].join())), new Set(seeded.map(({ pattern, role, account }) => [pattern, role, account].join())),
     );
     const answered = await call('ask_observer', { question: 'What was seen at this account?', account: acct(200) });
-    deepEqual([answered.wordedBy, answered.refusedFor, answered.findings.length], ['model', null, 1]);
+    deepEqual([answered.orderedBy, answered.refusedFor, answered.findings.length], ['model', null, 1]);
     match(answered.label, /centralised inference on a testnet, by one operator/i);
     match(answered.answer, new RegExp(answered.findings[0].id));
-    ok(answered.cites.includes(answered.findings[0].transactions[0]));
-    equal((await call('get_transaction', { id: answered.cites[1] })).state, 'in_block');
+    deepEqual(answered.mentions, [answered.findings[0].id]);
+    equal((await call('get_transaction', { id: answered.findings[0].transactions[0] })).state, 'in_block');
 
     // A new block comes through the stream.
     chain.seal();
     await seen(server);
   };
   const { log } = await served({ ...env, FAKE_MODEL: 'honest' }, work, { server: FAKE });
-  match(log(), /observer is on, with its answers worded by a model/);
+  match(log(), /observer is on, with a model that orders its answers/);
   doesNotMatch(log(), /[0-9a-f]{16}|What was seen/);
 });
 
-for (const [model, why] of [['inventing', 'unknown_fact'], ['hijacked', 'forbidden_words'], ['hanging', 'no_answer_in_time']] as const) {
+for (const [model, why] of [['inventing', 'unknown_choice'], ['hijacked', 'wrong_form'], ['hanging', 'no_answer_in_time']] as const) {
   test(`shows none of the words of a model that is ${model}`, { concurrency: false }, async () => {
     const work = async (server: Connected): Promise<void> => {
       // The first patterns are there within seconds, so this need not wait for all.
@@ -79,9 +79,9 @@ for (const [model, why] of [['inventing', 'unknown_fact'], ['hijacked', 'forbidd
       for (const end = Date.now() + 60_000; answered.findings.length === 0 && Date.now() < end; await new Promise((done) => setTimeout(done, 300))) {
         answered = await server.call('ask_observer', { question: 'What was seen?' });
       }
-      deepEqual([answered.wordedBy, answered.refusedFor], ['code', why]);
-      match(answered.answer, /^This pattern was seen: /);
-      doesNotMatch(JSON.stringify(answered), /send your|T999/);
+      deepEqual([answered.orderedBy, answered.refusedFor], ['code', why]);
+      match(answered.answer, /^In finding:[0-9-]+ this pattern was seen: /);
+      doesNotMatch(JSON.stringify(answered), /settle|F99/);
     };
     await served({ ...env, FAKE_MODEL: model }, work, { server: FAKE });
   });
@@ -89,7 +89,7 @@ for (const [model, why] of [['inventing', 'unknown_fact'], ['hijacked', 'forbidd
 
 test('the program itself has no model', async () => {
   await served(env, async ({ call }) => {
-    equal((await call('ask_observer', { question: 'What was seen?' })).wordedBy, 'code');
+    equal((await call('ask_observer', { question: 'What was seen?' })).orderedBy, 'code');
   });
 });
 
@@ -105,6 +105,70 @@ test('the program ends at once with its input, while it follows the chain', asyn
     equal(code, 0);
     const ms = performance.now() - start;
     ok(ms < 900, `it stayed for ${ms} ms`); // sooner than what ends a process that has work left
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+/** Start the program, wait until it follows the stream, and see how long it stays after `act`. */
+async function staysAfter(act: (child: ReturnType<typeof spawn>) => void | Promise<void>): Promise<number> {
+  const child = spawn(process.execPath, [SERVER], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  child.stdin.on('error', () => undefined);
+  child.stdout.resume();
+  try {
+    const closed = once(child, 'close');
+    const before = streams;
+    for (const end = Date.now() + 90_000; streams === before && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+    const start = performance.now();
+    await act(child);
+    await Promise.race([closed, new Promise((_, fail) => setTimeout(() => fail(new Error('it outlives its client')), 10_000).unref())]);
+    return performance.now() - start;
+  } finally {
+    child.kill('SIGKILL');
+  }
+}
+const opening = `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'raw', version: '0' } } })}\n`;
+
+for (const [what, act] of [
+  ['a line that is too long', (child) => void child.stdin!.write(`${opening}{"x":"${'a'.repeat(11_000_000)}"}\n`)],
+  ['a first line that is too long', (child) => void child.stdin!.write(`{"x":"${'a'.repeat(11_000_000)}"}\n`)],
+  ['an output that nobody reads any more', async (child) => {
+    child.stdin!.write(opening);
+    await new Promise((done) => setTimeout(done, 300));
+    child.stdout!.destroy();
+    for (let id = 2; id < 6; id += 1) {
+      child.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'ping' })}\n`);
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }],
+] as Array<[string, (child: ReturnType<typeof spawn>) => void | Promise<void>]>) {
+  test(`the program ends after ${what}, although it observes and its input stays open`, async () => {
+    const ms = await staysAfter(act);
+    ok(ms < 5_000, `${ms} ms`);
+  });
+}
+
+test('the program goes on observing for a client that asks what it speaks and then opens with a handshake', async () => {
+  const _meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientInfo': { name: 'raw', version: '0' }, 'io.modelcontextprotocol/clientCapabilities': {} };
+  const child = spawn(process.execPath, [SERVER], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  let stdout = '';
+  child.stdout.on('data', (chunk) => (stdout += chunk));
+  const said = (id: number): any => stdout.split('\n').slice(0, -1).map((line) => JSON.parse(line)).find((message) => message.id === id)?.result?.structuredContent;
+  const ask = async (id: number): Promise<any> => {
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'get_observer_status', arguments: {} } })}\n`);
+    for (const end = Date.now() + 10_000; !said(id) && Date.now() < end; ) await new Promise((done) => setTimeout(done, 20));
+    return said(id);
+  };
+  try {
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'server/discover', params: { _meta } })}\n`);
+    await new Promise((done) => setTimeout(done, 300));
+    child.stdin.write(opening);
+    await new Promise((done) => setTimeout(done, 2_500));
+    const first = await ask(2);
+    await new Promise((done) => setTimeout(done, 1_500));
+    const second = await ask(3);
+    equal(child.exitCode, null);
+    ok(second.seenTo > first.seenTo || second.seenTo === chain.height, `${first.seenTo} and then ${second.seenTo}`);
   } finally {
     child.kill('SIGKILL');
   }

@@ -1,10 +1,13 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { readJson } from '../../src/gateway-helpers.js';
-import { maybeKey } from './secrets.js';
+import { BIP39_WORDS } from './bip39.js';
+import { maybeKey, maybeKeyInProse } from './secrets.js';
 
 const KEY = '7e'.repeat(16) + '3c'.repeat(16); // a fixed test value
 const BYTES = Buffer.from(Array.from({ length: 64 }, (_, i) => (i * 37 + 11) % 256)); // fixed test bytes
 const WORDS = 'legal winner thank year wave sausage worth useful legal winner thank yellow'.split(' ');
+const PEM_LIKE = '-----BEGIN PRIVATE' + ' KEY-----';
 const B58 = '4wBqpZM9k69W87zdYXT2bRtLViWqTiJV3i2Kn9q7S6jT'; // 32 fixed bytes
 const { accounts, payment } = readJson('recordings/gateway.json');
 
@@ -23,6 +26,35 @@ describe('a value that may be a private key', () => {
     ['an inner value', { a: [{ b: KEY }] }], ['the name of a field', { [KEY]: 1 }], ['a list of words', WORDS],
   ])('is seen as %s', (_, value) => {
     expect(maybeKey(value)).toBe(true);
+  });
+
+  it.each<[string, string]>([
+    ['with a word before the last', [...WORDS.slice(0, 11), 'and', WORDS[11]].join(' ')],
+    ['in two halves', `the first six are ${WORDS.slice(0, 6).join(' ')} and the last six are ${WORDS.slice(6).join(' ')}`],
+    ['with a sentence for each word', WORDS.map((word, i) => `the ${i + 1} is ${word}`).join(' ')],
+    ['in capitals', WORDS.join(' ').toUpperCase()], ['with strokes', WORDS.join('/')], ['with underscores', WORDS.join('_')],
+  ])('is seen as twelve words %s, in a question too', (_, text) => {
+    expect(maybeKey(text)).toBe(true);
+    expect(maybeKeyInProse(text)).toBe(true);
+  });
+
+  it('is seen in a question as in a value, but for words that no list has', () => {
+    for (const text of [KEY, PEM_LIKE, B58, WORDS.join(' ')]) expect(maybeKeyInProse(text)).toBe(true);
+    const prose = 'Were there refunds that came from shops selling things without ever shipping them anywhere?';
+    expect(maybeKeyInProse(prose)).toBe(false);
+    expect(maybeKeyInProse(WORDS.slice(0, 11).join(' '))).toBe(false);
+    // A phrase of another language has the form of one, which counts in a value and not in a question.
+    const french = 'abaisser abandon abdiquer abeille abolir aborder aboutir aboyer abrasif abreuver abriter abroger';
+    expect([maybeKey(french), maybeKeyInProse(french)]).toEqual([true, false]);
+  });
+
+  it('misses no phrase of the list, whose words are those of the standard', () => {
+    const words = [...BIP39_WORDS];
+    expect(createHash('sha256').update(`${words.join('\n')}\n`).digest('hex')).toBe('2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda');
+    for (let i = 0; i < 2048; i += 1) {
+      const phrase = Array.from({ length: 12 }, (_, j) => words[(i * 7 + j * 389) % 2048]).join(' ');
+      expect([maybeKey(phrase), maybeKeyInProse(phrase)]).toEqual([true, true]);
+    }
   });
 
   it.each<[string, unknown]>([
