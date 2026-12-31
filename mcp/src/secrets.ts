@@ -22,6 +22,8 @@ const RUN = /[A-Za-z0-9+/_-]{32,}/g;
 const HEX_ONLY = /^(0x)?[0-9a-f]+$/i;
 /** A word of a recovery phrase has 3 to 8 letters, and a phrase 12 words or more. Not many sentences have that many with no shorter one among them. */
 const PHRASE_WORDS = 12;
+/** Words of sentences that the list of recovery phrases (BIP-39, English) does not have. */
+const NO_PHRASE_WORD = /^(the|and|for|from|with|which|were|was|are|has|does|did|its|been|these|those)$/i;
 
 /** How much of a text and how many values are looked at. A key that was pasted stands near the beginning. */
 const MOST_TEXT = 5_000;
@@ -60,7 +62,7 @@ function isEncoded(run: string): boolean {
 function isPhrase(text: string): boolean {
   let run = 0;
   return text.split(/[^A-Za-z]+/).some((word) => {
-    if (word !== '') run = /^[A-Za-z]{3,8}$/.test(word) ? run + 1 : 0;
+    if (word !== '') run = /^[A-Za-z]{3,8}$/.test(word) && !NO_PHRASE_WORD.test(word) ? run + 1 : 0;
     return run >= PHRASE_WORDS;
   });
 }

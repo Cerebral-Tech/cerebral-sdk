@@ -11,6 +11,8 @@
 import { CerebralError, CerebralErrorCode, GatewayClient, decodeSignedTx, hexToBytes, isKnownReason, transactionId, verifySignedTx } from '@cerebral/sdk';
 import type { Gateway, GatewayFetch, SignedTx } from '@cerebral/sdk';
 import { DEFAULT_ITEMS, FINAL_REASONS, INTERFACE_VERSION, KINDS, MAX_STRANGE_BYTES, NOTICE, SUBMIT_TOOL, definitions, type ToolDefinition } from './definitions.js';
+import { ObserverTools, type ObserverSetup } from './observer/tools.js';
+import { Refusal } from './refusal.js';
 import { fault } from './schema.js';
 import { maybeKey } from './secrets.js';
 import type { Settings } from './settings.js';
@@ -28,6 +30,8 @@ export interface ChainToolsOptions extends Pick<Settings, 'gatewayUrl' | 'submit
   spacingMs?: number;
   retryBaseMs?: number;
   fetch?: GatewayFetch;
+  /** The observer, whose tools come after the others. There are none of it when not set. */
+  observer?: ObserverSetup | undefined;
 }
 
 /** What a call gives. `outcome` is one word for the log and holds nothing of the call. */
@@ -36,17 +40,6 @@ export interface ToolAnswer {
   readonly content: [{ type: 'text'; text: string }];
   readonly structuredContent?: Record<string, unknown>;
   readonly isError?: true;
-}
-
-/** Why a call is refused, in words of this server alone. */
-class Refusal extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly more: { reason?: string; retryAfterSeconds?: number } = {},
-  ) {
-    super(message);
-  }
 }
 
 type Fields = Record<string, unknown>;
@@ -69,7 +62,7 @@ const nextAfter = (reason: unknown): string => (reason === 'wrong_chain' ? OTHER
 
 export class ChainTools {
   readonly list: readonly ToolDefinition[];
-  private readonly run: Readonly<Record<string, (args: any, signal: AbortSignal) => Promise<Fields>>> = {
+  private readonly run: Record<string, (args: any, signal: AbortSignal) => Promise<Fields>> = {
     get_chain_status: (_, signal) => this.status(signal),
     get_account: (args, signal) => this.account(args, signal),
     get_transaction: (args, signal) => this.transaction(args, signal),
@@ -80,7 +73,9 @@ export class ChainTools {
   private readonly turns: Turns;
 
   constructor(private readonly options: ChainToolsOptions) {
-    this.list = definitions(options.submit);
+    const observer = options.observer && new ObserverTools(options.observer);
+    this.list = [...definitions(options.submit), ...(observer?.list ?? [])];
+    Object.assign(this.run, observer?.run);
     this.callMs = options.callMs ?? 45_000;
     this.turns = new Turns(options.atOnce ?? 4, options.spacingMs ?? 200);
   }
