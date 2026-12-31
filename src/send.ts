@@ -152,6 +152,14 @@ export interface RecoverOptions extends CallOptions {
   settle?: TransactionBuilder;
   /** How long to wait for blocks, in milliseconds. As in {@link SafeSenderOptions} when not set. How long a person takes to approve does not count. */
   waitMs?: number;
+  /**
+   * Declare that the store was put back from an old copy, such as a backup, so that later payments are missing from a
+   * record that reads well. It is then recovered like a lost one. The text stands for this one time that it was put back,
+   * for example `restored on 31 December, 14:05`: note it, pass the same one until you have called
+   * {@link SafeSender.confirmHistoryRead}, and a new one the next time. For a record that is not old it costs some 16
+   * payments and nothing else.
+   */
+  restored?: string;
 }
 
 /** What {@link SafeSender.recover} gives once nothing of the lost record can commit any more. */
@@ -292,6 +300,8 @@ interface Recovery {
   done: boolean;
   /** The names that the lost record told of. */
   lost: { name: string }[];
+  /** What the app calls the time that the store was put back, when it declared that. The same word goes on with this recovery. */
+  restored?: string;
 }
 
 /** The record of an account on a chain. */
@@ -547,29 +557,43 @@ export class SafeSender {
    * this can be called again, for example after a restart: it gives the same
    * answer and spends nothing.
    *
-   * @throws {CerebralError} with the reason `nothing_lost` for a record that reads and is the last, which is left as it is,
+   * A record that was put back from an old copy reads well, and nothing in it tells. Only the app can, with `restored`.
+   *
+   * @throws {CerebralError} with the reason `nothing_lost` for a record that reads and is the last that the sender knows
+   *   of, which is left as it is, `recovery_begun` when `restored` meets a recovery that began without that text,
    *   or `not_settled` while a nonce is open. Call it again then: it goes on to the same nonce. Until it has ended, every other call fails with `store_lost`.
    */
   async recover(options: RecoverOptions = {}): Promise<RecoveredStore> {
     const waitMs = checkTime(options.waitMs ?? this.waitMs, 'waitMs');
-    const { signal, settle } = options;
+    const { signal, settle, restored } = options;
+    if (restored !== undefined && (typeof restored !== 'string' || restored === '')) {
+      throw CerebralError.invalidArgument('restored must be a text of your own that stands for this one time that the store was put back.');
+    }
     const at = { nonce: undefined as number | undefined, below: 0, sent: false, reason: '' };
     const work = async (run: Run): Promise<RecoveredStore> => {
       const last = await this.last();
-      const old = await this.whatIsLeft();
+      const old = await this.whatIsLeft(restored !== undefined);
+      if (restored !== undefined && old.recovering !== undefined && old.recovering.restored !== restored) {
+        throw misuse(
+          'recovery_begun',
+          'The record holds a recovery that has begun, and this call changed nothing. It may be as old as the record. Call recover without restored to end it, then confirmHistoryRead. Then send nothing, and call recover with restored again.',
+        );
+      }
+      const word = restored ?? old.recovering?.restored;
       if (old.recovering?.done) {
         return { settledBelow: old.recovering.below, lost: old.names };
       }
       let rev = Math.max(old.rev, last.rev);
       at.below = Math.max(old.below, last.below ?? 0);
-      // The browser's database knows how far the lost ones went. Where it does not, a node says how far they can have gone.
-      let sure = old.recovering?.sure ?? last.below !== undefined;
+      // The browser's database knows how far the lost ones went. Where it does not, or may have been put back with the
+      // record, a node says how far they can have gone.
+      let sure = old.recovering?.sure ?? (last.below !== undefined && restored === undefined);
       let { damaged } = old;
       let begun = old.recovering;
       const write = (done: boolean): Promise<void> =>
         this.exclusive('record', async () => {
           rev += 1;
-          begun = { below: at.below, sure, done, lost: old.names.map((name) => ({ name })) };
+          begun = { below: at.below, sure, done, lost: old.names.map((name) => ({ name })), ...(word !== undefined && { restored: word }) };
           await this.write({ v: 1, chainId: this.chainId, from: this.from, rev, floor: at.below, payments: [], recovering: begun });
           if (damaged !== undefined) {
             // Kept for whoever looks into it. A store that has no room for it is no reason to stop.
@@ -658,8 +682,8 @@ export class SafeSender {
     });
   }
 
-  /** What a lost record still tells. A record that reads and is the last is not lost. */
-  private async whatIsLeft(): Promise<{ rev: number; below: number; names: string[]; damaged?: string; recovering?: Recovery }> {
+  /** What a lost record still tells. A record that reads and is the last is not lost, unless the app says that it is old. */
+  private async whatIsLeft(isOld: boolean): Promise<{ rev: number; below: number; names: string[]; damaged?: string; recovering?: Recovery }> {
     const text = (await this.store.getItem(this.record)) ?? undefined;
     let reason: string | undefined;
     try {
@@ -670,8 +694,11 @@ export class SafeSender {
         throw error;
       }
     }
-    if (reason === undefined && text !== undefined) {
-      throw misuse('nothing_lost', 'The record in the store reads and is the last one, so there is nothing to recover. It was left as it is.');
+    if (reason === undefined && text !== undefined && !isOld) {
+      throw misuse(
+        'nothing_lost',
+        'The record in the store reads and is the last one that the sender knows of. It was left as it is. That is no proof that nothing was lost: if the store was put back from a backup or another old copy, call recover with restored before you send anything.',
+      );
     }
     if (text === undefined) {
       return { rev: 0, below: 0, names: [] };
@@ -1307,6 +1334,7 @@ export class SafeSender {
           isCount(recovering?.below) &&
           typeof recovering.sure === 'boolean' &&
           typeof recovering.done === 'boolean' &&
+          (recovering.restored === undefined || typeof recovering.restored === 'string') &&
           Array.isArray(recovering.lost) &&
           recovering.lost.every((one) => typeof one?.name === 'string')
         )
