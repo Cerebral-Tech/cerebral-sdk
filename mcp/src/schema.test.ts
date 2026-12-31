@@ -11,6 +11,7 @@ const schema: Schema = {
     long: { type: 'string', minLength: 2, maxLength: 3 },
     count: { type: 'integer', minimum: 1, maximum: 5 },
     is: { type: 'boolean' },
+    height: { type: ['integer', 'null'], minimum: 1, maximum: 5 },
     none: { type: ['string', 'null'], pattern: '^x$' },
     list: { type: 'array', maxItems: 2, items: { type: 'integer', minimum: 0, maximum: 9 } },
   },
@@ -20,7 +21,8 @@ describe('what a value may be', () => {
   it('takes what the schema allows', () => {
     expect(fault(schema, { name: 'abc' })).toBeUndefined();
     expect(fault(schema, { name: 'a', word: 'on', long: 'ab', count: 5, is: false, none: null, list: [0, 9] })).toBeUndefined();
-    expect(fault(schema, { name: 'a', none: 'x' })).toBeUndefined();
+    expect(fault(schema, { name: 'a', none: 'x', height: null })).toBeUndefined();
+    expect(fault(schema, { name: 'a', height: 5 })).toBeUndefined();
   });
 
   it.each([
@@ -41,6 +43,8 @@ describe('what a value may be', () => {
     ['a number as text', { name: 'a', count: '1' }],
     ['too small', { name: 'a', count: 0 }],
     ['too large', { name: 'a', count: 6 }],
+    ['too large where null may be', { name: 'a', height: 6 }],
+    ['text where null may be', { name: 'a', height: '5' }],
     ['no boolean', { name: 'a', is: 'true' }],
     ['a list too long', { name: 'a', list: [1, 2, 3] }],
     ['an item', { name: 'a', list: [1, 10] }],
