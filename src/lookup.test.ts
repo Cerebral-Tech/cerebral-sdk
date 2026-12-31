@@ -315,11 +315,11 @@ describe('a gateway that lies about a name', () => {
     expect((await failure(gateway.getName('cornershop', memory))).details?.reason).toBe('node_behind');
   });
 
-  it('is proved when two such names are looked up before either is confirmed', async () => {
+  it.each([['another account', EVE], ['the same account', ANN]])('is proved when two such names are looked up before either is confirmed: %s', async (_, account) => {
     const memory = device();
     const { gateway, world } = network({ height: 30 * DAY, names: { 'corner-shop': old() } });
     const one = read(await gateway.getName('corner-shop', memory));
-    world.names = { cornershop: old(EVE) };
+    world.names = { cornershop: old(account) };
     const other = read(await gateway.getName('cornershop', memory));
     await checked(one);
     expect((await failure(checked(other))).details?.reason).toBe('name_changed');

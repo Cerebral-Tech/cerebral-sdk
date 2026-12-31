@@ -109,9 +109,9 @@ The observer reads a registration as a transaction of no rule. A model is given 
 
 | File of `dist/` | Before | After | More |
 |---|---|---|---|
-| `index.js` | 199,515 bytes | 213,860 bytes | 7.2 percent |
-| `index.cjs` | 203,014 bytes | 217,457 bytes | 7.1 percent |
-| `index.d.ts` | 169,633 bytes | 185,573 bytes | 9.4 percent |
+| `index.js` | 199,515 bytes | 217,274 bytes | 8.9 percent |
+| `index.cjs` | 203,014 bytes | 220,871 bytes | 8.8 percent |
+| `index.d.ts` | 169,633 bytes | 187,255 bytes | 10.4 percent |
 
 The package gains no dependency. `devnet.js` is as it was.
 
@@ -159,10 +159,12 @@ One at a time, each taken out again. A test failed for each. The table names one
 | MCP: the name of an account as text | `is the only address that is asked, and gets nothing but the signed bytes` |
 | MCP: the name of a registration as text | `gives a name that a stranger chose in hexadecimal alone, wherever it stands` |
 
+A review asked for more of the lookup, and 19 faults were planted in what came of it. A test failed for each. Two had passed at first. One changed nothing, since a sighting is put in its form again when it is read, and was planted in its true form. The other got a test: one account under two names that read the same, each looked up before the other was confirmed.
+
 ## What is not tested
 
 - A person. Nobody has read `HANDLE_RULE` or compared an account in a wallet. The rule is in English alone, and an app translates it.
-- The list of letters that look alike against real names. It is short, and `corner-shops` after `corner-shop` gives no warning.
+- The list of letters that look alike against real names. It is short. How often an honest name is close to a confirmed one, and gets a warning for nothing, is not known.
 - Two tabs that confirm at the same time.
 - A chain whose blocks come much slower than its propose interval. `recent` then stays longer than seven days.
 
@@ -170,7 +172,8 @@ One at a time, each taken out again. A test failed for each. The table names one
 
 | Risk | Why it stands |
 |---|---|
-| A wallet calls `confirm` without a question | No code can see a person. The names of the fields and the README say what is asked |
+| A wallet calls `confirm` without a question | No code can see a person. The app has to claim what was not done |
+| A false name that was confirmed | It makes honest answers for names of its reading contradict it. The person has compared that account with the payee, and the way out is to remove the record |
 | A false account at the first lookup | No answer has a proof. The payee can tell, and a second gateway makes it harder. The SDK asks no second one by itself |
 | The store tells whom a person looked up | It is on the device, beside the payments of `SafeSender`. An app that must hide it gives a store that encrypts |
 | The verdict of `name_taken` rests on ND3 | A later rule that lets a name go would make it wrong, and must change `src/verdicts.ts` with it |
