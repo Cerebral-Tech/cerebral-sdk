@@ -39,10 +39,12 @@ after(() => devnet?.stop());
 /** An account that signs in this test, and never in the server. */
 class Account {
   nonce = 0;
-  constructor(
-    readonly address: string,
-    private readonly sign: (bytes: string) => Promise<string>,
-  ) {}
+  readonly address: string;
+  private readonly sign: (bytes: string) => Promise<string>;
+  constructor(address: string, sign: (bytes: string) => Promise<string>) {
+    this.address = address;
+    this.sign = sign;
+  }
   static fresh(): Account {
     const { address, signDigest } = ed25519Key(randomBytes(32));
     return new Account(address, async (bytes) => signDigest(createHash('sha256').update(`${DomainTag.Transaction}\0`).update(bytes, 'hex').digest()).toString('hex'));
@@ -101,7 +103,8 @@ test('each pattern, made with real transactions, is seen and can be asked about'
     await settled(one, two);
     for (const account of news) await account.pay(two, 2000);
     await settled(...news);
-    expected.push(['new_accounts_from_one_funder', 'funder', one.address]);
+    // The account of the faucet's money is new itself, and paid ten.
+    expected.push(['new_accounts_from_one_funder', 'funder', one.address], ['fan_out_from_new_account', 'sender', one.address]);
 
     for (const account of news) await spreader.pay(account, 2000);
     await settled(spreader);
