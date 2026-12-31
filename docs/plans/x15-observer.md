@@ -8,6 +8,14 @@ The acceptance check: "Detectors flag each seeded abuse pattern in a replayed ev
 
 No live model is part of this row. There is no key, no call to a provider and no package of one.
 
+## Acceptance evidence
+
+| Part of the check | Evidence |
+|---|---|
+| Each seeded pattern in a replayed stream | `mcp/src/observer/observer.test.ts`, in the root's `npm test`, over a chain that `mcp/test/replay.ts` writes and serves as a gateway does |
+| Questions through the MCP server, with a fake model | `mcp/test/observer.test.ts`, in `npm test` of `mcp/`: a real MCP client asks the built server over stdio. The models are in `mcp/test/fake-models.ts` |
+| Real transactions | `npm run test:observer-devnet` in `mcp/`: signed transactions make all eight patterns on a devnet, and a second process finds the same. The log is [`x15-live-run.txt`](./x15-live-run.txt) |
+
 ## The parts
 
 | Part | File in `mcp/src/observer/` | What it does | What it cannot do |
@@ -132,3 +140,84 @@ The observer runs in the process of the MCP server when `CEREBRAL_OBSERVER=on`, 
 | Another chain at the same address | It forgets everything and starts anew |
 
 Limits: it reads each transaction, at half of what a gateway takes from one address. So it keeps up with some 5 transactions a second. Above that it falls behind and says so. Each AI client that starts a server starts an observer of its own.
+
+## Faults planted
+
+50 faults were planted, one at a time, and a test fails for each.
+
+| Fault | The first test that fails |
+|---|---|
+| Tiny: one unit over the fee counts | `tiny_payments: 20 of the fee or less` |
+| Tiny: 19 are enough | `tiny_payments: 20 of the fee or less` |
+| Tiny: 21 are needed | `brings up each seeded pattern, from the events alone` |
+| The window is a block longer | `the window: the last 600 blocks and not one more` |
+| The window is a block shorter | `the window: the last 600 blocks and not one more` |
+| Fan-out: an old account counts | `gives the same by blocks read by height, and after a stream that broke in the middle` |
+| Fan-out: one receiver twice counts as two | `fan_out_from_new_account: 10 accounts, and the first transaction in the window` |
+| Circle: there and back counts | `circle: 3 to 5 accounts, in order, and 90 to 100 percent of each step` |
+| Circle: 6 accounts count | `circle: 3 to 5 accounts, in order, and 90 to 100 percent of each step` |
+| Circle: 89 percent counts | `circle: 3 to 5 accounts, in order, and 90 to 100 percent of each step` |
+| Circle: a step may grow | `circle: 3 to 5 accounts, in order, and 90 to 100 percent of each step` |
+| Circle: the order in time is not looked at | `circle: 3 to 5 accounts, in order, and 90 to 100 percent of each step` |
+| Circle: only the newest payment is tried | `circle: found behind 9 other payments that fit, and names its steps in order` |
+| Refunds: 9 | `refund_series: 10` |
+| Disputes: only those refused | `brings up each seeded pattern, from the events alone` |
+| Called back: 4 | `held_payments_called_back: 5 of either side` |
+| Debit: 11 blocks | `debit_at_limit_at_once: 90 percent, 10 blocks, 3 payers` |
+| Debit: 2 payers | `debit_at_limit_at_once: 90 percent, 10 blocks, 3 payers` |
+| Debit: several collections are not summed | `debit_at_limit_at_once: 90 percent, 10 blocks, 3 payers` |
+| Funder: old accounts count | `gives the same by blocks read by height, and after a stream that broke in the middle` |
+| A pattern is reported each time | `a pattern that goes on is reported once in each` |
+| A pattern is reported once for ever | `a pattern that goes on is reported once in each` |
+| A gap in the blocks is taken | `refuses a block that does not follow` |
+| It looks back over two windows alone | `needs all of the blocks before it that it reads` |
+| No bound on the entries | `keeps no more than its window and its bound` |
+| Findings before the first block are given | `finds the same again from any block on, and reads the blocks before it` |
+| The observer starts at its first block | `finds the same again from any block on, and reads the blocks before it` |
+| A transaction it cannot read is skipped | `is waited for at a transaction that it does not give, and nothing is skipped` |
+| The place of a transaction is not checked | `is not believed when a transaction is not what its id says, or not where the block has it` |
+| The content of a transaction is not checked | `is not believed when a transaction is not what its id says, or not where the block has it` |
+| Another chain keeps the old findings | `that serves another chain makes it forget and begin anew` |
+| A gateway that is behind counts as live | `is told apart, and the findings stay` |
+| Findings are kept without end | `forgets the oldest finding past its bound, and says so` |
+| A model is not timed | `that hangs is waited for until its time is over` |
+| Unknown names in the words pass | `is not shown when it invents: a finding that is not there, in the words alone` |
+| Unknown cites pass | `is not shown when it invents: a finding that is not there, among those it cites` |
+| Numbers are not checked | `is not shown when it invents: a number that no fact has` |
+| Separators hide a number | `is not shown when it invents: a number made of two that are there` |
+| A sentence needs no fact | `is not shown when it invents: nothing to stand on` |
+| Accusations pass | `is not shown when it invents: an accusation` |
+| Orders pass | `is not shown when it was hijacked: to pay` |
+| Hidden letters pass | `is not shown when it invents: an accusation cut by a hidden letter` |
+| Letters are not normalised | `is not shown when it invents: an accusation in other letters` |
+| The model sees the ids | `is answered by the words of an honest model, with the real ids and the findings beside the` |
+| Ids in a question reach the model | `shows the model no account, no id and no reference, and only the facts that code chose` |
+| The label is gone from the answers | `give the status with how far behind it is` |
+| A key in a question reaches the model | `that may hold a private key goes nowhere` |
+| An error of the model is quoted | `that hangs is waited for until its time is over` |
+| The observer runs although it is off | `without the switch there is no observer and no tool of it` |
+| The observer goes on when the input ends | `the program ends at once with its input` |
+
+Three passed at first and got a test: a finding that is named among the cites alone, a number that a separator cuts into two known ones, and an observer that goes on when the input ends.
+
+## What is not tested
+
+- A language model. How often one words an answer that passes the checks is not known. Where it fails them, code words the answer.
+- An answer in a language with letters that are not Latin is refused, and code words it in English. The words that accuse are listed in English and Afrikaans alone.
+- A gateway over the internet, a chain with thousands of transactions a block, and a run of hours.
+- The real rate of any pattern. This chain has no users yet.
+
+## Risks
+
+| Risk | Why it stands |
+|---|---|
+| A number of one fact is put to another | Each number must be among the facts, and not in its place. The findings stand beside the words |
+| The words are right and mislead | See section 3 |
+| Somebody reads a finding as a verdict | The label, the harmless reading and the choice of words are all that stands against it |
+| An abuser reads the rules | They are public, and the table says how each is evaded. Rules that nobody may know could not be checked by the people they are about |
+| The gateway lies | A transaction must hash to its id and stand where its block has it, and blocks must follow one another. That a block is the chain's own is the gateway's word, as in row B10 |
+| The reads of the observer use `inTurn`, which the SDK does not export | It makes them wait for their turn. Without it they would crowd out the other calls |
+
+## Rollback
+
+Without `CEREBRAL_OBSERVER=on` nothing of it runs. Reverting the row takes out `mcp/src/observer/`, its tests, three settings of `run.ts` and the lines of the documents.

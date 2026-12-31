@@ -1,0 +1,31 @@
+npm run test:observer-devnet in mcp/, on 2026-12-31, at ports from 26260.
+SDK 0a49490. The programs are those of cerebral-node 2612376, built before. The devnet script is the same there and at 462029c. A stand-in words the answer: no language model was asked.
+
+TAP version 13
+# Subtest: each pattern, made with real transactions, is seen and can be asked about
+ok 1 - each pattern, made with real transactions, is seen and can be asked about
+  duration_ms: 102174.074633
+# finding:60-1 debit_at_limit_at_once, 6 transactions
+# finding:48-2 dispute_series, 6 transactions
+# finding:48-1 dispute_series, 6 transactions
+# finding:43-2 held_payments_called_back, 10 transactions
+# finding:43-1 held_payments_called_back, 10 transactions
+# finding:38-1 refund_series, 10 transactions
+# finding:32-1 circle, 3 transactions
+# finding:27-2 tiny_payments, 20 transactions
+# finding:27-1 tiny_payments, 20 transactions
+# finding:19-1 fan_out_from_new_account, 10 transactions
+# finding:13-1 new_accounts_from_one_funder, 20 transactions
+# finding:10-1 fan_out_from_new_account, 10 transactions
+# In finding:19-1 the pattern fan_out_from_new_account was seen up to block 19, with a count of 10, among others at 003f5ac79473bbe020962ea37177463fcdfd4bae5695fcee79d1de8b98847a6aa1 in tx:788628995235726cf7f258cd8b447fb84a80b296da92e70910d475da61d631db.
+# Centralised inference on a testnet, by one operator. It is no part of the consensus of the chain, and it may be wrong. A pattern that was seen is no proof of a wrong, and says nothing of who holds an account.
+# after a restart 12 findings are the same
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 102226.819399
