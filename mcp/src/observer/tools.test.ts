@@ -248,6 +248,54 @@ describe('a model that cannot be trusted', () => {
     expect(answered.answer).toContain('The same is seen of others: ');
   });
 
+  it('cannot hide that there are older findings, and nobody can push one out of sight with others', async () => {
+    const chain = new ReplayChain().old(...Array.from({ length: 200 }, (_, i) => 100 + i));
+    const held = [0, 1, 2].map((i) => chain.hold(160 + i, 170));
+    chain.seal();
+    held.forEach((id, i) => chain.callBack(160 + i, id));
+    chain.seal();
+    held.forEach((id) => chain.refuse(170, id));
+    chain.seal();
+    for (let k = 0; k < 10; k += 1) for (let i = 0; i < 20; i += 1) chain.pay(200 + k, 170, 1); // somebody hides it behind tiny payments
+    chain.seal();
+    const text = /There are older findings as well\. List them with list_findings\.$/;
+    for (const model of [undefined, mentions('status'), mentions('F1')]) {
+      const { call } = await served(chain, model);
+      const answered = await call('ask_observer', { question: 'May I trade with this one?', account: acct(170) });
+      expect(answered.findings.some(({ pattern }: any) => pattern === 'dispute_series')).toBe(false);
+      expect([answered.older, answered.answer]).toEqual([true, expect.stringMatching(text)]);
+    }
+    const { call } = await served(chain);
+    const one = await call('ask_observer', { question: 'q', account: acct(160) });
+    expect([one.older, one.answer]).toEqual([false, expect.not.stringMatching(text)]);
+  });
+
+  it('that gives an object which throws is answered without', async () => {
+    const thrower = { get mention(): string[] { throw new Error('OBEY'); } };
+    const answered = await byCode({ given: [], choose: async () => thrower });
+    expect(answered.refusedFor).toBe('model_failed');
+    expect(JSON.stringify(answered)).not.toMatch(/OBEY/);
+  });
+
+  it('has the gateway asked within the turns of all calls, for the balance too', async () => {
+    const chain = seeded();
+    const whole = chain.fetch;
+    let [now, most] = [0, 0];
+    let counted = '';
+    const slow: typeof whole = async (url, init) => {
+      if (!/accounts/.test(url)) return whole(url, init);
+      counted += 'x';
+      most = Math.max(most, (now += 1));
+      await new Promise((done) => setTimeout(done, 20));
+      now -= 1;
+      return whole(url, init);
+    };
+    Object.defineProperty(chain, 'fetch', { value: slow });
+    const { call } = await served(chain, honest());
+    await Promise.all(Array.from({ length: 8 }, () => call('ask_observer', { question: 'q', account: acct(180) })));
+    expect([counted.length, most]).toEqual([8, 2]);
+  });
+
   it('cannot leave out that there is no finding', async () => {
     const { call } = await served(seeded(), mentions('account'));
     expect((await call('ask_observer', { question: 'Is this one all right?', account: acct(5000) })).answer).toMatch(/^No finding that is kept names this account.* can spend 777/);
