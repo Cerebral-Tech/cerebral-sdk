@@ -24,6 +24,8 @@ const RUN = /[A-Za-z0-9+/_-]{32,}/g;
 const HEX_ONLY = /^(0x)?[0-9a-f]+$/i;
 /** The least words of a recovery phrase. */
 const PHRASE_WORDS = 12;
+/** How many words in a row may hold them. */
+const PHRASE_WITHIN = 16;
 
 /** How much of a text and how many values are looked at. A key that was pasted stands near the beginning. */
 const MOST_TEXT = 5_000;
@@ -65,8 +67,11 @@ function isEncoded(run: string): boolean {
   return !HEX_ONLY.test(run) && /[A-Z]/.test(run) && /[a-z]/.test(run) && /[0-9]/.test(run) && (run.match(/[g-z]/gi) ?? []).length >= 4;
 }
 
-/** Twelve words of the English list. Others between them neither count nor start the count anew. */
-const hasPhrase = (text: string): boolean => (text.toLowerCase().match(/[a-z]+/g) ?? []).filter((word) => BIP39_WORDS.has(word)).length >= PHRASE_WORDS;
+/** Twelve words of the English list within 16 words in a row, so that a phrase is seen with some others between, and in two halves. The list has words such as `that` and `can`, which stand further apart in a sentence. */
+function hasPhrase(text: string): boolean {
+  const places = (text.toLowerCase().match(/[a-z]+/g) ?? []).flatMap((word, place) => (BIP39_WORDS.has(word) ? [place] : []));
+  return places.some((place, i) => i >= PHRASE_WORDS - 1 && place - (places[i - PHRASE_WORDS + 1] as number) < PHRASE_WITHIN);
+}
 
 /** Twelve words in a row of 3 to 8 letters each, which not many sentences have. */
 function isRow(text: string): boolean {

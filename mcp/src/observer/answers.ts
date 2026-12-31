@@ -82,6 +82,8 @@ export interface Facts {
   question: string;
   status: ObserverStatus;
   findings: readonly Finding[];
+  /** Whether there are older ones that fit and are not among them. */
+  older: boolean;
   /** The account that is asked about, and what the chain says of it, where the gateway gave that. */
   account?: string | undefined;
   accountState?: { balance: string; nonce: number; exists: boolean } | undefined;
@@ -97,17 +99,17 @@ export async function chosen(facts: Facts, model: AnswerModel, ms: number, signa
   const sentences = sentencesOf(facts);
   const late = AbortSignal.timeout(ms);
   const over = AbortSignal.any([signal, late]);
-  let said: unknown;
+  let names: string[] | Refused;
   try {
-    said = await Promise.race([
+    const said = await Promise.race([
       model.choose(requestOf(facts, sentences), over),
       new Promise<never>((_, fail) => over.addEventListener('abort', () => fail(over.reason), { once: true })),
     ]);
+    names = hold(said, sentences); // it may throw where it is read, too
   } catch {
     signal.throwIfAborted();
     return inOrder(facts, late.aborted ? 'no_answer_in_time' : 'model_failed');
   }
-  const names = hold(said, sentences);
   return typeof names === 'string' ? inOrder(facts, names) : { ...compose(facts, sentences, names), orderedBy: 'model', refusedFor: null };
 }
 
@@ -160,7 +162,7 @@ function partOf(finding: Finding, asked: string | undefined): string {
   }
 }
 
-/** Put sentences together. What no choice can leave out: that there is no finding, or that there are more than are mentioned. */
+/** Put sentences together. What no choice can leave out: that there is no finding, that there are more than are mentioned, and that there are older ones. */
 function compose(facts: Facts, sentences: Sentences, names: readonly string[]): { answer: string; mentions: string[] } {
   const texts: string[] = facts.findings.length === 0 ? [noFinding(facts.status, facts.account)] : [];
   const mentions: string[] = [];
@@ -178,6 +180,9 @@ function compose(facts: Facts, sentences: Sentences, names: readonly string[]): 
   const more = facts.findings.length - mentions.length;
   if (more > 0) {
     texts.push(`${more} finding${more === 1 ? ' is' : 's are'} not mentioned here and stand${more === 1 ? 's' : ''} beside this answer.`);
+  }
+  if (facts.older) {
+    texts.push('There are older findings as well. List them with list_findings.');
   }
   return { answer: texts.join(' '), mentions };
 }

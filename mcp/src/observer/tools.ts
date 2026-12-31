@@ -127,8 +127,9 @@ export class ObserverTools {
         answer: ANSWER,
         orderedBy: { type: 'string', enum: ['model', 'code'], description: 'Who chose which findings the answer mentions, and in what order. Code writes every sentence.' },
         refusedFor: orNull(text('^[a-z_]{1,40}$'), 'Why the choice of a model was not used, or null when it was or there is no model.'),
-mentions: { type: 'array', maxItems: MOST_ANSWERED, items: findingId('A finding that the answer mentions.'), description: 'In the order of the answer.' },
+        mentions: { type: 'array', maxItems: MOST_ANSWERED, items: findingId('A finding that the answer mentions.'), description: 'In the order of the answer.' },
         findings: FINDINGS,
+        older: { type: 'boolean', description: 'Whether there are older findings that fit the question and are not among these. list_findings gives them.' },
       }),
       annotations: READS,
     },
@@ -184,18 +185,19 @@ mentions: { type: 'array', maxItems: MOST_ANSWERED, items: findingId('A finding 
     const account = args.account?.toLowerCase();
     const { status, head } = await this.now(signal);
     let findings: Finding[];
+    let older = false;
     if (args.finding === undefined) {
-      findings = observer.find({ account, limit: MOST_ANSWERED }).findings;
+      ({ findings, more: older } = observer.find({ account, limit: MOST_ANSWERED }));
     } else {
       const one = observer.get(args.finding);
       if (!one) throw new Refusal('no_such_finding', 'The observer has no finding of that name. It keeps the newest ones. List them with list_findings.');
       findings = [one];
     }
-    const facts: Facts = { question: args.question, status, findings, account };
+    const facts: Facts = { question: args.question, status, findings, older, account };
     if (model && account !== undefined) {
       facts.accountState = await this.turn(signal, () => observer.account(account, AbortSignal.any([signal, AbortSignal.timeout(STATUS_MS)])));
     }
-    return { ...head, ...(await this.answered(facts, model, modelMs, signal)), findings: findings.map((finding) => describe(finding, account)) };
+    return { ...head, ...(await this.answered(facts, model, modelMs, signal)), findings: findings.map((finding) => describe(finding, account)), older };
   }
 
   private async answered(facts: Facts, model: AnswerModel | undefined, ms: number, signal: AbortSignal): Promise<object> {

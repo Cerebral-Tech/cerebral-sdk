@@ -11,6 +11,8 @@ import { ChainTools } from './tools.js';
 
 // Only messages of the protocol may go to stdout, so whatever prints does so to stderr.
 globalThis.console = new Console(process.stderr, process.stderr);
+// Where nobody reads the log any more, a line of it fails. That must not end the process, which may have a submit under way.
+process.stderr.on('error', () => undefined);
 const log = (line: string): void => void process.stderr.write(`cerebral-mcp: ${line}\n`);
 
 function settingsOf(): Settings | undefined {

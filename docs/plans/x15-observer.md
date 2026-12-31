@@ -62,7 +62,7 @@ Every rule counts things that a block holds. One window serves all: the last 600
 |---|---|
 | Entries of one rule | those of 600 blocks, and 50,000 |
 | Findings | the last 1000 |
-| All of it | some 400 MB at worst, by a measurement of the review at these bounds. With 5 transactions a second a window holds some 3000, and a few MB |
+| All of it | some 400 MB at worst, by a measurement of the review at these bounds. A few MB while the chain makes no more than some 5 transactions a second, so that a window holds some 3000. On a busier chain the observer falls behind, and its window still holds all transactions of 600 blocks |
 | Transactions that others refer to | the last 5000 |
 
 A finding names its transactions, up to the newest 40, their blocks and the accounts. Anybody can look each up with `get_transaction`.
@@ -91,6 +91,7 @@ The first version let a model write sentences and held them to the facts and to 
 |---|---|
 | Name what is not there, name one twice, add a text, give nothing or too much | The whole choice is dropped, and the answer has every finding, the newest first. `refusedFor` says why |
 | Leave a finding out | The answer counts those that it does not mention, and all stand beside it |
+| Leave out that there are older ones | Code says so whenever an answer does not have all that fit, and the field `older` too. Otherwise somebody could push a finding out of sight with ten newer ones, which cost little |
 | Leave out that there is no finding | Code says that first, whatever was chosen |
 | Give a detail and hide the finding | Code puts the finding before its detail |
 | Hang | It has 20 seconds. Two questions at most are with it at once, outside the turns of all other calls, and one more is answered by code |
@@ -252,6 +253,8 @@ Three passed at first and got a test: more than twelve choices that are all ther
 - A language model. How often one gives a choice that holds is not known. Where it does not, the answer has every finding.
 - Answers are in English alone, whatever the language of the question.
 - A recovery phrase of another language in a question. The English list is known, and in the other tools any twelve words in a row count.
+- A phrase that is told with a sentence for each word, such as "the 1 is legal, the 2 is winner". A question counts as one when 12 words of the list stand within 16 in a row. A wider count took ordinary questions for a phrase, since the list has words such as "that" and "can".
+- An output that is closed while the server has nothing to write. It learns of that with its next message, and observes on until then or until its input ends.
 - A gateway over the internet, a chain with thousands of transactions a block, and a run of hours.
 - The real rate of any pattern. This chain has no users yet.
 

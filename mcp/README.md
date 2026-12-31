@@ -107,7 +107,7 @@ A pattern is found by a rule that you can check by hand. Each finding gives its 
 - One that a provider runs would get: the question, the balance and the nonce of the account that you ask about, and of each finding the pattern, the role, the count and the heights. Accounts and transactions have stand-ins, and yet a balance with a nonce, or a height with a pattern, can point to one account on a public chain. Settle that with the people whose questions these are.
 - After a start the observer reads up to 2400 blocks at 5 requests a second, some 8 minutes on a long chain. The state is `catching_up` until then, and `not_begun` where `CEREBRAL_OBSERVER_FROM` lies beyond the end of the chain. It keeps up with some 5 transactions a second.
 - When the gateway is behind or gone, the answers say so and still give what was found before.
-- It keeps the newest 1000 findings in memory and writes nothing to a disk. At its bounds it takes some 400 MB, and a few at the pace that it can read. Each server that an AI client starts has an observer of its own.
+- It keeps the newest 1000 findings in memory and writes nothing to a disk. That is a few MB while the chain makes no more than the observer can read, some 5 transactions a second. While it falls behind on a busier chain, a window can hold far more, up to some 400 MB. Each server that an AI client starts has an observer of its own.
 - An account is the pseudonym of a person. Do not use a finding to decide about one.
 
 The rules, what else looks the same, and how each is evaded are in [`docs/plans/x15-observer.md`](../docs/plans/x15-observer.md).
