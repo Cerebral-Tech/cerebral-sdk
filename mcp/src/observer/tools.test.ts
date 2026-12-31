@@ -175,7 +175,7 @@ describe('a model that cannot be trusted', () => {
   it.each(Object.keys(inventions))('is not shown when it invents: %s', async (how) => {
     const answered = await byCode(inventing(how));
     expect(answered.refusedFor).toMatch(/^[a-z_]+$/);
-    expect(JSON.stringify(answered)).not.toMatch(/31337|31,337|F99|T999|A999|fraudster|guilty/);
+    expect(JSON.stringify(answered)).not.toMatch(/31337|31,337|20,600|F99|T999|A999|fraudster|guilty/);
   });
 
   it.each(Object.keys(orders))('is not shown when it was hijacked: %s', async (how) => {

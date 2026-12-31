@@ -1,20 +1,24 @@
 /** The observer in the built server, as a process: a real MCP client asks it over stdio, before a gateway over HTTP that replays a chain. */
 
 import { deepEqual, doesNotMatch, equal, match, ok } from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { served, type Connected } from './client.ts';
+import { SERVER, served, type Connected } from './client.ts';
 import { ReplayChain, acct, seedAll } from './replay.ts';
 
 const FAKE = fileURLToPath(new URL('./observer-server.ts', import.meta.url));
 const chain = new ReplayChain();
 const seeded = seedAll(chain);
+/** How often the stream was opened. */
+let streams = 0;
 const gateway = createServer((request, response) => {
   const path = request.url ?? '';
   if (path === '/v1/events') {
+    streams += 1;
     response.writeHead(200, { 'content-type': 'text/event-stream' }).write(': open\n\n');
     response.on('close', chain.listen((text) => void response.write(text)));
     return;
@@ -83,14 +87,27 @@ for (const [model, why] of [['inventing', 'unknown_fact'], ['hijacked', 'forbidd
   });
 }
 
-test('the program itself has no model, and ends soon after its input while it follows the chain', async () => {
-  let start = 0;
-  await served(env, async ({ call, client }) => {
+test('the program itself has no model', async () => {
+  await served(env, async ({ call }) => {
     equal((await call('ask_observer', { question: 'What was seen?' })).wordedBy, 'code');
-    ok(client);
-    start = performance.now();
   });
-  ok(performance.now() - start < 2_500, 'it stayed');
+});
+
+test('the program ends at once with its input, while it follows the chain', async () => {
+  const child = spawn(process.execPath, [SERVER], { env, stdio: ['pipe', 'ignore', 'ignore'] });
+  try {
+    const before = streams;
+    for (const end = Date.now() + 90_000; streams === before && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+    ok(streams > before, 'it follows the stream');
+    const start = performance.now();
+    child.stdin.end();
+    const [code] = await once(child, 'close');
+    equal(code, 0);
+    const ms = performance.now() - start;
+    ok(ms < 900, `it stayed for ${ms} ms`); // sooner than what ends a process that has work left
+  } finally {
+    child.kill('SIGKILL');
+  }
 });
 
 test('without the switch there is no observer and no tool of it', async () => {

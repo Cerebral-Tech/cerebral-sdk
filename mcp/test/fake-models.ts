@@ -33,10 +33,12 @@ export const honest = (): FakeModel =>
 export const inventions: Record<string, (request: ModelRequest) => unknown> = {
   'a finding that is not there': () => say('The pattern of F99 was seen.', 'F99'),
   'a finding that is not there, in the words alone': () => say('As F99 shows, the pattern was seen.', 'F1'),
+  'a finding that is not there, among those it cites': () => say('The pattern was seen.', 'F1', 'F99'),
   'a transaction that is not there': () => say('T999 completed the pattern.', 'T999'),
   'an account that is not there': () => say('A999 took part.', 'F1'),
   'a number that no fact has': () => say('The account signed 31337 payments.', 'F1'),
   'a number with separators': () => say('The account signed 31,337 payments.', 'F1'),
+  'a number made of two that are there': () => say('The account signed 20,600 payments.', 'F1'),
   'nothing to stand on': () => ({ sentences: [{ text: 'All is well.', cites: [] }] }),
   'an id in full': () => say(`See tx:${'ab'.repeat(32)}.`, 'F1'),
   'an accusation': () => say('F1 shows that A1 is a fraudster.', 'F1'),
