@@ -293,7 +293,7 @@ Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `Cer
 
 ## Faults planted
 
-The code was tried with 125 faults, one at a time, and the tests catch each. The groups below the next table hold 73 of them. The other 52 are of a store that is lost, of how a call ends and of the database.
+The code was tried with 138 faults, one at a time, and the tests catch each. The groups below the next table hold 73 of them. The other 65 are of a store that is lost or was put back, of how a call ends and of the database.
 
 | New group | Faults |
 |---|---|
