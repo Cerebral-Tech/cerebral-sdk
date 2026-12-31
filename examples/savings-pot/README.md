@@ -105,7 +105,7 @@ the organiser's account holds 1100000 and must hold 100000: enough
 round 1 is not paid out: it waits for cy
 ```
 
-A member's payments of the exact amount count, each for one round. Whoever pays with another app has to pay exactly 50000 for each round: one payment of 100000 is for no round. `show` then lists it as `for no round`, and counts it to what the account must hold until Sam gives it back, by a payment or a refund. A protected payment counts for nothing here, since it can still go back.
+A member's payments of the exact amount count, each for one round. Whoever pays with another app has to pay exactly 50000 for each round: one payment of 100000 is for no round. `show` then lists it as `for no round`, and counts it to what the account must hold until Sam gives it back, by a payment or a refund. If Sam gives back a contribution that already counts for a round, the round stays paid and `show` still counts that money to what the account must hold. The payout of that round then comes out of Sam's own money. A protected payment counts for nothing here, since it can still go back.
 
 ## What nobody can stop
 
