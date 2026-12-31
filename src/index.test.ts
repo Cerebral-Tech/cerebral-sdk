@@ -40,7 +40,7 @@ const TYPES = {
     'ChainBlock', 'CommitCertificate', 'CommittedBlock', 'CommittedPayment', 'DisputeResolveIntent', 'FollowOptions', 'Gateway',
     'GatewayClientOptions', 'GatewayFetch', 'GatewayRequest', 'GatewayResponse', 'IdentityAttestIntent', 'KnownReason',
     'KnownSubmitReason', 'MandateCancelIntent', 'MandateCollectIntent', 'MandateCreateIntent', 'MeasuredSource',
-    'NameCases', 'NameLookup', 'NameRefusalReason', 'NameRegisterIntent', 'NameWarning', 'Network', 'NoReferenceIntent', 'OutcomeCases', 'PageOptions', 'ProtectedPaymentIntent', 'RecoverOptions', 'RecoveredStore', 'RefundIntent',
+    'NameCases', 'NameCheck', 'NameLookup', 'NameRefusalReason', 'NameRegisterIntent', 'NameWarning', 'Network', 'NoReferenceIntent', 'OutcomeCases', 'PageOptions', 'ProtectedPaymentIntent', 'RecoverOptions', 'RecoveredStore', 'RefundIntent',
     'RefusedPayment', 'ReplacedPayment', 'ReversalAcceptIntent', 'ReversalRefuseIntent', 'ReversalRequestIntent', 'SafeSenderOptions', 'SendOptions',
     'SendOutcome', 'SendStore', 'SentPayment', 'SignerIntent', 'StreamOptions', 'SubmitAnswer', 'TransactionBuilder',
     'TransactionSigner', 'UnknownPayment', 'Validator', 'VerifiedBlock', 'VerifiedBlockResponse',
@@ -62,7 +62,7 @@ declare global {
   const storage: SendStore;
   const leaving: AbortController;
   const handle: string;
-  const personHasChecked: (name: string, account: string, warnings: object[]) => Promise<boolean>;
+  const personHasChecked: (name: string, account: string, warnings: object[]) => Promise<'in_person' | 'channel_known_before' | undefined>;
   const askToSpend: (payments: number) => Promise<void>;
   const lookForEveryOrder: (names: string[]) => Promise<void>;
   function show(what: string): undefined;

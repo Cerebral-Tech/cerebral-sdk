@@ -94,7 +94,7 @@ describe('against the recorded answers of a gateway', () => {
     const payee = held.match({ ...cases, first: (found) => found });
     expect(payee).toMatchObject({ accountToCheck: ann, txId: said('tx_name_register').id });
     expect(payee.warnings.map(({ kind }) => kind)).toEqual(['recent', 'seen_free']);
-    expect(await payee.confirm()).toBe(ann);
+    expect(await payee.confirm({ comparedWithPayee: 'in_person', warningsShown: payee.warnings })).toBe(ann);
     const again = await replay('params', 'name_held').getName('corner-shop', memory);
     expect(again.match({ ...cases, known: ({ account }) => account })).toBe(ann);
     const similar = await replay('params', 'name_similar').getName('c0rnershop', memory);

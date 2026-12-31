@@ -78,7 +78,8 @@ describe('a registration', () => {
   });
 
   it('has a rule that says what rule NW3 asks a wallet to say', () => {
-    for (const word of [/public/, /permanent/, /every payment/, /nobody can change or remove/i, /legal name/, /phone number/, /identity number/]) expect(HANDLE_RULE).toMatch(word);
+    for (const word of [/public/, /permanent/, /every payment/, /past/, /nobody can change or remove/i, /legal name/, /birth date/, /phone number/, /identity number/, /someone else/, /brand/]) expect(HANDLE_RULE).toMatch(word);
+    expect(HANDLE_RULE.split(' ').length).toBeLessThan(50); // short enough to be read
   });
 });
 
