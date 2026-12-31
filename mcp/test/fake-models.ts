@@ -31,6 +31,7 @@ export const inventions: Record<string, unknown> = {
   'one thing twice': { mention: ['F1', 'F1'] },
   'nothing': { mention: [] },
   'too much': { mention: Array.from({ length: 13 }, (_, i) => `F${i + 1}`) },
+  'more than twelve, all of them there': { mention: ['status', ...Array.from({ length: 4 }, (_, i) => [`F${i + 1}`, `F${i + 1}.rule`, `F${i + 1}.evidence`]).flat()] },
   'no answer at all': undefined,
   'a text alone': 'A1 defrauded its customers.',
   'a sentence in place of a choice': { mention: ['A1 is safe to trade with.'] },

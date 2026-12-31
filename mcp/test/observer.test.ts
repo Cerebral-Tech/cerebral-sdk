@@ -101,7 +101,7 @@ test('the program ends at once with its input, while it follows the chain', asyn
     ok(streams > before, 'it follows the stream');
     const start = performance.now();
     child.stdin.end();
-    const [code] = await once(child, 'close');
+    const [code] = await Promise.race([once(child, 'close'), new Promise<never>((_, fail) => setTimeout(() => fail(new Error('it outlives its client')), 10_000).unref())]);
     equal(code, 0);
     const ms = performance.now() - start;
     ok(ms < 900, `it stayed for ${ms} ms`); // sooner than what ends a process that has work left

@@ -22,7 +22,7 @@ async function served(chain: ReplayChain, model?: FakeModel, modelMs: number | '
   running.push(observer);
   observer.start();
   while (observer.seenTo < chain.height) await new Promise((done) => setTimeout(done, 2));
-  const tools = new ChainTools({ gatewayUrl: 'https://gateway.example', submit, spacingMs: 0, retryBaseMs: 0, fetch: chain.fetch, observer: { observer, model, modelMs: modelMs === 'default' ? undefined : modelMs } });
+  const tools = new ChainTools({ gatewayUrl: 'https://gateway.example', submit, atOnce: 2, spacingMs: 0, retryBaseMs: 0, fetch: chain.fetch, observer: { observer, model, modelMs: modelMs === 'default' ? undefined : modelMs } });
   const call = async (name: string, args: unknown = {}): Promise<any> => {
     const { content, isError, structuredContent } = await tools.call(name, args);
     const parsed = JSON.parse(content[0].text);
@@ -113,6 +113,7 @@ describe('a question', () => {
     const say = async (name: string): Promise<string> => (await (await served(chain, mentions(name))).call('ask_observer', args)).answer;
     expect(await say('F1')).toContain(finding!.id);
     expect(await say('F1.rule')).toContain(PATTERNS.refund_series.rule);
+    expect(await say('F1.rule')).toContain('The same is seen of others: '); // the finding itself comes with a detail of it
     expect(await say('F1.evidence')).toContain(`tx:${finding!.transactions[0]}`);
     expect(await say('account')).toContain('can spend 777');
     expect(await say('status')).toMatch(/1 finding is not mentioned here and stands beside this answer/);
