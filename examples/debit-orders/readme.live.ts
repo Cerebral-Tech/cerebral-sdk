@@ -15,7 +15,8 @@ import { Readme } from '../shared/readme-steps.ts';
 test('the steps of the README collect each instalment once', async (t) => {
   const data = mkdtempSync(join(tmpdir(), 'cerebral-debit-orders.'));
   t.after(() => rmSync(data, { recursive: true }));
-  await withDevnet({ waitSeconds: 300 }, async ({ gateway, gatewayUrl }) => {
+  // DEVNET_KEEP=1 leaves the devnet's folder, for its logs.
+  await withDevnet({ waitSeconds: 300, keepFolder: process.env['DEVNET_KEEP'] === '1' }, async ({ gateway, gatewayUrl }) => {
     const readme = new Readme(import.meta.dirname, { CEREBRAL_GATEWAY: gatewayUrl, EXAMPLE_DATA: data });
     try {
       const run = async (heading: string): Promise<string> => {

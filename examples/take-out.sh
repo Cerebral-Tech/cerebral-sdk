@@ -25,13 +25,16 @@ for part in "$1" shared; do
   mkdir "${new}/${part}"
   for file in "${examples}/${part}"/*.{ts,json,md}; do
     case "${file}" in
-      *.test.ts | */package-lock.json) ;; # tests for the SDK's own test runner, and what npm wrote
+      */package-lock.json) ;; # what npm wrote
       *) [[ ! -f "${file}" ]] || cp "${file}" "${new}/${part}/" ;;
     esac
   done
 done
 # The folder with the test keys and records must never be committed.
 printf 'node_modules/\ndata/\n' >"${new}/.gitignore"
-printf '{\n  "private": true,\n  "type": "module"\n}\n' >"${new}/package.json"
+# `test` needs a devnet, and `test:offline` no network.
+printf '{\n  "private": true,\n  "type": "module",\n  "scripts": {\n    "test": "npm test --prefix %s",\n    "test:offline": "vitest run"\n  }\n}\n' "$1" >"${new}/package.json"
 npm pkg delete dependencies --prefix "${new}/$1"
 npm install --prefix "${new}" --silent --no-audit --no-fund "${examples}/.."
+vitest="$(node -p 'JSON.parse(fs.readFileSync(process.argv[1])).devDependencies.vitest' "${examples}/../package.json")"
+npm install --prefix "${new}" --silent --no-audit --no-fund --save-dev "vitest@${vitest}"
