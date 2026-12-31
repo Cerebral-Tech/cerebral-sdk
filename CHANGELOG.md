@@ -41,6 +41,8 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
 - `@cerebral/sdk/devnet`, a second entry for an app's tests in Node: `startDevnet`
   and `withDevnet` start a devnet of cerebral-node, give its gateway, a client and
   funded accounts, and stop it. The main entry takes in nothing of it.
+- `templates/app-tests.yml`, a workflow for GitHub Actions that an app copies. It is
+  in the repository and not in the package.
 
 ### Changed
 

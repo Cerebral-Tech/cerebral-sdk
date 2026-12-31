@@ -1,0 +1,119 @@
+name: app tests
+
+# Tests an app that is built on @cerebral/sdk: first what needs no network, and
+# then against a devnet of its own, seven programs on the runner. Copy this file
+# to .github/workflows/ of your repository. The README beside it in the SDK's
+# repository tells what your package.json needs.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # it also fails when a command before a pipe does
+
+env:
+  # THE ONE SETTING: where the built programs of cerebral-node are, as
+  #   https://<where>/<file>.tar.gz#sha256=<the 64 hexadecimal digits of the file>
+  # The archive has cerebral-validator, cerebral-gateway, cerebral-faucet and
+  # devnet.sh at its top. Nobody publishes one yet, and the node's repository is
+  # not public. While this is empty NOTHING IS TESTED AGAINST A DEVNET, and each
+  # run says so.
+  CEREBRAL_NODE_PROGRAMS: ''
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Get the app
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Get Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.2 # runs TypeScript as it is, from 22.18 on
+
+      # The SDK is not on npm yet. Once it is, delete this step and use npm ci below.
+      - name: Build the SDK
+        timeout-minutes: 15
+        env:
+          SDK_COMMIT: 5d7c1955a7102003766dacc4412d36cefcc70376
+        run: |
+          git init --quiet "$RUNNER_TEMP/cerebral-sdk"
+          cd "$RUNNER_TEMP/cerebral-sdk"
+          git fetch --quiet --depth 1 https://github.com/Cerebral-Tech/cerebral-sdk.git "$SDK_COMMIT"
+          git checkout --quiet --detach "$SDK_COMMIT"
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Install the app
+        timeout-minutes: 15
+        run: npm install --no-save --no-audit --no-fund "$RUNNER_TEMP/cerebral-sdk"
+
+      - name: Test what needs no network
+        timeout-minutes: 15
+        run: npm run test:offline
+
+      - name: Say that nothing is tested against a devnet
+        if: env.CEREBRAL_NODE_PROGRAMS == ''
+        run: |
+          echo "::warning title=Not tested against a devnet::CEREBRAL_NODE_PROGRAMS is empty, so only the tests that need no network have run."
+          {
+            echo "### Not tested against a devnet"
+            echo
+            echo "\`CEREBRAL_NODE_PROGRAMS\` is empty in this workflow. Only the tests that need no network have run, and a green mark says nothing of a chain."
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Get the programs of the node
+        if: env.CEREBRAL_NODE_PROGRAMS != ''
+        timeout-minutes: 15
+        run: |
+          if [[ ! "$CEREBRAL_NODE_PROGRAMS" =~ ^([a-z]+://[^#]+)#sha256=([0-9a-f]{64})$ ]]; then
+            echo "::error::CEREBRAL_NODE_PROGRAMS is not of the form https://<where>/<file>.tar.gz#sha256=<64 hexadecimal digits>."
+            exit 1
+          fi
+          programs="$RUNNER_TEMP/cerebral-node"
+          mkdir "$programs"
+          curl --fail --silent --show-error --location --proto '=https,file' --proto-redir '=https' --retry 3 --output "$programs.tar.gz" "${BASH_REMATCH[1]}"
+          echo "${BASH_REMATCH[2]}  $programs.tar.gz" | sha256sum --check --strict
+          tar --extract --gzip --no-same-owner --file "$programs.tar.gz" --directory "$programs"
+          for file in cerebral-validator cerebral-gateway cerebral-faucet devnet.sh; do
+            if [[ ! -x "$programs/$file" ]]; then
+              echo "::error::The archive has no program $file at its top."
+              exit 1
+            fi
+          done
+          mkdir "$RUNNER_TEMP/devnets"
+
+      # A step that is out of time fails, and the step after it still runs. A job that is out of time ends at once.
+      - name: Test against a devnet
+        if: env.CEREBRAL_NODE_PROGRAMS != ''
+        timeout-minutes: 45
+        env:
+          DEVNET_BIN: ${{ runner.temp }}/cerebral-node
+          DEVNET_WAIT: 300 # seconds until its programs take payments
+          DEVNET_KEEP: 1 # leave its folder, for the logs
+          TMPDIR: ${{ runner.temp }}/devnets
+        run: npm test
+
+      # The logs alone: the folders beside them hold the keys of the devnet.
+      - name: Keep the logs of the devnet
+        if: failure() && env.CEREBRAL_NODE_PROGRAMS != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: devnet-logs
+          path: ${{ runner.temp }}/devnets/cerebral-harness.*/logs/
+          if-no-files-found: warn
+          retention-days: 14

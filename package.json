@@ -51,6 +51,7 @@
     "test:devnet": "scripts/devnet-test.sh",
     "test:harness": "npm run --silent build && node scripts/harness-check.ts",
     "test:examples": "scripts/examples-test.sh",
+    "test:template": "npm run --silent build && node scripts/template-check.ts",
     "test:tabs": "tsup --no-config --silent --format esm --platform node --target es2022 --external tsup --out-dir .tabs scripts/tabs-check.ts && node .tabs/tabs-check.js",
     "typecheck": "tsc --noEmit && tsc -p scripts && tsc -p examples",
     "bench": "tsup --no-config --silent --format esm --out-dir .bench scripts/bench-checks.ts && node .bench/bench-checks.js",
