@@ -41,6 +41,8 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
 - `@cerebral/sdk/devnet`, a second entry for an app's tests in Node: `startDevnet`
   and `withDevnet` start a devnet of cerebral-node, give its gateway, a client and
   funded accounts, and stop it. The main entry takes in nothing of it.
+- A `prepare` script, so that npm builds the package when it installs it from git.
+  Before, such an install ended without an error and without a build.
 - `mcp/`, an MCP server for AI clients, in a package of its own that is not
   published: it reads the chain through a gateway and, when its operator turns
   that on, passes signed transactions on. `@cerebral/sdk` does not change by it.

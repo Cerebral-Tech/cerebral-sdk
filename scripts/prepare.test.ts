@@ -66,6 +66,12 @@ describe('the prepare script', () => {
     expect(stderr).toMatch(/npm ci/);
   });
 
+  it('fails where the build fails, whatever it wrote before', () => {
+    builder(FILES);
+    writeFileSync(join(folder, 'node_modules', 'tsup', 'cli.js'), `${readFileSync(join(folder, 'node_modules', 'tsup', 'cli.js'), 'utf8')}\nprocess.exit(3);`);
+    expect(prepare().status).toBe(1);
+  });
+
   it('fails where the build leaves a file out', () => {
     builder(FILES.slice(1));
     const { status, stderr } = prepare();

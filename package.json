@@ -45,6 +45,7 @@
     "access": "public"
   },
   "scripts": {
+    "prepare": "node scripts/prepare.mjs",
     "build": "npm run --silent clean && tsup",
     "test": "vitest run",
     "test:watch": "vitest",

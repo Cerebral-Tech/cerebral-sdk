@@ -5,7 +5,7 @@
  *
  * Usage: npm run test:install
  *
- * NPM_CLI names the npm-cli.js of another npm than the one of this Node. npm
+ * NPM_CLI names the npm-cli.js of another npm than the one that runs this. npm
  * fetches the development dependencies, so it needs the network or a warm cache.
  */
 
@@ -13,13 +13,13 @@ import { equal, match, notEqual, ok } from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
 
 const root = join(import.meta.dirname, '..');
-const cli = process.env['NPM_CLI'] ?? join(dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
-if (!existsSync(cli)) {
-  console.error('No npm beside this Node. Set NPM_CLI to the npm-cli.js of an npm.');
+const cli = process.env['NPM_CLI'] ?? process.env['npm_execpath'];
+if (!cli) {
+  console.error('usage: npm run test:install');
   process.exit(2);
 }
 const work = mkdtempSync(join(tmpdir(), 'cerebral-install-check.'));
