@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as sdk from './index.js';
+
+// How long a busy machine may take for one test, whose work is computing alone.
+vi.setConfig({ testTimeout: 60_000 });
 
 const path = (relative: string): string => fileURLToPath(new URL(relative, import.meta.url));
 const ENTRY = path('index.ts');
