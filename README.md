@@ -327,9 +327,11 @@ try {
   can go through, and it may be the first. So keep the `txId` and the `raw` of
   every payment you signed at that nonce.
 - The reason `nonce_too_low` means that the nonce is used, perhaps by one of
-  yours. After that answer, and not before it, look up every `txId` that you
-  keep for the nonce, at the same node. Sign the payment at a later nonce only
-  when each of them answers `tx_not_found`.
+  yours. After that answer, and not before it, read the account at the same
+  node, and then look up every `txId` that you keep for the nonce. Sign the
+  payment at a later nonce only when the account's nonce is above the old one
+  and each `txId` answers `tx_not_found`. While the account's nonce is not above
+  it, the node that answers is behind the network, and nothing is known yet.
 
 ### Blocks from a peer
 
