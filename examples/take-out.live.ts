@@ -23,11 +23,13 @@ test('an example runs in a folder of its own', async (t) => {
       const [made = ''] = readdirSync(temporary).filter((name) => name.startsWith('tmp.'));
       const copy = join(temporary, made, 'my-shop');
       ok(existsSync(join(copy, 'debit-orders/data/shop.db')));
+      // Its tests that need no network run with it.
+      match(execFileSync('npm', ['run', 'test:offline'], { cwd: copy, encoding: 'utf8' }), /Tests .*\d+ passed/);
       // Git leaves the keys out.
       execFileSync('git', ['init', '--quiet'], { cwd: copy });
       const seen = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: copy, encoding: 'utf8' });
       match(seen, /debit-orders\/collector\.ts/);
-      doesNotMatch(seen, /data\/|node_modules|\.test\.ts/);
+      doesNotMatch(seen, /data\/|node_modules/);
     } finally {
       await readme.close();
     }

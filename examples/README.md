@@ -28,7 +28,7 @@ Each example has its own `README.md` with prerequisites and run instructions. `d
 
 ## Take an example out
 
-`debit-orders/` and `savings-pot/` run outside this repository too. `take-out.sh` copies the one that you name into a new folder, with `shared/` beside it, a `.gitignore` that keeps the keys in `data/` out of your commits, and the SDK installed above both. The folder must not exist yet, and the script deletes nothing. From this folder, with the SDK built:
+`debit-orders/` and `savings-pot/` run outside this repository too. `take-out.sh` copies the one that you name into a new folder, with `shared/` beside it, a `.gitignore` that keeps the keys in `data/` out of your commits, and the SDK and Vitest installed above both. The folder must not exist yet, and the script deletes nothing. From this folder, with the SDK built:
 
 ```bash
 NEW=$(mktemp -d)/my-shop  # or a path of your own
@@ -50,7 +50,7 @@ node merchant.ts collect
 nothing more to collect now
 ```
 
-`npm install` links the SDK's folder, so keep it. Once the SDK is on npm, `npm install @cerebral/sdk` takes the place of the path. `npm test` runs there as well.
+`npm install` links the SDK's folder, so keep it. Once the SDK is on npm, `npm install @cerebral/sdk` takes the place of the path. In the new folder `npm run test:offline` runs the tests that need no network, and `npm test` the README against a devnet. [`templates/`](../templates/) has a workflow that does both on GitHub.
 
 ## Adding an example
 

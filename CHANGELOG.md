@@ -57,6 +57,8 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
   patterns in the chain, and three read-only tools list them and answer questions.
   It is centralised inference on a testnet, and no language model comes with it.
   One could choose the order of an answer, and code writes every sentence.
+- `templates/app-tests.yml`, a workflow for GitHub Actions that an app copies. It is
+  in the repository and not in the package.
 
 ### Changed
 

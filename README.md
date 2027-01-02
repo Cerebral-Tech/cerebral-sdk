@@ -1055,6 +1055,8 @@ refresh them.
 
 [`examples/debit-orders/`](./examples/debit-orders/) is a shop that collects debit orders, each instalment once. [`examples/savings-pot/`](./examples/savings-pot/) is a group that saves in rounds, whose organiser holds the money and whose members check it on the chain. Both run in Node against a test network, and a test runs the commands of each README.
 
+[`templates/`](./templates/) has a workflow for GitHub Actions that tests an app of your own. It runs the tests that need no network today, and those against a devnet once you have the node's programs, which nobody publishes yet.
+
 A React Native starter lives under [`examples/fintech-sample-app/`](./examples/fintech-sample-app/). It shows the client lifecycle end to end: construction, reading chain state, signing and submitting a transfer through the enclave, and subscribing to block events. Running it against a device needs a Cerebral enclave on that device plus an app-supplied platform attestation module.
 
 ## Development
@@ -1072,6 +1074,7 @@ scripts/record-gateway.sh <cerebral-node checkout>               # record the ga
 scripts/devnet-test.sh <cerebral-node checkout> scripts/names-check.ts   # names on a devnet: a lost race, a lookup, a payment
 npm run test:harness -- <cerebral-node checkout>                 # the devnet harness of the built package
 npm run test:examples -- <cerebral-node checkout>                # the README of each example against a devnet
+npm run test:template -- <folder with the node's programs>       # the steps of the CI template, for each example
 CHROMIUM=<program> npm run test:tabs -- 300                      # two tabs of a real browser pay at once
 ```
 
