@@ -18,7 +18,7 @@ import { bytesToHex, hexToBytes, normaliseHex } from './codec.js';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { EventsTransport, type EventHandler } from './events.js';
 import { HandshakeManager, UnconfiguredAttestationProvider } from './handshake.js';
-import { ZERO_CHAIN_ID, checkChainId, parseHex32 } from './intent.js';
+import { ZERO_CHAIN_ID, checkChainId, parseAccount } from './intent.js';
 import { measure, measured, outcomeOf } from './measure.js';
 import { NODE_REASONS } from './node.generated.js';
 import { RpcTransport } from './rpc.js';
@@ -117,19 +117,19 @@ export class CerebralClient {
   /**
    * Read an account's balance, nonce, and existence.
    *
-   * @param address The 32-byte account address, hex-encoded.
+   * @param address The account, see {@link Address}.
    * @returns The account view. Unknown accounts return zeroed fields with `exists: false`.
    * @throws {CerebralError} `invalid_argument` if the address is malformed, or on transport failure.
    */
   async getAccount(address: Address): Promise<AccountView> {
-    const normalised = parseHex32(address, 'address');
+    const normalised = parseAccount(address, 'address');
     return this.rpc.getAccount(normalised);
   }
 
   /**
    * Read an account balance. Convenience over {@link getAccount}.
    *
-   * @param address The 32-byte account address, hex-encoded.
+   * @param address The account, see {@link Address}.
    * @returns The balance in the smallest unit, as a decimal string.
    * @throws {CerebralError} `invalid_argument` if the address is malformed, or on transport failure.
    */
@@ -276,13 +276,13 @@ export class CerebralClient {
       );
     }
 
-    // The enclave contract of SignPayload: pure Ed25519 by `from` over the
-    // transaction id. Anything else is refused before it can be submitted.
+    // The enclave contract of SignPayload: a signature by `from`, under the
+    // scheme of its account, over the transaction id. Anything else is refused before it can be submitted.
     const signedTx: SignedTx = { tx, signature: signed.signature };
     if (!verifySignedTx(signedTx)) {
       throw new CerebralError(
         CerebralErrorCode.SignatureInvalid,
-        `The enclave returned a signature that does not verify for ${from} over the transaction id. The enclave must sign SHA-256(tag || 0x00 || bytes) with pure Ed25519 (not Ed25519ph, not the raw bytes); the transaction was not submitted.`,
+        `The enclave returned a signature that does not verify for ${from} over the transaction id. The enclave must sign D = SHA-256(tag || 0x00 || bytes), not the raw bytes: for a 00 account with pure Ed25519 (not Ed25519ph), for a 01 account with ECDSA P-256 over SHA-256(D) with a low s; the transaction was not submitted.`,
         { details: { reason: 'enclave_signature_invalid' } },
       );
     }
@@ -299,7 +299,9 @@ export class CerebralClient {
    * @param signed What {@link signTransfer} returned, or any object whose `raw` is the hex of a
    *   signed transaction's bytes, of any kind (`encodeSignedTx`).
    * @returns A receipt. A business-rule rejection returns `accepted: false` with a reason.
-   * @throws {CerebralError} on transport failure, timeout, or a malformed transaction.
+   * @throws {CerebralError} on transport failure, timeout, or a malformed transaction. After a
+   *   transport failure or a timeout the node may still have taken the transaction: look its id up
+   *   before signing another.
    */
   async submitTx(signed: Pick<SignedTransaction, 'raw'>): Promise<TransactionReceipt> {
     try {
@@ -314,11 +316,15 @@ export class CerebralClient {
 
   /**
    * Sign and submit a transfer in one step. Convenience over
-   * {@link signTransfer} followed by {@link submitTx}.
+   * {@link signTransfer} followed by {@link submitTx}. When this throws, the
+   * caller holds neither the id nor the signed bytes, so a program that pays
+   * for real calls the two itself and keeps what the first returned.
    *
    * @param intent The transfer to sign and submit.
    * @returns The submission receipt.
-   * @throws {CerebralError} on validation, signing, or transport failure.
+   * @throws {CerebralError} on validation, signing, or transport failure. After a transport failure
+   *   the transfer may still go through: never call this again with a later nonce before the
+   *   account shows whether it did.
    */
   async transfer(intent: TransferIntent): Promise<TransactionReceipt> {
     const signed = await this.signTransfer(intent);

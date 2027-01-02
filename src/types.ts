@@ -11,7 +11,12 @@ import { HashTag } from './hash.js';
 /** Hex-encoded byte string, lower-case, no `0x` prefix. */
 export type Hex = string;
 
-/** Cerebral account address: a hex-encoded 32-byte ed25519 public key. */
+/**
+ * Cerebral account address: the encoded account in hex, its scheme byte then
+ * its key. A scheme 0 (Ed25519) account is 66 characters, `00` first, and a
+ * scheme 1 (ECDSA P-256) account 68, `01` first, with the key in compressed
+ * form. This is what the node's interface version 5 takes and returns.
+ */
 export type Address = Hex;
 
 /**
@@ -167,10 +172,17 @@ export interface CerebralClientOptions {
  * `cerebral_crypto::sign_under_tag`):
  *
  * 1. `digest = SHA-256(utf8(domain) || 0x00 || bytes)`, 32 bytes.
- * 2. `signature = Ed25519.sign(privateKey, digest)`: pure Ed25519 (RFC 8032)
- *    with the 32-byte digest as the message.
+ * 2. For a scheme 0 account, `signature = Ed25519.sign(privateKey, digest)`:
+ *    pure Ed25519 (RFC 8032) with the 32-byte digest as the message. It is not
+ *    Ed25519ph.
+ * 3. For a scheme 1 account, `signature` is ECDSA P-256 with SHA-256 over the
+ *    digest as the message, so the curve operation takes `SHA-256(digest)`
+ *    (`SHA256withECDSA` on Android, `.ecdsaSignatureMessageX962SHA256` on
+ *    iOS). It is `r` then `s`, 32 bytes each, big-endian, with `s` at most half
+ *    the group order. A keystore returns DER and either `s`, so the enclave
+ *    converts both.
  *
- * It is not Ed25519ph, and it does not sign `domain || bytes` directly. For a
+ * It does not sign `domain || bytes` directly. For a
  * transaction the digest is the transaction id, and
  * {@link import('./client.js').CerebralClient.signTransfer} verifies the
  * returned signature over it before returning.
@@ -184,9 +196,9 @@ export interface SignPayload {
 
 /** Result of a signing operation. The private key never leaves the enclave. */
 export interface SignedPayload {
-  /** Signer address: the public key derived from the enclave-held private key. */
+  /** Signer address: the account of the enclave-held private key, see {@link Address}. */
   signer: Address;
-  /** ed25519 signature, 64 bytes hex-encoded. */
+  /** The signature under the scheme of `signer`, 64 bytes hex-encoded. */
   signature: Hex;
 }
 
@@ -219,7 +231,7 @@ export interface TransferIntent {
  * A transfer the enclave has signed, ready to submit.
  *
  * `raw` is the hex-encoded signed transaction the node accepts (222 bytes for
- * an `InstantPayment`). It is derived from public transfer fields plus the
+ * an `InstantPayment`, and one more for each scheme 1 account). It is derived from public transfer fields plus the
  * enclave signature and holds no private key material.
  */
 export interface SignedTransaction {
@@ -237,7 +249,7 @@ export interface SignedTransaction {
   reference: Hex;
   /** Signer address returned by the enclave. Equals `from` for a valid transfer. */
   signer: Address;
-  /** ed25519 signature over the transaction digest under `cerebral:tx:v2`, hex-encoded. */
+  /** Signature of the signer over the transaction digest under `cerebral:tx:v2`, hex-encoded. */
   signature: Hex;
   /** Transaction id: the digest the enclave signed, hex-encoded. */
   txId: Hex;

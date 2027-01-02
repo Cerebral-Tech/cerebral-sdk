@@ -131,7 +131,7 @@ export class RpcTransport {
    * The balance is parsed losslessly from the raw response so `u128` values
    * beyond the JavaScript safe-integer range survive as an exact decimal string.
    *
-   * @param addressHex The 32-byte account address, hex-encoded.
+   * @param addressHex The encoded account, hex: 66 or 68 characters.
    * @returns Balance, nonce, and existence for the account.
    * @throws {CerebralError} on transport failure, timeout, or a non-2xx status.
    */
@@ -190,7 +190,7 @@ export class RpcTransport {
       if (reason === SIGNATURE_INVALID_REASON) {
         throw new CerebralError(
           CerebralErrorCode.SignatureInvalid,
-          `The node refused the transaction because its signature does not verify for the sender (signature_invalid). The enclave signed something other than the transaction id; check that it signs SHA-256(tag || 0x00 || bytes) with pure Ed25519. Detail: ${detail ?? 'none'}.`,
+          `The node refused the transaction because its signature does not verify for the sender (signature_invalid). The enclave signed something other than the transaction id; check that it signs SHA-256(tag || 0x00 || bytes) under the scheme of the sender account. Detail: ${detail ?? 'none'}.`,
           { details: { reason, detail, httpStatus: 400 } },
         );
       }

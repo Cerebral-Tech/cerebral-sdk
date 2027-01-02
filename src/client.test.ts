@@ -23,8 +23,8 @@ import { DomainTag, type AppAttestation, type AttestationProvider, type Cerebral
 // (vectors/node/transactions.json), so a transfer built by the client can be
 // compared with the node's bytes.
 const SEED = hexToBytes('21'.repeat(32));
-const FROM = bytesToHex(ed25519PublicKey(SEED));
-const TO = 'a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0';
+const FROM = `00${bytesToHex(ed25519PublicKey(SEED))}`;
+const TO = '00a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0';
 const CHAIN_ID = 'd2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351';
 const VECTOR_REFERENCE = 'a332d294dcd745320568f8c1d97d1db278ef83785698170aa5fe54bba34f999f';
 const VECTOR_BYTES =
@@ -195,7 +195,8 @@ describe('CerebralClient reads', () => {
     await expect(cerebral.getAccount('xyz')).rejects.toMatchObject({
       code: CerebralErrorCode.InvalidArgument,
     });
-    await expect(cerebral.getAccount('5a'.repeat(31))).rejects.toThrowError(/^address must be a 32-byte hex string/);
+    await expect(cerebral.getAccount('5a'.repeat(31))).rejects.toThrowError(/^address must be an account in hex/);
+    await expect(cerebral.getAccount('5a'.repeat(32))).rejects.toThrowError(/^address is a bare 32-byte key.*put 00 in front/);
   });
 });
 
@@ -305,7 +306,7 @@ describe('CerebralClient signing and submission', () => {
     expect(tx.raw.startsWith(signed[0]?.bytes ?? 'missing')).toBe(true);
     expect(hexToBytes(signed[0]?.bytes ?? '')).toHaveLength(157);
     // The signature verifies over the transaction id, as the node checks it (rule G6).
-    expect(ed25519Verify(hexToBytes(FROM), hexToBytes(tx.txId), hexToBytes(tx.signature))).toBe(true);
+    expect(ed25519Verify(hexToBytes(FROM.slice(2)), hexToBytes(tx.txId), hexToBytes(tx.signature))).toBe(true);
     // The signed transaction exposes only public fields, never key material.
     expect(Object.keys(tx).sort()).toEqual(
       ['amount', 'chainId', 'from', 'nonce', 'raw', 'reference', 'signature', 'signer', 'to', 'txId'].sort(),
@@ -330,13 +331,13 @@ describe('CerebralClient signing and submission', () => {
     const here = await client(enclave()).signTransfer(intent);
     const there = await client(enclave(), { chainId: 'ee'.repeat(32) }).signTransfer(intent);
     expect(there.txId).not.toBe(here.txId);
-    expect(ed25519Verify(hexToBytes(FROM), hexToBytes(there.txId), hexToBytes(here.signature))).toBe(false);
+    expect(ed25519Verify(hexToBytes(FROM.slice(2)), hexToBytes(there.txId), hexToBytes(here.signature))).toBe(false);
   });
 
   it.each([
-    ['the all-zero placeholder', '00'.repeat(32), 'small_order'],
-    ['the identity', '01' + '00'.repeat(31), 'small_order'],
-    ['a non-canonical encoding', 'ee' + 'ff'.repeat(30) + '7f', 'non_canonical'],
+    ['the all-zero placeholder', '00'.repeat(33), 'small_order'],
+    ['the identity', '00' + '01' + '00'.repeat(31), 'small_order'],
+    ['a non-canonical encoding', '00' + 'ee' + 'ff'.repeat(30) + '7f', 'non_canonical'],
   ])('refuses a transfer to %s before any request', async (_, to, reason) => {
     const { fetch, calls } = fakeFetch(enclave());
     const cerebral = new CerebralClient({ fetch, chainId: CHAIN_ID, attestation: new StubAttestation() });
@@ -488,7 +489,7 @@ describe('CerebralClient: what it asks the enclave to sign, and what it counts',
   });
 
   it.each([
-    ['one that pays an address no key can sign for', bytesOf(payment, { to: '00'.repeat(32) }), 'small_order'],
+    ['one that pays an address no key can sign for', bytesOf(payment, { to: '00'.repeat(33) }), 'small_order'],
     ['one whose reference is text', bytesOf(payment, { reference: NAME_AS_TEXT }), 'not_opaque'],
     ['one with a reference the node refuses', bytesOf(held, { reference: VECTOR_REFERENCE }), 'reference_not_zero'],
     ['one of a reserved kind', bytesOf(payment, { type: 'NameRegister', name: '61'.repeat(32) }), 'kind_not_enabled'],

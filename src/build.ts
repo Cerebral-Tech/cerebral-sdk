@@ -3,7 +3,9 @@
  * one for each kind.
  *
  * A builder checks an app's values and returns the unsigned {@link Transaction}
- * of its kind for a chain. `encodeTransaction` gives the bytes a signer signs
+ * of its kind for a chain. Every account, the signer's included, is an
+ * {@link Address} of either scheme; whether the network takes scheme 1 is its
+ * genesis file's to say. `encodeTransaction` gives the bytes a signer signs
  * under `cerebral:tx:v2`, and `encodeSignedTx` the bytes to submit once the
  * signature is back.
  *
@@ -40,7 +42,7 @@
  */
 
 import { CerebralError, CerebralErrorCode } from './errors.js';
-import { checkChainId, parseAmount, parseHex32, parseU64 } from './intent.js';
+import { checkChainId, parseAccount, parseAmount, parseHex32, parseU64 } from './intent.js';
 import { measured } from './measure.js';
 import { NODE_REASONS, RULE_REASONS } from './node.generated.js';
 import {
@@ -182,7 +184,7 @@ export interface NameRegisterIntent extends SignerIntent {
 export function buildInstantPayment(chainId: ChainId, intent: TransferIntent): Transaction {
   return build(chainId, intent, (from) => {
     const amount = aboveZero(parseAmount(intent.amount, 'amount'), 'amount', 'IP1');
-    const to = otherThan(from, parseHex32(intent.to, 'to'), 'to', 'IP2');
+    const to = otherThan(from, parseAccount(intent.to, 'to'), 'to', 'IP2');
     return { type: 'InstantPayment', to: checkReceivingAddress(to, 'to'), amount, reference: madeReference(intent.reference) };
   });
 }
@@ -192,7 +194,7 @@ export function buildRefund(chainId: ChainId, intent: RefundIntent): Transaction
   return build(chainId, intent, (from) => {
     const paymentId = parseHex32(intent.paymentId, 'paymentId');
     const amount = aboveZero(parseAmount(intent.amount, 'amount'), 'amount', 'IP1');
-    const to = otherThan(from, parseHex32(intent.to, 'to'), 'to', 'IP2');
+    const to = otherThan(from, parseAccount(intent.to, 'to'), 'to', 'IP2');
     return { type: 'Refund', paymentId, to: checkReceivingAddress(to, 'to'), amount, reference: madeReference(intent.reference) };
   });
 }
@@ -202,7 +204,7 @@ export function buildProtectedPayment(chainId: ChainId, intent: ProtectedPayment
   return build(chainId, intent, (from) => {
     const reference = noReference(intent.reference);
     const amount = aboveZero(parseAmount(intent.amount, 'amount'), 'amount', 'PP1');
-    const to = otherThan(from, parseHex32(intent.to, 'to'), 'to', 'PP2');
+    const to = otherThan(from, parseAccount(intent.to, 'to'), 'to', 'PP2');
     const windowBlocks = aboveZero(parseU64(intent.windowBlocks, 'windowBlocks'), 'windowBlocks', 'PP4');
     return { type: 'ProtectedPayment', to: checkReceivingAddress(to, 'to'), amount, windowBlocks, reference };
   });
@@ -245,7 +247,7 @@ export function buildDisputeResolve(chainId: ChainId, intent: DisputeResolveInte
 export function buildMandateCreate(chainId: ChainId, intent: MandateCreateIntent): Transaction {
   return build(chainId, intent, (from) => {
     const reference = noReference(intent.reference);
-    const payee = otherThan(from, parseHex32(intent.payee, 'payee'), 'payee', 'MC1');
+    const payee = otherThan(from, parseAccount(intent.payee, 'payee'), 'payee', 'MC1');
     const capPerPeriod = aboveZero(parseAmount(intent.capPerPeriod, 'capPerPeriod'), 'capPerPeriod', 'MC2');
     const periodBlocks = aboveZero(parseU64(intent.periodBlocks, 'periodBlocks'), 'periodBlocks', 'MC3');
     const termBlocks = aboveZero(parseU64(intent.termBlocks, 'termBlocks'), 'termBlocks', 'MC4');
@@ -340,7 +342,7 @@ export function checkBeforeSigning({ body }: Transaction): void {
 /** Check the fields every kind shares, then make the body, and count the outcome. */
 function build(chainId: ChainId, intent: SignerIntent, body: (from: Address) => TxBody): Transaction {
   return measured('builder', () => {
-    const signer = parseHex32(intent.from, 'from');
+    const signer = parseAccount(intent.from, 'from');
     return {
       chainId: checkChainId(chainId, 'chainId'),
       signer,

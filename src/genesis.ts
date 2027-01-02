@@ -24,8 +24,12 @@
  *               max_open_held_per_sender u32, max_auto_per_block u32, max_txs_per_block u32,
  *               max_mandate_blocks u64, max_mandates_per_payer u32),
  *               launch_nonce [32]
- * account     = scheme u8 = 0, key [32]
+ * account     = scheme u8 = 0, key [32], or scheme u8 = 1, key [33] where enabled_schemes holds 1
  * ```
+ *
+ * The validators and the registry authorities are scheme 0 accounts. The
+ * accounts of the initial ledger, the fee account, the arbiter and the
+ * attestation issuer are read against the file's own `enabled_schemes`.
  *
  * This is the layout of cerebral-node's `crates/cerebral-state/src/genesis.rs`
  * at the commit `node.generated.ts` names. The signatures of the registry
@@ -74,9 +78,9 @@ export const GENESIS_NETWORKS = new WeakSet<Network>();
  * given the result checks a certificate against that chain's validators alone.
  *
  * A network that enables signature scheme 1 beside scheme 0, as a devnet and
- * the testnet do (rule CS4), is read like one that enables scheme 0 alone: a
- * validator signs under scheme 0 on both, and at the pinned commit no account
- * field of the node holds a scheme 1 key.
+ * the testnet do (rule CS4), holds accounts of both: a validator signs under
+ * scheme 0 on every network. The list is the network's `enabledSchemes`, which
+ * the block readers take.
  *
  * Each call is counted under `genesis`: `ok`, or the refusal's reason (see
  * `measurements`).
@@ -114,6 +118,7 @@ function readNetwork(genesisBin: Uint8Array, chainId: ChainId): Network {
     chainId: expected,
     validators: Object.freeze(genesis.validators.map((validator) => Object.freeze(validator))),
     enabledKinds: Object.freeze(genesis.enabledKinds),
+    enabledSchemes: Object.freeze([...genesis.schemes]),
   });
   GENESIS_NETWORKS.add(network);
   return network;
@@ -159,12 +164,14 @@ function readGenesis(r: Reader): Genesis {
     { what: 'certificate', got: r.u16('genesis certificate version'), want: COMMIT_CERTIFICATE_VERSION },
   ];
   const schemes = r.varBytes(MAX_GENESIS_SCHEMES, 'genesis schemes');
+  // As the node does: a list that names no scheme set is read as scheme 0 alone, and refused afterwards.
+  const p256 = schemes.join() === `${SCHEME_ED25519},${SCHEME_P256}`;
   const validators = r.seq(MAX_GENESIS_VALIDATORS, ACCOUNT_BYTES + 8, 'genesis validators', () => ({
     id: bytesToHex(r.ed25519Key('genesis validator')),
     trust: r.u64('genesis validator trust'),
   }));
   r.seq(MAX_GENESIS_ACCOUNTS, ACCOUNT_BYTES + 16, 'genesis initial ledger', () => {
-    r.ed25519Key('genesis account');
+    r.account('genesis account', p256);
     r.u128('genesis balance');
   });
   r.take(4 * 8 + 4, 'genesis timing');
@@ -172,9 +179,9 @@ function readGenesis(r: Reader): Genesis {
     r.ed25519Key('genesis registry authority');
   });
   r.u32('genesis registry threshold');
-  r.ed25519Key('genesis fee account');
-  r.ed25519Key('genesis arbiter');
-  r.ed25519Key('genesis attestation issuer');
+  r.account('genesis fee account', p256);
+  r.account('genesis arbiter', p256);
+  r.account('genesis attestation issuer', p256);
   const enabledKinds = [...r.varBytes(MAX_GENESIS_ENABLED_KINDS, 'genesis enabled kinds')];
   r.take(2 * 16 + 3 * 8 + 3 * 4 + 8 + 4, 'genesis ledger section');
   r.take(32, 'genesis launch nonce');

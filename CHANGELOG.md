@@ -24,9 +24,20 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
 - `measurements` and `resetMeasurements`, the counts of what was passed and
   refused at each of the six sources that `MeasuredSource` names.
 - `details.index` of an error: the place in a list of what was refused.
+- Accounts of scheme 1 (ECDSA P-256), which a phone keystore holds, as signer,
+  receiver, payee or subject. `TxRules.enabledSchemes`, `Network.enabledSchemes`
+  and the reason `not_a_p256_point` come with them.
 
 ### Changed
 
+- An `Address` is the encoded account in hex, 66 characters at scheme 0 (`00`
+  first) and 68 at scheme 1 (`01` first), as the node's interface version 5
+  takes and returns it. A bare 64-character key is refused.
+- `checkReceivingAddress(address, label)` reads the scheme from the address and
+  no longer takes one.
+- `signedTxLength` takes the number of scheme 1 accounts as a second argument,
+  so it is not to be passed to `Array.prototype.map` as it is. `MAX_TX_BYTES` is
+  256, the longest transaction with scheme 1 accounts.
 - A transfer's `reference` must be one that `randomReference()` or
   `saltedReference(text)` made in the same process, or all zero for none. Any
   other 32 bytes are refused, as `not_opaque` or `reference_not_made`.
@@ -42,12 +53,16 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
 
 ### Upgrading from 0.1.0-pre
 
+- An app that holds 64-character addresses puts `00` in front of each, and the
+  enclave returns the signer in the same form. A `SignedTransaction` stored by
+  0.1.0-pre holds the old form and is refused; its `raw` still submits.
+- An app that passed a scheme to `checkReceivingAddress` leaves it out.
 - An app that passed a reference of its own takes one from `randomReference()`,
   or from `saltedReference(text)` and keeps the text and its salt.
 - An app that had other bytes than a transaction's signed can no longer do so
   through `sign`.
-- For a reference the SDK made, or none, `signTransfer` signs the same bytes as
-  before.
+- For a scheme 0 sender and receiver, and a reference the SDK made or none,
+  `signTransfer` signs the same bytes as before.
 
 ## 0.1.0-pre (unreleased)
 

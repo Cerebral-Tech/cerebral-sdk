@@ -5,17 +5,19 @@
  *
  * Usage: node scripts/devnet-check.ts <the gateway's address> <the devnet's genesis.bin>
  *
- * Two accounts of fixed test keys, funded by the devnet's faucet, sign a
- * transaction of every kind but three: `DisputeResolve` is the network
- * arbiter's, whose key this test does not have, and `IdentityAttest` and
- * `NameRegister` are reserved. The node must also refuse, each for the one
+ * Two scheme 0 (Ed25519) accounts of fixed test keys, funded by the devnet's
+ * faucet, sign a transaction of every kind but three: `DisputeResolve` is the
+ * network arbiter's, whose key this test does not have, and `IdentityAttest`
+ * and `NameRegister` are reserved. A scheme 1 (P-256) account, of a key made
+ * for the run, is paid by one of them, pays each scheme, and signs a held
+ * payment and a debit order. The node must also refuse, each for the one
  * reason that is wrong with it, a `DisputeResolve` by another account, a
  * transaction for another chain and a reference where none may be. The device's
- * enclave is played here, by Node's own Ed25519.
+ * enclave is played here, by Node's own Ed25519 and ECDSA.
  */
 
 import { deepEqual, equal, rejects } from 'node:assert/strict';
-import { createHash, createPrivateKey, createPublicKey, sign as ed25519 } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as nodeSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
   CerebralClient,
@@ -65,23 +67,22 @@ async function eventually<T>(what: string, probe: () => Promise<T | undefined>):
   throw new Error(`${what}: not in 20 seconds`);
 }
 
-/** An account whose key is `seed` 32 times, with the client of an app that holds it. */
+/** An account with the client of an app that holds it. */
 class Account {
   readonly address: string;
   /** The nonce of its next transaction. */
   nonce = 0;
-  private readonly key;
+  private readonly signDigest: (digest: Buffer) => Buffer;
 
-  constructor(seed: number) {
-    const pkcs8 = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.alloc(32, seed)]);
-    this.key = createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' });
-    this.address = createPublicKey(this.key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+  constructor(address: string, signDigest: (digest: Buffer) => Buffer) {
+    this.address = address;
+    this.signDigest = signDigest;
   }
 
   /** The enclave's signature over a transaction's bytes under the tag `domain`. */
   sign(bytes: string, domain: string = DomainTag.Transaction): string {
     const digest = createHash('sha256').update(`${domain}\0`).update(bytes, 'hex').digest();
-    return ed25519(null, digest, this.key).toString('hex');
+    return this.signDigest(digest).toString('hex');
   }
 
   /** A client of `chainId` whose enclave is this account. All it does not ask the enclave goes to the devnet. */
@@ -103,12 +104,34 @@ class Account {
   }
 }
 
+/** The scheme 0 account whose key is `seed` 32 times. */
+function ed25519Account(seed: number): Account {
+  const pkcs8 = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.alloc(32, seed)]);
+  const key = createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' });
+  const publicKey = createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+  return new Account(`00${publicKey}`, (digest) => nodeSign(null, digest, key));
+}
+
+/** A new scheme 1 account. It signs as a phone's keystore does, with a random nonce, and gives the low `s` of the two. */
+function p256Account(): Account {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const { x = '', y = '' } = publicKey.export({ format: 'jwk' });
+  const parity = (Buffer.from(y, 'base64url').at(-1) as number) % 2 === 0 ? '02' : '03';
+  const n = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+  return new Account(`01${parity}${Buffer.from(x, 'base64url').toString('hex')}`, (digest) => {
+    const signature = nodeSign('sha256', digest, { key: privateKey, dsaEncoding: 'ieee-p1363' });
+    const s = BigInt(`0x${signature.toString('hex', 32)}`);
+    const low = s > n / 2n ? n - s : s;
+    return Buffer.concat([signature.subarray(0, 32), Buffer.from(low.toString(16).padStart(64, '0'), 'hex')]);
+  });
+}
+
 const chainId = await new CerebralClient({ baseUrl: gateway }).getChainId();
 const network = networkFromGenesis(readFileSync(genesisFile), chainId);
-deepEqual([network.validators.length, network.enabledKinds.length], [4, 10]);
+deepEqual([network.validators.length, network.enabledKinds.length, network.enabledSchemes], [4, 10, [0, 1]]);
 console.log(`the devnet's genesis file is that of chain ${chainId}`);
 
-const [ann, ben] = [new Account(0xa1), new Account(0xb2)];
+const [ann, ben, cam] = [ed25519Account(0xa1), ed25519Account(0xb2), p256Account()];
 for (const { address } of [ann, ben]) {
   // The faucet pays one caller once a second.
   await eventually('the faucet', async () => {
@@ -121,8 +144,8 @@ for (const { address } of [ann, ben]) {
     return account.exists || undefined;
   });
 }
-const [annsApp, bensApp] = [ann.client(chainId), ben.client(chainId)];
-const apps = new Map([[ann, annsApp], [ben, bensApp]]);
+const [annsApp, bensApp, camsApp] = [ann.client(chainId), ben.client(chainId), cam.client(chainId)];
+const apps = new Map([[ann, annsApp], [ben, bensApp], [cam, camsApp]]);
 const by = (from: Account): { from: string; nonce: number } => ({ from: from.address, nonce: from.nonce });
 
 /** Sign what a builder made and submit it. */
@@ -185,6 +208,20 @@ const mandateId = await send(ann, 'mandate_create', buildMandateCreate, mandate)
 await send(ben, 'mandate_collect', buildMandateCollect, { mandateId, amount: '40000' });
 await send(ann, 'mandate_cancel', buildMandateCancel, { mandateId });
 
+// Between the schemes: a scheme 0 account pays the scheme 1 one, which pays each scheme.
+const toCam = { ...by(ann), to: cam.address, amount: '400000' };
+const funded = transactionId(buildInstantPayment(chainId, toCam));
+await committed('instant_payment', funded, toCam, await annsApp.transfer(toCam));
+ann.nonce += 1;
+for (const to of [ben.address, p256Account().address]) {
+  await send(cam, 'instant_payment', buildInstantPayment, { to, amount: '10000' });
+}
+const camsHeld = await send(cam, 'protected_payment', buildProtectedPayment, held);
+await send(ben, 'reversal_accept', buildReversalAccept, { paymentId: camsHeld });
+const camsMandate = await send(cam, 'mandate_create', buildMandateCreate, mandate);
+await send(ben, 'mandate_collect', buildMandateCollect, { mandateId: camsMandate, amount: '40000' });
+await send(cam, 'mandate_cancel', buildMandateCancel, { mandateId: camsMandate });
+
 // What the node must refuse, each for the one thing that is wrong with it.
 const as = (reason: string) => (error: unknown): boolean => CerebralError.is(error) && error.details?.reason === reason;
 const resolve = buildDisputeResolve(chainId, { ...by(ann), paymentId: disputed, amountToSender: '70000' });
@@ -200,14 +237,14 @@ equal(past.reason, 'reference_not_zero');
 console.log('refused by the node: not_arbiter, wrong_chain, reference_not_zero');
 
 deepEqual(measurements(), {
-  'builder:ok': 14,
+  'builder:ok': 23,
   'genesis:ok': 1,
-  'node:accepted': 10,
+  'node:accepted': 18,
   'node:not_arbiter': 1,
   'node:reference_not_zero': 1,
   'node:wrong_chain': 1,
-  'signing:ok': 12,
+  'signing:ok': 20,
   'signing:reference_not_zero': 1,
 });
 console.log('the counts are those of what was sent');
-await Promise.all([annsApp, bensApp, elsewhere].map((app) => app.close()));
+await Promise.all([annsApp, bensApp, camsApp, elsewhere].map((app) => app.close()));

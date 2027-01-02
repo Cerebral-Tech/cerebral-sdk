@@ -9,12 +9,12 @@
  * commit certificate version u16 = 2, chain_id [32], height u64, view u64, digest [32],
  *                    signers (u64 count, each: index u32, signature (scheme u8, 64 bytes))
  * commit envelope    version u16 = 2, chain_id [32], height u64, view u64, phase u8 = 18,
- *                    sender (scheme u8, key [32]), digest [32], payload (u64 length 0)
+ *                    sender (scheme u8 = 0, key [32]), digest [32], payload (u64 length 0)
  * committed block    block, then the commit certificate that finalised it
  * block request      from_height u64, to_height u64
  * block response     committed blocks (u64 count, then each)
  * block payload v2   version u16 = 2, height u64, parent_hash [32],
- *                    transactions (u64 count, then each at the fixed length of its kind),
+ *                    transactions (u64 count, then each at the fixed length of its kind and account schemes),
  *                    post_root [32]
  * ```
  *
@@ -30,7 +30,9 @@
  * than two thirds of the validators' trust, or of the validators when every
  * trust is 0 (rule Q1). They then read the block's payload under the network's
  * chain identifier and enabled kinds, hold it to the block's own height and
- * parent, and check each transaction's own signature (rule G6). What the
+ * parent, and check each transaction's own signature (rule G6). An account of a
+ * transaction is of scheme 1 only where the genesis file enables it; validator
+ * ids and certificate signatures are scheme 0. What the
  * transactions do, the state root they lead to, the genesis file's limits on a
  * block and the rule that some kinds leave their reference all zero stay the
  * node's to judge.
@@ -40,8 +42,8 @@
  * sync, the payload) at the commit `node.generated.ts` names, held byte for
  * byte to the node's golden vectors. Every decoder refuses what the node's
  * decoder refuses: another version, a list count over its limit or above what
- * the remaining bytes can hold, a truncated field, a key or signature scheme
- * other than 0, certificate signers out of index order, input over its size
+ * the remaining bytes can hold, a truncated field, a validator key or certificate
+ * signature of a scheme other than 0, certificate signers out of index order, input over its size
  * limit, and bytes after the value. That refusal is a {@link CerebralError}
  * whose `details.reason` is `bad_block_encoding`. A certificate that fails its
  * check is refused with a {@link CertificateRefusalReason}, and a transaction
@@ -68,11 +70,11 @@ import {
 } from './node.generated.js';
 import {
   MIN_TX_BYTES,
-  TX_HEADER_BYTES,
+  MAX_TX_BYTES,
   decodeSignedTx,
   encodeSignedTx,
+  frameTransaction,
   signedTxKind,
-  signedTxLength,
   verifyEd25519Strict,
   verifySignedTx,
   type SignedTx,
@@ -190,6 +192,8 @@ export interface Network {
   readonly validators: readonly Readonly<Validator>[];
   /** The kind tags the genesis file enables (`enabled_kinds`). */
   readonly enabledKinds: readonly number[];
+  /** The key schemes the genesis file enables (`enabled_schemes`), `[0]` or `[0, 1]`. */
+  readonly enabledSchemes: readonly number[];
 }
 
 /** The chain rules every transaction of a block payload is decoded under. */
@@ -198,11 +202,13 @@ export interface PayloadRules {
   chainId: ChainId;
   /** The kind tags the network enables (rule G3). */
   enabledKinds: readonly number[];
+  /** The key schemes the network enables (rule CS4). Scheme 0 alone when unset. */
+  enabledSchemes?: readonly number[];
 }
 
 /** A committed block whose certificate passed {@link verifyCommittedBlock}, with its payload decoded. */
 export interface VerifiedBlock extends CommittedBlock {
-  /** The block's payload, decoded under the network's chain identifier and enabled kinds. */
+  /** The block's payload, decoded under the network's chain identifier, enabled kinds and key schemes. */
   payload: BlockPayload;
 }
 
@@ -468,13 +474,14 @@ export function encodeBlockPayload(payload: BlockPayload): Uint8Array {
 /**
  * Decode exactly one block payload, version 2, of at most {@link MAX_FRAME_BYTES}.
  *
- * Each transaction is framed by its kind (ADR-011 rules B1 and B2) and decoded
+ * Each transaction is framed by its kind and the schemes of its accounts (ADR-011 rules B1 and B2) and decoded
  * by {@link decodeSignedTx} under `rules`, so a chain's identifier and enabled
  * kinds refuse a transaction here as rule B3 refuses its block. Both rules are
  * required: a call without them is refused, never decoded with fewer checks.
  *
  * @param bytes The payload bytes, a {@link Block}'s `payload`.
- * @param rules The chain identifier and enabled kinds every transaction is checked against.
+ * @param rules The chain identifier and enabled kinds every transaction is checked against, and the
+ *   enabled key schemes, scheme 0 alone when left out.
  * @throws {CerebralError} `invalid_argument`: `details.reason` `bad_block_encoding` for the
  *   payload's own fields and framing (rule B4), a transaction's reason code with
  *   `details.index` for a transaction that fails, or no reason for missing rules.
@@ -562,7 +569,10 @@ function checkRules(rules: PayloadRules): PayloadRules {
       "A block payload is decoded under its network's chain identifier and enabled kinds, so that a transaction for another chain or of a kind the network refuses is refused: pass both.",
     );
   }
-  return { chainId: checkChainId(rules.chainId, 'chainId'), enabledKinds: rules.enabledKinds };
+  if (rules.enabledSchemes !== undefined && !Array.isArray(rules.enabledSchemes)) {
+    throw CerebralError.invalidArgument('enabledSchemes must be a list of key schemes, [0] or [0, 1], or left out.');
+  }
+  return { chainId: checkChainId(rules.chainId, 'chainId'), enabledKinds: rules.enabledKinds, enabledSchemes: rules.enabledSchemes };
 }
 
 /**
@@ -727,10 +737,11 @@ function readCommittedBlock(r: Reader): CommittedBlock {
   return { block: readBlock(r), certificate: readCertificate(r) };
 }
 
-/** One transaction of a payload's list, which holds no lengths: the kind gives each one's (rules B1 and B2). */
+/** One transaction of a payload's list, which holds no lengths: its kind and account schemes give each one's (rules B1 and B2). */
 function readPayloadTransaction(r: Reader, index: number, rules: PayloadRules): SignedTx {
   try {
-    const length = signedTxLength(signedTxKind(r.peek(TX_HEADER_BYTES)));
+    const head = r.peek(MAX_TX_BYTES);
+    const { length } = frameTransaction(head, signedTxKind(head));
     // A list that ends inside the transaction hands on what is left, which is refused for its length.
     return decodeSignedTx(r.take(Math.min(length, r.remaining()), 'transaction'), rules);
   } catch (error) {

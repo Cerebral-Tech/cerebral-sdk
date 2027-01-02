@@ -5,9 +5,9 @@
  * this module.
  */
 
-import { U128_MAX, U64_MAX, bytesToHex, fixedBytes } from './codec.js';
+import { U128_MAX, U64_MAX, bytesToHex, decodeAddress, fixedBytes } from './codec.js';
 import { CerebralError } from './errors.js';
-import type { Balance, ChainId, Hex } from './types.js';
+import type { Address, Balance, ChainId, Hex } from './types.js';
 
 /** The all-zero chain identifier, a placeholder rather than a network. */
 export const ZERO_CHAIN_ID = '00'.repeat(32);
@@ -23,7 +23,12 @@ export function checkChainId(chainId: ChainId, label: string): ChainId {
   return normalised;
 }
 
-/** 32 bytes of hex, such as an address or a transaction id, in lower case with no prefix. */
+/** An address, an encoded account of either scheme, in lower case with no prefix. */
+export function parseAccount(value: Address, label: string): Address {
+  return bytesToHex(decodeAddress(value, label));
+}
+
+/** 32 bytes of hex, such as a transaction id, in lower case with no prefix. */
 export function parseHex32(value: Hex, label: string): Hex {
   return bytesToHex(fixedBytes(value, 32, label));
 }

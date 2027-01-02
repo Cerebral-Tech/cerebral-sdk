@@ -43,13 +43,13 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 
 ## Checks
 
-Last run on 2026-12-26, at the last slice of queue row A11 (codec v2, `docs/plans/a11-sdk-builders.md`). `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The last three run by hand.
+Last run on 2026-12-30, for queue row S5 (scheme 1 accounts, `docs/plans/s5-scheme-1-accounts.md`). `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The last three run by hand.
 
-| Check | Command | Result on 2026-12-26 |
+| Check | Command | Result on 2026-12-30 |
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 514 tests in 12 files, golden vectors included |
+| Tests | `npm test` | pass, 638 tests in 13 files, golden vectors included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |

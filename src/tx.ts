@@ -2,17 +2,21 @@
  * Signed transactions of cerebral-node ADR-011: one layout with a kind tag.
  *
  * ```text
- * version u16 = 2, chain_id [32], kind u8, signer (scheme u8, key [32]),
+ * version u16 = 2, chain_id [32], kind u8, signer (account),
  * nonce u64, body (per kind, fixed length), signature (scheme u8, 64 bytes)
+ * account = scheme u8, then key [32] at scheme 0 (Ed25519) or [33] at scheme 1 (ECDSA P-256)
  * ```
  *
  * The signer signs the bytes before the signature under the domain tag
  * `cerebral:tx:v2` (the enclave hashes `tag || 0x00 || bytes` and signs the
  * digest), and that digest is the transaction id. Every kind has one fixed
- * length, so the decoder knows the length from the kind byte alone.
+ * length for each scheme assignment of its accounts, so the decoder knows the
+ * length from the kind byte and the accounts' scheme bytes. The signature's
+ * scheme byte is always the signer's.
  *
  * This module mirrors `cerebral-state/src/tx.rs` byte for byte and is checked
- * against the node's golden vectors in `vectors/node/transactions.json`.
+ * against the node's golden vectors in `vectors/node/transactions.json` and
+ * `vectors/node/transactions_p256.json`.
  * Every assigned kind encodes and decodes. A node built from the commit
  * `node.generated.ts` names applies every kind but the two reserved ones, once
  * the genesis file of its network enables it.
@@ -20,6 +24,7 @@
 
 import {
   ACCOUNT_BYTES,
+  ACCOUNT_BYTES_SCHEME_1,
   DecodeError,
   Reader,
   SCHEME_ED25519,
@@ -30,21 +35,20 @@ import {
   Writer,
   bytesToHex,
   checkUnsigned,
+  decodeAddress,
   fixedBytes,
   hexToBytes,
 } from './codec.js';
 import { ed25519 } from '@noble/curves/ed25519';
-import { bytesToNumberLE, concatBytes, equalBytes } from '@noble/curves/utils';
-import { sha512 } from '@noble/hashes/sha2';
+import { p256 } from '@noble/curves/p256';
+import { bytesToNumberBE, bytesToNumberLE, concatBytes, equalBytes } from '@noble/curves/utils';
+import { sha256, sha512 } from '@noble/hashes/sha2';
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { HashTag, domainHash, utf8Bytes } from './hash.js';
 import type { Address, Hex, SignedTransaction } from './types.js';
 
 /** Transaction layout version. */
 export const TX_VERSION = 2;
-
-/** Bytes of the header: version, chain id, kind, signer, nonce. */
-export const TX_HEADER_BYTES = 2 + 32 + 1 + ACCOUNT_BYTES + 8;
 
 /** Offset of the kind byte. */
 export const TX_KIND_OFFSET = 34;
@@ -194,11 +198,11 @@ export interface Transaction {
   body: TxBody;
 }
 
-/** A transaction with its Ed25519 signature. */
+/** A transaction with its signature. */
 export interface SignedTx {
   /** The signed fields. */
   tx: Transaction;
-  /** 64-byte Ed25519 signature, hex. */
+  /** 64-byte signature under the scheme of the signer, hex. */
   signature: Hex;
 }
 
@@ -220,6 +224,12 @@ export interface TxRules {
   chainId?: Hex;
   /** Kind tags the network enables (rule G3). When set, any other kind is refused. */
   enabledKinds?: readonly number[];
+  /**
+   * Key schemes the network's genesis file enables, `[0]` or `[0, 1]` (ADR-010
+   * rule CS4). An account of scheme 1 is taken only where the list holds 1.
+   * Scheme 0 alone when unset.
+   */
+  enabledSchemes?: readonly number[];
 }
 
 type FieldType = 'account' | 'bytes32' | 'u64' | 'u128';
@@ -284,20 +294,64 @@ const KIND_BY_TAG = new Map<number, TxKindName>(
   (Object.entries(TxKind) as Array<[TxKindName, number]>).map(([name, tag]) => [tag, name]),
 );
 
-/**
- * Bytes of a signed transaction of `kind` with every account at scheme 0
- * (the byte column of the ADR-011 kind table).
- */
-export function signedTxLength(kind: TxKindName): number {
-  const body = LAYOUT[kind].reduce((n, [, type]) => n + FIELD_BYTES[type], 0);
-  return TX_HEADER_BYTES + body + SIGNATURE_BYTES;
+/** The `account` fields of `kind`, the signer included: each may be of either scheme. */
+function accountFields(kind: TxKindName): number {
+  return 1 + LAYOUT[kind].filter(([, type]) => type === 'account').length;
 }
 
-/** Length of the longest kind (`Refund`, 254 bytes). */
-export const MAX_TX_BYTES = Math.max(...(Object.keys(TxKind) as TxKindName[]).map(signedTxLength));
+/**
+ * Bytes of a signed transaction of `kind` with `scheme1Accounts` of its accounts,
+ * the signer included, at scheme 1 and the others at scheme 0 (ADR-011 rule B2).
+ * With none, the byte column of the ADR-011 kind table.
+ *
+ * @throws {CerebralError} `invalid_argument` for a count that the kind has no accounts for.
+ */
+export function signedTxLength(kind: TxKindName, scheme1Accounts = 0): number {
+  const accounts = accountFields(kind);
+  if (!Number.isInteger(scheme1Accounts) || scheme1Accounts < 0 || scheme1Accounts > accounts) {
+    throw CerebralError.invalidArgument(`scheme1Accounts of a ${kind} must be an integer from 0 to ${accounts}.`);
+  }
+  const body = LAYOUT[kind].reduce((n, [, type]) => n + FIELD_BYTES[type], 0);
+  return 2 + 32 + 1 + ACCOUNT_BYTES + 8 + body + SIGNATURE_BYTES + scheme1Accounts * (ACCOUNT_BYTES_SCHEME_1 - ACCOUNT_BYTES);
+}
 
-/** Length of the shortest kind (173 bytes). */
-export const MIN_TX_BYTES = Math.min(...(Object.keys(TxKind) as TxKindName[]).map(signedTxLength));
+const KINDS = Object.keys(TxKind) as TxKindName[];
+
+/** Length of the longest transaction: a `Refund` with both accounts at scheme 1 (256 bytes). */
+export const MAX_TX_BYTES = Math.max(...KINDS.map((kind) => signedTxLength(kind, accountFields(kind))));
+
+/** Length of the shortest transaction (173 bytes), every account at scheme 0. */
+export const MIN_TX_BYTES = Math.min(...KINDS.map((kind) => signedTxLength(kind)));
+
+/**
+ * Where the accounts of the transaction of `kind` that `bytes` begin with lie,
+ * and the length their scheme bytes give it (rule B2): each account's field
+ * name and scheme byte, in field order. A scheme byte past the end of the input
+ * is undefined, and any but 1 counts as a scheme 0 account, which the decoder
+ * then judges. Internal: the package does not export it.
+ */
+export function frameTransaction(
+  bytes: Uint8Array,
+  kind: TxKindName,
+): { length: number; accounts: Array<{ what: string; scheme: number | undefined }> } {
+  const accounts: Array<{ what: string; scheme: number | undefined }> = [];
+  let at = TX_KIND_OFFSET + 1;
+  const account = (what: string): void => {
+    const scheme = bytes[at];
+    accounts.push({ what, scheme });
+    at += scheme === SCHEME_P256 ? ACCOUNT_BYTES_SCHEME_1 : ACCOUNT_BYTES;
+  };
+  account('signer');
+  at += FIELD_BYTES.u64;
+  for (const [name, type] of LAYOUT[kind]) {
+    if (type === 'account') {
+      account(`transaction body ${name}`);
+    } else {
+      at += FIELD_BYTES[type];
+    }
+  }
+  return { length: at + SIGNATURE_BYTES, accounts };
+}
 
 /**
  * The bytes the signer signs: every field before the signature. These are
@@ -330,13 +384,15 @@ export function transactionId(tx: Transaction): Hex {
 export function encodeSignedTx(signed: SignedTx): Uint8Array {
   const w = new Writer();
   writeTransaction(w, signed.tx);
-  w.ed25519Signature(fixedBytes(signed.signature, 64, 'signature'));
+  // The signature's scheme byte is the signer's.
+  w.u8(decodeAddress(signed.tx.signer, 'signer')[0] as number);
+  w.raw(fixedBytes(signed.signature, 64, 'signature'));
   return w.bytes();
 }
 
 /**
- * The kind of the signed transaction `bytes` begin with, which fixes its length
- * (see {@link signedTxLength}): the version, then the kind tag, judged in the
+ * The kind of the signed transaction `bytes` begin with, which with its accounts
+ * fixes its length (see {@link signedTxLength}): the version, then the kind tag, judged in the
  * node's order (rules G1 and G2). Internal: the package does not export it.
  *
  * @throws {CerebralError} `invalid_argument` with `details.reason` `bad_tx_encoding`
@@ -363,22 +419,24 @@ export function signedTxKind(bytes: Uint8Array): TxKindName {
  * before it checks the signature, with the same reason code:
  *
  * - `bad_tx_encoding`: a version other than 2, a length other than the fixed
- *   length of the kind (trailing bytes, truncation, oversize input), a
- *   reference of another length, or an unknown or disabled key scheme.
+ *   length of the kind and its accounts' schemes (trailing bytes, truncation,
+ *   oversize input), a reference of another length, an unknown key scheme, an
+ *   account of scheme 1 where `rules.enabledSchemes` leaves it out, or a scheme 1
+ *   receiver, payee or subject that is no point of P-256 (ADR-010 rule CS1).
  * - `unknown_kind`: a kind tag with no assigned kind.
  * - `kind_not_enabled`: with `rules.enabledKinds`, a kind left out.
  * - `wrong_chain`: with `rules.chainId`, another chain identifier.
- * - `signature_invalid`: a signature scheme byte of 1, which cannot match the
- *   signer's scheme 0 (rule G6). The node judges this byte after the chain
- *   identifier, so a transaction for another chain is `wrong_chain` first.
- *   Both signature schemes are 64 bytes, so the byte never changes the
- *   length check.
+ * - `signature_invalid`: a signature scheme byte other than the signer's
+ *   (rule G6). The node judges this byte after the chain identifier, so a
+ *   transaction for another chain is `wrong_chain` first. Both signature
+ *   schemes are 64 bytes, so the byte never changes the length check.
  *
  * The decoder does not verify the signature itself; {@link verifySignedTx}
- * runs the rest of rule G6.
+ * runs the rest of rule G6, a signer that is no point of its curve included.
  *
  * @param bytes The signed transaction bytes.
- * @param rules Optional chain identifier and enabled kinds to check.
+ * @param rules Optional chain identifier, enabled kinds and enabled key schemes.
+ *   Without `enabledSchemes` scheme 0 alone is read, as the node's decoder does.
  * @throws {CerebralError} `invalid_argument` with `details.reason` set to the refusal code.
  */
 export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx {
@@ -391,12 +449,20 @@ export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx
   if (rules.enabledKinds && !rules.enabledKinds.includes(tag)) {
     throw refused('kind_not_enabled', `kind ${kind} (0x${hex2(tag)}) is not enabled on this network`);
   }
-  // Rule G4: the fixed length of the kind, then every field.
-  const expected = signedTxLength(kind);
-  if (bytes.length !== expected) {
-    throw refused('bad_tx_encoding', `a ${kind} has ${expected} bytes, the input has ${bytes.length}`);
+  // Rule G4: the schemes of the accounts, the fixed length they give, then every field.
+  const p256Enabled = rules.enabledSchemes?.includes(SCHEME_P256) ?? false;
+  const { length, accounts } = frameTransaction(bytes, kind);
+  for (const { what, scheme } of accounts) {
+    if (scheme !== undefined && scheme !== SCHEME_ED25519 && !(scheme === SCHEME_P256 && p256Enabled)) {
+      const failure = scheme === SCHEME_P256 ? 'scheme_disabled' : 'scheme_unknown';
+      throw refused('bad_tx_encoding', `${failure} while reading ${what}`);
+    }
   }
-  const { signed, signatureScheme } = asRefusal(() => readSignedTx(new Reader(bytes), kind));
+  if (bytes.length !== length) {
+    throw refused('bad_tx_encoding', `a ${kind} has ${length} bytes, the input has ${bytes.length}`);
+  }
+  const { signed, signatureScheme } = asRefusal(() => readSignedTx(new Reader(bytes), kind, p256Enabled));
+  checkReceiverPoint(signed.tx.body);
   // Rule G5.
   if (rules.chainId !== undefined) {
     const want = bytesToHex(fixedBytes(rules.chainId, 32, 'chainId'));
@@ -404,18 +470,36 @@ export function decodeSignedTx(bytes: Uint8Array, rules: TxRules = {}): SignedTx
       throw refused('wrong_chain', `the transaction is for chain ${signed.tx.chainId}, not ${want}`);
     }
   }
-  // Rule G6, the scheme byte: the signature's scheme must equal the signer's,
-  // which is scheme 0 for every account this SDK reads.
-  if (signatureScheme !== SCHEME_ED25519) {
-    throw refused('signature_invalid', `a scheme ${signatureScheme} signature cannot match a scheme 0 signer`);
+  // Rule G6, the scheme byte: the signature's scheme must equal the signer's.
+  const signerScheme = decodeAddress(signed.tx.signer, 'signer')[0];
+  if (signatureScheme !== signerScheme) {
+    throw refused('signature_invalid', `a scheme ${signatureScheme} signature cannot match a scheme ${signerScheme} signer`);
   }
   return signed;
 }
 
 /**
+ * Rule CS1 on the account a body names beside the signer: a scheme 1 key must
+ * be a point of P-256, since funds sent to any other bytes are lost. The
+ * signer's own key is judged where it verifies (rule G6).
+ */
+function checkReceiverPoint(body: TxBody): void {
+  for (const [name, type] of LAYOUT[body.type]) {
+    if (type === 'account') {
+      const account = decodeAddress((body as unknown as Record<string, Hex>)[name] as Hex, name);
+      if (account[0] === SCHEME_P256 && !isP256Point(account.subarray(1))) {
+        throw refused('bad_tx_encoding', `the scheme 1 key of body ${name} is no point of P-256`);
+      }
+    }
+  }
+}
+
+/**
  * Read the bytes a signer signs, a transaction without its signature, as
  * {@link encodeTransaction} writes them. The client reads so what it asks the
- * enclave to sign. Internal: the package does not export it.
+ * enclave to sign. It reads accounts of both schemes, having no network's list
+ * to hold them to, and leaves their keys to the check before signing. Internal:
+ * the package does not export it.
  *
  * @throws {CerebralError} `invalid_argument` with `details.reason` `bad_tx_encoding`
  *   or `unknown_kind`, as {@link decodeSignedTx} names them.
@@ -424,7 +508,7 @@ export function decodeTransaction(bytes: Uint8Array): Transaction {
   const kind = signedTxKind(bytes);
   return asRefusal(() => {
     const r = new Reader(bytes);
-    const tx = readTransaction(r, kind);
+    const tx = readTransaction(r, kind, true);
     r.finish('transaction');
     return tx;
   });
@@ -581,22 +665,63 @@ function referenceProblem(reference: Hex): ReferenceProblem | undefined {
 }
 
 /**
- * Whether `signed.signature` is a valid Ed25519 signature by `signed.tx.signer`
- * over the transaction id, the check the node runs as rule G6. It applies the
- * node's verification rule (cerebral-node ADR-010 note 17), so it accepts
- * exactly the signatures the node accepts: see {@link verifyEd25519Strict}.
+ * Whether `signed.signature` is a valid signature by `signed.tx.signer` over
+ * the transaction id, the check the node runs as rule G6, under the scheme of
+ * the signer. It applies the node's verification rules (cerebral-node ADR-010
+ * note 17 and rules CS1 to CS3), so it accepts exactly the signatures the node
+ * accepts: see {@link verifyEd25519Strict} and {@link verifyP256Strict}.
  */
 export function verifySignedTx(signed: SignedTx): boolean {
   try {
-    return verifyEd25519Strict(
-      fixedBytes(signed.signature, 64, 'signature'),
-      domainHash(HashTag.Transaction, encodeTransaction(signed.tx)),
-      fixedBytes(signed.tx.signer, 32, 'signer'),
-    );
+    const signature = fixedBytes(signed.signature, 64, 'signature');
+    const id = domainHash(HashTag.Transaction, encodeTransaction(signed.tx));
+    const signer = decodeAddress(signed.tx.signer, 'signer');
+    const verify = signer[0] === SCHEME_P256 ? verifyP256Strict : verifyEd25519Strict;
+    return verify(signature, id, signer.subarray(1));
   } catch (error) {
     if (CerebralError.is(error)) {
       throw error;
     }
+    return false;
+  }
+}
+
+/**
+ * Scheme 1 verification, the rule of cerebral-node (ADR-010 rules CS1 to CS3):
+ *
+ * - the public key is a 33-byte compressed point of P-256;
+ * - the signature is `r` then `s`, 32 bytes each, big-endian, with `r` from 1 to
+ *   `n - 1` and `s` from 1 to half of `n - 1`: the high `s` twin of a valid
+ *   signature is refused;
+ * - ECDSA with SHA-256 as its message hash over `digest`, so the curve
+ *   operation takes `SHA-256(digest)`.
+ *
+ * Internal: the package does not export it.
+ */
+export function verifyP256Strict(signature: Uint8Array, digest: Uint8Array, publicKey: Uint8Array): boolean {
+  if (signature.length !== 64 || !isP256Point(publicKey)) {
+    return false;
+  }
+  if (bytesToNumberBE(signature.subarray(32)) > p256.CURVE.n >> 1n) {
+    return false;
+  }
+  try {
+    // `lowS` is off because the line above is the one definition of that rule; noble refuses `r` or `s` of zero or at least n.
+    return p256.verify(signature, sha256(digest), publicKey, { format: 'compact', lowS: false });
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `key` is the 33-byte compressed encoding of a point of P-256 (ADR-010 rule CS1). */
+function isP256Point(key: Uint8Array): boolean {
+  if (key.length !== ACCOUNT_BYTES_SCHEME_1 - 1 || (key[0] !== 2 && key[0] !== 3)) {
+    return false;
+  }
+  try {
+    p256.Point.fromBytes(key);
+    return true;
+  } catch {
     return false;
   }
 }
@@ -643,44 +768,42 @@ export function verifyEd25519Strict(signature: Uint8Array, message: Uint8Array, 
   return equalBytes(expected.toBytes(), rBytes);
 }
 
-/** Why an address cannot receive funds, in the order the node checks a key. */
-export type UnspendableAddressReason = 'not_a_point' | 'non_canonical' | 'small_order';
+/**
+ * Why an address cannot receive funds. The first three are of a scheme 0 key, in
+ * the order the node checks one, and `not_a_p256_point` of a scheme 1 key.
+ */
+export type UnspendableAddressReason = 'not_a_point' | 'non_canonical' | 'small_order' | 'not_a_p256_point';
 
 const UNSPENDABLE_ADDRESS: Record<UnspendableAddressReason, string> = {
   not_a_point: 'it is not an Ed25519 point (most often a typo or a truncated copy)',
   non_canonical: 'it encodes its point non-canonically (y at or above the field prime, or the sign bit set on x = 0)',
   small_order: 'it is a point of small order, such as the all-zero or the identity placeholder',
+  not_a_p256_point: 'its key is not a P-256 point in compressed form (most often a typo or a truncated copy)',
 };
 
 /**
  * Check that `address` can receive funds that someone can later spend, and
- * return it as lowercase hex.
+ * return it as lowercase hex. The address names its own scheme.
  *
- * The node verifies every signature under a strict rule (cerebral-node
- * ADR-010 note 17): a key must be a canonically encoded Ed25519 point of large
- * order. The node still accepts a payment to any 32 bytes, but funds sent to an
- * address that fails the rule can never be spent, because no key signs for it.
- * This check refuses such an address before signing. It never refuses a
- * spendable address: every key an enclave derives passes it.
+ * The node verifies every signature under a strict rule. A scheme 0 key must be
+ * a canonically encoded Ed25519 point of large order (cerebral-node ADR-010
+ * note 17). The node still accepts a payment to any 32 bytes, but funds sent to
+ * an address that fails the rule can never be spent, because no key signs for
+ * it. A scheme 1 key must be a compressed point of P-256 (rule CS1), which the
+ * node also holds a receiver to. This check refuses such an address before
+ * signing. It never refuses a spendable address: every key an enclave derives
+ * passes it.
  *
- * @param address The receiving address, 32-byte hex.
+ * @param address The receiving account, see {@link Address}.
  * @param label   Field name used in error messages, such as `to` or `payee`.
- * @param scheme  The account scheme of the address (0, Ed25519, the only one this SDK takes).
  * @throws {CerebralError} `invalid_argument` naming the reason in the message, with
- *   `details.reason` set to an {@link UnspendableAddressReason}, or for a scheme
- *   this SDK cannot check.
+ *   `details.reason` set to an {@link UnspendableAddressReason}, or without one
+ *   for a value that is no encoded account.
  */
-export function checkReceivingAddress(address: Address, label: string, scheme: number = SCHEME_ED25519): Address {
-  if (scheme === SCHEME_P256) {
-    throw CerebralError.invalidArgument(
-      `${label} is a scheme 1 (P-256) account, which this SDK does not take; send to a scheme 0 (Ed25519) address.`,
-    );
-  }
-  if (scheme !== SCHEME_ED25519) {
-    throw CerebralError.invalidArgument(`${label} has account scheme ${scheme}, which is not assigned.`);
-  }
-  const bytes = fixedBytes(address, 32, label);
-  const reason = ed25519AddressProblem(bytes);
+export function checkReceivingAddress(address: Address, label: string): Address {
+  const bytes = decodeAddress(address, label);
+  const key = bytes.subarray(1);
+  const reason = bytes[0] === SCHEME_P256 ? (isP256Point(key) ? undefined : 'not_a_p256_point') : ed25519AddressProblem(key);
   const hex = bytesToHex(bytes);
   if (reason !== undefined) {
     throw new CerebralError(
@@ -767,7 +890,8 @@ export function deserialiseSignedTransaction(json: string): SignedTransaction {
     throw CerebralError.invalidArgument('The stored transaction must be an object with a raw hex field.');
   }
   const stored = parsed as Record<string, unknown>;
-  const signed = decodeSignedTx(hexToBytes(stored['raw'] as string, 'raw'));
+  // A stored record names no network, so accounts of both schemes are read.
+  const signed = decodeSignedTx(hexToBytes(stored['raw'] as string, 'raw'), { enabledSchemes: [SCHEME_ED25519, SCHEME_P256] });
   if (!verifySignedTx(signed)) {
     throw new CerebralError(
       CerebralErrorCode.SignatureInvalid,
@@ -808,7 +932,7 @@ function writeTransaction(w: Writer, tx: Transaction): void {
   w.u16(TX_VERSION);
   w.raw(fixedBytes(tx.chainId, 32, 'chainId'));
   w.u8(TxKind[kind as TxKindName]);
-  w.ed25519Key(fixedBytes(tx.signer, 32, 'signer'));
+  w.raw(decodeAddress(tx.signer, 'signer'));
   w.u64(checkUnsigned(tx.nonce, U64_MAX, 'nonce'));
   const body = tx.body as unknown as Record<string, unknown>;
   for (const [name, type] of LAYOUT[kind as TxKindName]) {
@@ -816,7 +940,7 @@ function writeTransaction(w: Writer, tx: Transaction): void {
     const label = `body.${name}`;
     switch (type) {
       case 'account':
-        w.ed25519Key(fixedBytes(value as Hex, 32, label));
+        w.raw(decodeAddress(value as Hex, label));
         break;
       case 'bytes32':
         w.raw(fixedBytes(value as Hex, 32, label));
@@ -832,18 +956,18 @@ function writeTransaction(w: Writer, tx: Transaction): void {
 }
 
 /** Read the fields before the signature: the header, then the body of `kind`. */
-function readTransaction(r: Reader, kind: TxKindName): Transaction {
+function readTransaction(r: Reader, kind: TxKindName, p256Enabled: boolean): Transaction {
   r.u16('transaction version');
   const chainId = bytesToHex(r.take(32, 'chain id'));
   r.u8('transaction kind');
-  const signer = bytesToHex(r.ed25519Key('signer'));
+  const signer = bytesToHex(r.account('signer', p256Enabled));
   const nonce = r.u64('nonce');
   const body: Record<string, unknown> = { type: kind };
   for (const [name, type] of LAYOUT[kind]) {
     const what = `transaction body ${name}`;
     switch (type) {
       case 'account':
-        body[name] = bytesToHex(r.ed25519Key(what));
+        body[name] = bytesToHex(r.account(what, p256Enabled));
         break;
       case 'bytes32':
         body[name] = bytesToHex(r.take(32, what));
@@ -864,8 +988,8 @@ function readTransaction(r: Reader, kind: TxKindName): Transaction {
  * rule G6. An unassigned scheme byte fails a decode check (rule G4); scheme 0
  * and scheme 1 are both 64 bytes and are judged after rule G5.
  */
-function readSignedTx(r: Reader, kind: TxKindName): { signed: SignedTx; signatureScheme: number } {
-  const tx = readTransaction(r, kind);
+function readSignedTx(r: Reader, kind: TxKindName, p256Enabled: boolean): { signed: SignedTx; signatureScheme: number } {
+  const tx = readTransaction(r, kind, p256Enabled);
   const signatureScheme = r.u8('signature scheme');
   if (signatureScheme !== SCHEME_ED25519 && signatureScheme !== SCHEME_P256) {
     throw new DecodeError('scheme_unknown', 'signature scheme');
@@ -889,4 +1013,3 @@ function hex2(n: number): string {
 
 /** Hex of 32 zero bytes: the reference value for none. */
 export const ZERO_REFERENCE: Hex = '00'.repeat(32);
-
