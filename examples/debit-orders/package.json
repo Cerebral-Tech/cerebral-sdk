@@ -1,0 +1,16 @@
+{
+  "name": "cerebral-example-debit-orders",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A shop that collects debit orders with @cerebral/sdk, each instalment once.",
+  "type": "module",
+  "engines": {
+    "node": "^22.18.0 || >=23.6.0"
+  },
+  "scripts": {
+    "test": "node --test readme.live.ts"
+  },
+  "dependencies": {
+    "@cerebral/sdk": "file:../.."
+  }
+}
