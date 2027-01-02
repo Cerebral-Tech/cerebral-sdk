@@ -76,7 +76,7 @@ export class FakeChain {
     const height = inBlock ? this.height : this.height + 1;
     if (Number(tx.nonce) < this.nonce(signer)) return 'nonce_too_low';
     if (Number(tx.nonce) > this.nonce(signer)) return 'nonce_mismatch';
-    if (body.type !== 'MandateCancel' && this.balance(signer) < FEE + (body.type === 'InstantPayment' ? body.amount : 0n)) return 'insufficient_balance';
+    if (body.type !== 'MandateCancel' && this.balance(signer) < FEE + (body.type === 'InstantPayment' || body.type === 'Refund' || body.type === 'ProtectedPayment' ? body.amount : 0n)) return 'insufficient_balance';
     if (body.type === 'MandateCollect') {
       const mandate = this.#mandateAt(body.mandateId, height);
       if (!mandate) return 'mandate_not_found';
@@ -98,7 +98,8 @@ export class FakeChain {
     };
     this.nonces.set(signer, Number(nonce) + 1);
     if (body.type !== 'MandateCancel') this.balances.set(signer, this.balance(signer) - FEE);
-    if (body.type === 'InstantPayment') move(signer, body.to, body.amount);
+    if (body.type === 'InstantPayment' || body.type === 'Refund') move(signer, body.to, body.amount);
+    if (body.type === 'ProtectedPayment') this.balances.set(signer, this.balance(signer) - body.amount); // held, and paid out by nobody here
     if (body.type === 'MandateCreate') {
       this.mandates.set(id, {
         payer: signer, payee: body.payee, cap: body.capPerPeriod, period: Number(body.periodBlocks),
@@ -141,8 +142,18 @@ export class FakeChain {
       const exists = this.balances.has(id) || this.nonces.has(id);
       return [200, { account: id, balance: String(this.balance(id)), nonce: this.nonce(id), exists, held_incoming: '0', held_outgoing: '0' }];
     }
+    if (route === 'accounts' && part === 'mandates') {
+      const active = [...this.mandates].filter(([one, { payer, payee }]) => (payer === id || payee === id) && this.#mandateAt(one, this.height));
+      const mandates = active.map(([one, { payer, payee, cap, period, expiresAt }]) => ({
+        mandate_id: one, role: payer === id ? 'payer' : 'payee', counterparty: payer === id ? payee : payer, cap_per_period: String(cap), period_blocks: period,
+        expires_at: expiresAt, collected_in_period: '0', left_in_period: String(cap),
+      }));
+      return [200, { account: id, height: this.height, mandates, next_cursor: null }];
+    }
     if (route === 'accounts' && part === 'history') {
-      const items = [...this.committed].filter(([, { signed: { tx } }]) => tx.signer === id || ('to' in tx.body && tx.body.to === id));
+      const takesPart = ({ tx: { signer, body } }: SignedTx): boolean =>
+        signer === id || ('to' in body && body.to === id) || ('payee' in body && body.payee === id) || ('mandateId' in body && [this.mandates.get(body.mandateId)?.payer, this.mandates.get(body.mandateId)?.payee].includes(id));
+      const items = [...this.committed].filter(([, { signed }]) => takesPart(signed));
       return [200, { account: id, items: items.reverse().map(([txId, { signed, height }]) => ({ type: 'tx', id: txId, kind: KINDS[signed.tx.body.type], height, position: 0 })), next_cursor: null }];
     }
     if (route === 'tx') {
@@ -172,18 +183,20 @@ const PARAMS = {
   },
 };
 
-const KINDS: Record<string, string> = { InstantPayment: 'instant_payment', MandateCreate: 'mandate_create', MandateCollect: 'mandate_collect', MandateCancel: 'mandate_cancel' };
+const KINDS: Record<string, string> = { InstantPayment: 'instant_payment', Refund: 'refund', ProtectedPayment: 'protected_payment', MandateCreate: 'mandate_create', MandateCollect: 'mandate_collect', MandateCancel: 'mandate_cancel' };
 
 /** A committed transaction as the gateway writes it. */
 function answerOf(id: string, { tx }: SignedTx, height: number): object {
   const { body } = tx;
   const fields: Record<string, unknown> =
     body.type === 'InstantPayment' ? { to: body.to, amount: String(body.amount) }
+    : body.type === 'Refund' ? { payment_id: body.paymentId, to: body.to, amount: String(body.amount) }
+    : body.type === 'ProtectedPayment' ? { to: body.to, amount: String(body.amount), window_blocks: Number(body.windowBlocks) }
     : body.type === 'MandateCreate' ? { payee: body.payee, cap_per_period: String(body.capPerPeriod), period_blocks: Number(body.periodBlocks), term_blocks: Number(body.termBlocks) }
     : body.type === 'MandateCollect' ? { mandate_id: body.mandateId, amount: String(body.amount) }
     : body.type === 'MandateCancel' ? { mandate_id: body.mandateId }
     : {};
   const reference = 'reference' in body ? body.reference : null;
   const fee = body.type === 'MandateCancel' ? '0' : String(FEE);
-  return { id, kind: KINDS[body.type], signer: tx.signer, nonce: Number(tx.nonce), fields, reference, fee, height, position: 0, linked: null };
+  return { id, kind: KINDS[body.type], signer: tx.signer, nonce: Number(tx.nonce), fields, reference, fee, height, position: 0, linked: body.type === 'Refund' ? true : null };
 }

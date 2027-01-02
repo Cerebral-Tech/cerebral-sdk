@@ -45,13 +45,13 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 
 ## Checks
 
-Last run on 2026-12-30, and Types, Tests and Build on 2026-12-31 with all rows joined, for queue rows B10 (the gateway client, `docs/plans/b10-gateway-transport.md`) and C02 (the devnet harness, `docs/plans/c02-devnet-harness.md`). C02 did not run Vectors, Contract, Tabs and Measure again. C06 (the MCP server, `docs/plans/c06-mcp-server.md`) ran the first five rows and its own two. C03 (`examples/debit-orders/`, `docs/plans/c03-c04-sample-apps.md`) ran the first six rows and Examples. `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The rest run by hand.
+Last run on 2026-12-30, and Types, Tests and Build on 2026-12-31 with all rows joined, for queue rows B10 (the gateway client, `docs/plans/b10-gateway-transport.md`) and C02 (the devnet harness, `docs/plans/c02-devnet-harness.md`). C02 did not run Vectors, Contract, Tabs and Measure again. C06 (the MCP server, `docs/plans/c06-mcp-server.md`) ran the first five rows and its own two. C03 and C04 (`examples/debit-orders/` and `examples/savings-pot/`, `docs/plans/c03-c04-sample-apps.md`) ran the first six rows and Examples. `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The rest run by hand.
 
 | Check | Command | Result on 2026-12-30 |
 |---|---|---|
 | Install | `npm ci` | pass. Its `prepare` script builds `dist/` where a file of it is missing, and else leaves it as it is |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 1524 tests in 38 files, golden vectors, recorded gateway answers, the tools of `mcp/` and the examples' tests without a network included |
+| Tests | `npm test` | pass, 1546 tests in 39 files, golden vectors, recorded gateway answers, the tools of `mcp/` and the examples' tests without a network included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh examples/*.sh` | pass |
@@ -64,11 +64,11 @@ Last run on 2026-12-30, and Types, Tests and Build on 2026-12-31 with all rows j
 | Names devnet | `scripts/devnet-test.sh <cerebral-node checkout> scripts/names-check.ts` | pass on 2026-12-31 at the commit in `contract/SOURCE`. The devnet must take kind 64 |
 | MCP devnet | in `mcp/`: `npm run test:devnet -- <cerebral-node checkout>` | pass, 4 tests |
 | Install from git | `npm run test:install`, for another npm with `NPM_CLI=<its npm-cli.js>` | pass with npm 10.9.9, 11.21.3 and 12.2.3. It takes the last commit |
-| Examples | `npm run test:examples -- <cerebral-node checkout>` | pass, 1 README, and an example copied out of the repository |
+| Examples | `npm run test:examples -- <cerebral-node checkout>` | pass, 2 READMEs, and an example copied out of the repository |
 | Tabs | `CHROMIUM=<program> npm run test:tabs -- 600` | pass with Chromium 145: 900 names paid once each, by the locks, and a count of 50,000 steps with none lost, by the number in the database. It downloads no browser and takes some 7 minutes |
 | Measure | `npm run bench` | the time the checks take on the machine it runs on |
 
-The SDK needs an enclave on the device, which is not built yet, and `examples/fintech-sample-app/` shows that use. `examples/debit-orders/` runs without one, with test keys against a test network, and its README is run by its test (`docs/plans/c03-c04-sample-apps.md`). `scripts/devnet-test.sh <cerebral-node checkout>` plays the enclave's part and tests the built package against a devnet, which no CI job does. `@cerebral/sdk/devnet` (`src/devnet.ts`) starts one for an app's tests. `src/index.ts` must never lead to it, since it uses Node's modules.
+The SDK needs an enclave on the device, which is not built yet, and `examples/fintech-sample-app/` shows that use. `examples/debit-orders/` and `examples/savings-pot/` run without one, with test keys against a test network, and their READMEs are run by their tests (`docs/plans/c03-c04-sample-apps.md`). `scripts/devnet-test.sh <cerebral-node checkout>` plays the enclave's part and tests the built package against a devnet, which no CI job does. `@cerebral/sdk/devnet` (`src/devnet.ts`) starts one for an app's tests. `src/index.ts` must never lead to it, since it uses Node's modules.
 
 ## The MCP server
 

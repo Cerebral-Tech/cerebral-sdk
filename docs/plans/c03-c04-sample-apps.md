@@ -1,6 +1,6 @@
 # Queue rows C03 and C04: two sample apps
 
-This is the design record of two examples for outside developers: `examples/debit-orders/`, a shop that collects debit orders (row C03), and a savings pot for a group (row C04). Each row's acceptance check: "A test runs the steps of its README against the devnet through the harness."
+This is the design record of two examples for outside developers: `examples/debit-orders/`, a shop that collects debit orders (row C03), and `examples/savings-pot/`, a savings pot for a group (row C04). Each row's acceptance check: "A test runs the steps of its README against the devnet through the harness."
 
 Later work builds on them. Row C05 makes a CI template that runs these tests, and in row X12 an agent builds an app from public documentation alone.
 
@@ -193,6 +193,127 @@ The third review found one more: a kill between the two writes of `replace` left
 
 The first point of the first review was run on a devnet as well, by hand: a cancel and a kill in the first block of a period. The shop gave the dead collection up and collected from the next customer.
 
+## C04: a savings pot
+
+### Who holds the money
+
+The chain has accounts, payments and mandates. It has no shared account, no account that needs several signatures, and no contract. So nothing on it can hold a pot that no single person can empty.
+
+| Option | Against |
+|---|---|
+| An organiser's account holds the pot | The members have to trust the organiser with it |
+| Each member pays the one whose turn it is directly | Nobody holds the money, and there is no pot. The group still has to trust that those who were paid first go on paying |
+| Each member signs a mandate for the organiser | Contributions come by themselves. The organiser holds the pot as before, and can also collect up to the cap without paying out |
+| Protected payments, which the arbiter decides on in a dispute | They are held for one receiver, and the network's arbiter would have to judge the group's affairs |
+
+The first is built, since the row asks for a pot. The README opens with who holds the money and what follows from it, has the organiser take it in one of its steps, and ends with a table of who has to trust whom. It names the second as the way without a pot.
+
+### What a member can check alone
+
+`readPot` takes the terms and a gateway, and nothing from the organiser. Each member keeps a copy of the terms, made when they joined.
+
+| Question | How it is answered |
+|---|---|
+| Who has paid for which round? | A member's payments of the agreed amount are counted in the order of the chain: the first is for round 1, the second for round 2 |
+| Who was paid out? | A payment of the whole sum from the organiser's account to the member whose turn it is |
+| Is the money there? | What the account holds is compared with all that members paid in, less all that was paid out or given back to them. Every other payment of the account is listed with its amount and the other side, also one by a mandate or a protected payment |
+| Can somebody else empty the account? | The mandates that let others collect from it are listed as long as they are in effect, also those from before the pot was opened |
+| Do all members have the same terms? | The chain cannot tell. `join` prints the account, the amounts and the members in their order, and the README has the members compare them without the organiser |
+
+A reference in each payment that names its round was the first plan. The SDK refuses a reference that another process made, also when it is computed again from a salt that the group shares (see the findings). Counting needs no reference, and a payment made twice is then the next round's and not lost.
+
+The history and the balance come from two requests. When a payment arrives between them they do not fit, so what is new is read, and the balance again, until the newest entry of the history stays the same. Anybody can pay into the account all the time. So this ends after ten rounds, and `show` then says that the last line may be a few blocks behind. Each transaction is read once.
+
+A refund to a member gives money back as a payment does. A protected payment of a member is shown and counts for nothing, since it can still go back.
+
+`join` holds each value of the file to its kind. An amount that is a number in place of a text would print the same lines and count no payment.
+
+### Not twice
+
+A contribution and a payout each have one name for `SafeSender`, by the round. The chain is also read before each, so a person whose records are lost does not pay a round again that a block holds. A payment that no block holds yet cannot be seen in that way. For a contribution it then counts for the next round. For a payout it would be paid twice, so the organiser's file matters most.
+
+The builder of a payout refuses any account but the pot's. Paid from another one, the payout would not count, and the organiser would pay the round again. That of a contribution refuses any but the member's.
+
+A payout waits until everybody has paid for the round. What a group does about a member who never pays is for its agreement, and the app only shows it.
+
+### What the tests cover
+
+| Test | What it holds |
+|---|---|
+| `readme.live.ts` | The README's commands and output against a devnet, also with 35 seconds before each block. After each part, every payment of the organiser's account in its order, and the balances of all |
+| `pot.test.ts` | Each rule above against the chain in memory. One test kills the program at each request and each write of a contribution and a payout, and starts it again |
+
+The first tests of `pot.test.ts` were run against an empty stand-in for `pot.ts`, and those of the review against the app as it was. Each failed.
+
+### What the review found
+
+| Point | What the new test said before the fix |
+|---|---|
+| `pay-out` with a member's name paid the round from that member's account, and the organiser then paid it again | Planted again as a fault, a test fails |
+| Members could hold different terms and each see `enough` | `agreement is not a function` |
+| Money that left by a mandate or a protected payment had no amount and no receiver | The line was not there |
+| A mandate from before the pot was not shown | The line was not there |
+| What a member paid too much was not in what the account must hold | `mustHold` was 0 and not 50000 |
+
+The second review found these:
+
+| Point | What the new test said before the fix |
+|---|---|
+| A stranger who kept paying 1 kept `show`, `contribute` and `pay-out` from ending | It ended only when the stranger stopped |
+| Money given back by a refund was not counted as given back | `mustHold` was 60000 and not 0 |
+| A file with a number in place of a text printed the same lines | `readTerms is not a function` |
+| After a payout before all had paid, the account had to hold -100000 | The line said so |
+
+The README had one pot with rounds of 90 blocks, so that a slow reader saw other lines. It now has a pot with rounds of a month, and a small one with rounds of 40 blocks whose first round stands in one block of commands.
+
+### Faults planted
+
+41 faults were planted one at a time, and a test fails for each. Two passed at first and got a test.
+
+| Fault | Tests | The first of them |
+|---|---|---|
+| A member's payment is counted twice | 6 | each member pays once in each round, and one is paid out |
+| The amount of a contribution is not looked at | 3 | a payment counts once, and one that was made twice is for the next round |
+| Anybody's payment counts for the first who has not paid | 1 | a payment counts once, and one that was made twice is for the next round |
+| A round is paid out although a member has not paid | 2 | each member pays once in each round, and one is paid out |
+| A payout goes to the first member each time | 2 | each member pays once in each round, and one is paid out |
+| Each run gives a contribution a new name | 1 | killed at any step and started again, each round is paid in once and out once |
+| Each run gives a payout a new name | 1 | killed at any step and started again, each round is paid in once and out once |
+| The outcome unknown is taken as failed and the payment is sent under a new name | 1 | an answer that is lost is no failure: run again, it is the same payment |
+| The outcome unknown is taken as paid | 1 | an answer that is lost is no failure: run again, it is the same payment |
+| Any payment of the organiser to the next member is the payout | 1 | money that the organiser takes is shown, and is no payout |
+| Any payment of the organiser of the pot's size is the payout | 1 | money that the organiser takes is shown, and is no payout |
+| A late member is not shown | 1 | shows who has paid, who has not, and who is late |
+| A member is late one block early | 1 | shows who has paid, who has not, and who is late |
+| Payments from before the pot count | 2 | what was paid before the pot was opened does not count |
+| The missing money is not told | 1 | money that the organiser takes is shown, and is no payout |
+| What was paid out is not taken off | 3 | each member pays once in each round, and one is paid out |
+| A member pays for a round that has not begun | 3 | each member pays once in each round, and one is paid out |
+| The organiser is not stopped when the money is short | 1 | money that the organiser takes is shown, and is no payout |
+| Other money is not shown | 5 | a payment counts once, and one that was made twice is for the next round |
+| A restart does not ask the chain what was paid | 4 | each member pays once in each round, and one is paid out |
+| Any account can pay out | 1 | only the account that holds the pot pays out, and only a member pays in |
+| Any account can pay a member's contribution | 1 | only the account that holds the pot pays out, and only a member pays in |
+| What a member paid too much is not in what must be held | 3 | a payment counts once, and one that was made twice is for the next round |
+| What is given back is not taken off | 2 | what a member paid too much is still theirs: the account must hold it until it is given back |
+| More than was paid too much counts as given back | 2 | money that the organiser takes is shown, and is no payout |
+| Money that leaves by a mandate has no amount | 1 | money that leaves by a mandate or a protected payment is shown with its amount and who gets it |
+| Money that leaves by a protected payment has no amount | 2 | a protected payment of a member is said to count for nothing |
+| A mandate from before the pot is not shown | 1 | a mandate that the organiser signed before the pot was opened is shown while it is in effect |
+| The terms are printed without the order of the members | 1 | what was agreed names the account, the terms and the members in their order, so that two copies can be compared |
+| A stranger can keep the pot from being read | 1 | a stranger who keeps paying in keeps nobody from looking and paying, and no transaction is read twice |
+| What was read is read again | 2 | a stranger who keeps paying in keeps nobody from looking and paying, and no transaction is read twice |
+| The balance and the payments are of two moments | 1 | a few payments that come while the pot is read are all in what is shown |
+| That money kept coming is not told | 1 | a stranger who keeps paying in keeps nobody from looking and paying, and no transaction is read twice |
+| A refund does not give back | 1 | money given back by a refund is given back |
+| A refund counts as a contribution | 1 | a refund that a member pays in is for no round, and the account must hold it |
+| A protected payment counts as money that is owed | 1 | a protected payment of a member is said to count for nothing |
+| A protected payment of a member has no word on what it counts for | 1 | a protected payment of a member is said to count for nothing |
+| The account must hold less than nothing | 1 | a payout before all have paid is money that the organiser has advanced |
+| Mandates that let the organiser collect are warned of | 1 | a mandate that lets the organiser collect is no danger to the pot and no warning |
+| An amount in the file may be a number | 1 | terms from a file are taken only when each value is of its kind |
+| A member in the file may be there twice | 1 | terms from a file are taken only when each value is of its kind |
+
 ## Findings about the SDK
 
 Nothing in `src/` was changed. The smallest fix is named for each.
@@ -201,6 +322,7 @@ Nothing in `src/` was changed. The smallest fix is named for each.
 |---|---|---|
 | The README does not say that a collection from a payer without funds is accepted and then stays `unknown` with no reason | A shop that sends first and waits for a refusal holds up every customer | A row in the README's section on `SafeSender`: read the payer's balance before `buildMandateCollect`, and look at it when a collection stays `unknown`. Better, a node that refuses it at submission with `payer_insufficient_balance` |
 | The README says that a node drops the first copy "after some minutes" and does not say that the replacement can then wait as long again | An operator would take the app for broken | Say five to seven minutes, and over ten with an older node |
+| `buildInstantPayment` refuses `saltedReference(salt, text)` as `reference_not_made` when the salt was stored or comes from somebody else. The README shows that very call and says further down that a transfer takes a new reference after a restart | A group cannot agree on references by which its payments are matched, and an invoice's reference cannot be made again in the next process | Say at the example that the second form is for a proof and cannot be paid with. Better, a function that takes a salt of 16 bytes and marks what it makes as made |
 | `getMandate` gives no amount left in the period, which `listMandates` does | The app works the period out by itself, with the ledger's formula | Add the two fields of the list to the record of an active mandate |
 | `resume` of a name that the store does not know throws, and the app tells it by `details.reason` | A `try` around the first question of each run | An example of it in the README |
 | A payment that only waits for a slow block ends as `unknown` after a minute | Both apps loop over `resume` for a person at a terminal, `pay` in `shared/account.ts` | Say beside `waitMs` that a person who waits can be given some minutes |
@@ -210,6 +332,7 @@ Nothing in `src/` was changed. The smallest fix is named for each.
 - A customer's phone and an enclave. Test keys sign.
 - macOS, and Node 23 and later.
 - A power cut. The tests kill the program, and the file is written with SQLite's `synchronous = EXTRA`.
+- A pot with many members. Each `show` reads every payment of the pot by itself, and a gateway takes ten requests a second.
 - A shop with hundreds of customers. Each due instalment takes several reads, and a gateway takes ten requests a second.
 
 ## Risks
