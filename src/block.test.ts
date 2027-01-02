@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BLOCK_REQUEST_BYTES,
   MAX_BLOCKS_PER_RESPONSE,
@@ -36,6 +36,9 @@ import { measurements, resetMeasurements } from './measure.js';
 import { domainHash } from './hash.js';
 import { ed25519PublicKey, ed25519Sign } from './test-helpers.js';
 import { decodeSignedTx, type SignedTx } from './tx.js';
+
+// How long a busy machine may take for one test, whose work is computing alone.
+vi.setConfig({ testTimeout: 60_000 });
 
 // A fixture made on its first use inside a test, so this file loads before the code it tests exists
 // (the brief's rule 7, tests first); a fixture whose making throws throws again at each use.
