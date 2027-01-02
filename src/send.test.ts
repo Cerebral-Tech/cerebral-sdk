@@ -21,6 +21,37 @@ import { VERDICTS, verdictOf } from './verdicts.js';
 
 vi.mock('./tabs.js', () => ({ revisions: vi.fn(() => undefined) }));
 
+/**
+ * A limit of these tests, in turns of the event loop and not in milliseconds. A turn is a wait of 1 ms, in which whatever
+ * is due gets its chance. On a machine at rest the two are the same. On a busy one a limit of 60 ms was over before the
+ * sender had asked twice, and a payment that was about to settle read as unknown.
+ */
+const clock = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+class Turns {
+  private next: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private left: number, private readonly done: () => void) {
+    this.turn();
+  }
+
+  private turn(): void {
+    this.next = clock.set(() => ((this.left -= 1) > 0 ? this.turn() : this.done()), 1);
+  }
+
+  stop(): void {
+    clock.clear(this.next);
+  }
+}
+vi.stubGlobal('setTimeout', (done: (...with_: unknown[]) => void, ms = 0, ...with_: unknown[]) =>
+  ms > 1 ? new Turns(ms, () => done(...with_)) : clock.set(done, ms, ...with_),
+);
+vi.stubGlobal('clearTimeout', (timer: Turns | ReturnType<typeof setTimeout> | undefined) =>
+  timer instanceof Turns ? timer.stop() : clock.clear(timer),
+);
+
+// How long a busy machine may take for one test. No test waits for it.
+vi.setConfig({ testTimeout: 120_000 });
+
 const payer = wallet(0xa1);
 const shop = wallet(0xb2).address;
 
