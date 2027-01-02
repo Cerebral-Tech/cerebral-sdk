@@ -38,6 +38,9 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
   reference a random one. Tabs of a browser may share its store. `recover` begins a new
   record after a store was lost. Every call is then refused as `history_not_read` until
   the app has looked for each order in the history and says so with `confirmHistoryRead`. `details.unsettled` says how many payments that takes.
+- `@cerebral/sdk/devnet`, a second entry for an app's tests in Node: `startDevnet`
+  and `withDevnet` start a devnet of cerebral-node, give its gateway, a client and
+  funded accounts, and stop it. The main entry takes in nothing of it.
 
 ### Changed
 
@@ -63,6 +66,13 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
   `zero_amount` or `self_payment` in `details.reason`.
 - An error that refuses an amount, a nonce or a number of blocks no longer
   repeats the value.
+
+- `require` now has type declarations of its own, for `@cerebral/sdk` as for
+  `@cerebral/sdk/devnet`, so a CommonJS file under `node16` or `nodenext` compiles.
+  An ES module file that hands a `GatewayClient`, or another object of a class, to a
+  CommonJS file now gets a type error. The two files hold two copies of the package,
+  and TypeScript now sees that: a `Network` or a reference of one copy is refused by
+  the other. Take the package in both by the same kind of import.
 
 ### Upgrading from 0.1.0-pre
 

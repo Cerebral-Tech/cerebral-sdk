@@ -45,23 +45,24 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 
 ## Checks
 
-Last run on 2026-12-30, for queue row B10 (the gateway client, `docs/plans/b10-gateway-transport.md`). `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The rest run by hand.
+Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-gateway-transport.md`) and C02 (the devnet harness, `docs/plans/c02-devnet-harness.md`). C02 did not run Vectors, Contract, Tabs and Measure again. `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The rest run by hand.
 
 | Check | Command | Result on 2026-12-30 |
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 926 tests in 20 files, golden vectors and recorded gateway answers included |
+| Tests | `npm test` | pass, 977 tests in 22 files, golden vectors and recorded gateway answers included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |
 | Vectors | `scripts/refresh-vectors.sh --check <cerebral-node checkout>` | pass at the commit in `vectors/SOURCE` |
 | Contract | `scripts/refresh-contract.sh --check <cerebral-node checkout>` | pass at the commit in `contract/SOURCE` |
 | Devnet | `npm run test:devnet -- <cerebral-node checkout>` | pass at the same commit |
+| Harness | `npm run test:harness -- <cerebral-node checkout>` | pass, 7 tests |
 | Tabs | `CHROMIUM=<program> npm run test:tabs -- 600` | pass with Chromium 145: 900 names paid once each, by the locks, and a count of 50,000 steps with none lost, by the number in the database. It downloads no browser and takes some 7 minutes |
 | Measure | `npm run bench` | the time the checks take on the machine it runs on |
 
-There is no app to boot: the SDK needs an enclave on the device, which is not built yet. `examples/fintech-sample-app/` shows the intended use. `scripts/devnet-test.sh <cerebral-node checkout>` plays the enclave's part and tests the built package against a devnet, which no CI job does.
+There is no app to boot: the SDK needs an enclave on the device, which is not built yet. `examples/fintech-sample-app/` shows the intended use. `scripts/devnet-test.sh <cerebral-node checkout>` plays the enclave's part and tests the built package against a devnet, which no CI job does. `@cerebral/sdk/devnet` (`src/devnet.ts`) starts one for an app's tests. `src/index.ts` must never lead to it, since it uses Node's modules.
 
 ## Golden vectors
 

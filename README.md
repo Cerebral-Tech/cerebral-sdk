@@ -733,6 +733,92 @@ route of the gateway proves that a block was committed, so it can claim a
 payment that was never made, a wrong balance, or that a payment is not found.
 Before you hand over goods, read a gateway that you or somebody you trust runs.
 
+## Test an app against a devnet
+
+`@cerebral/sdk/devnet` starts a whole network on your machine for a test and
+stops it again. It is an entry of its own, which runs in Node on Linux and macOS.
+The main entry takes in nothing of it, so an app's bundle does not either.
+
+```typescript
+import { after, before, test } from 'node:test'; // or Vitest or Jest, with beforeAll and afterAll
+import { SafeSender, buildInstantPayment } from '@cerebral/sdk';
+import { startDevnet, type Devnet } from '@cerebral/sdk/devnet';
+
+let devnet: Devnet;
+before(async () => { devnet = await startDevnet({ checkout: '../cerebral-node' }); });
+after(() => devnet?.stop());
+
+test('pays the shop', async () => {
+  const { gateway, chainId, accounts: [payer, shop] } = devnet;
+  const kept = new Map<string, string>();
+  const store = { getItem: (name: string) => kept.get(name), setItem: (name: string, value: string) => kept.set(name, value) };
+  const sender = new SafeSender({ gateway, chainId, from: payer.address, signer: payer.signer, store });
+  const outcome = await sender.send('order-42', (slot) => buildInstantPayment(chainId, { ...slot, to: shop.address, amount: '1000' }));
+  console.log(JSON.stringify(outcome));
+});
+```
+
+The devnet is that of cerebral-node, whose repository is not public. You need a
+checkout of it, or its built programs with its `devnet.sh` beside them. It also
+needs `bash`, `curl` and `ps`. Give the hook that starts it a time limit of two
+minutes, and more when cargo has to build the programs first.
+
+| Option (`DevnetOptions`) | In the environment | What it sets |
+| --- | --- | --- |
+| `checkout` | `CEREBRAL_NODE_CHECKOUT` | The checkout of cerebral-node |
+| `bin` | `DEVNET_BIN` | A folder with the built programs. Without it cargo builds them. Without a checkout, `devnet.sh` is taken from here |
+| `waitSeconds` | `DEVNET_WAIT` | How long the programs may take until they take payments, 90 when not set |
+| `port` | | The first of its 80 ports. When not set, a free block between 27080 and 32759 is chosen |
+| `identity` | | Enables identity attestations in its genesis file |
+| `keepFolder` | | Leaves its folder, with the logs, when it stops |
+| `signal` | | Ends a start that is under way |
+
+What `startDevnet` gives (`Devnet`):
+
+- `gatewayUrl`, `chainId` and `network`, for the app under test, and `gateway`, a
+  `GatewayClient` for the test.
+- `accounts`, two accounts (`DevnetAccount`) that the faucet has funded with
+  1000000 each, and `newAccount({ scheme: 1 })` for more. The faucet pays once a
+  second. A `signer` signs as a device's enclave would.
+- `logs()`, the end of each program's log, `folder` and `processes` (each a
+  `DevnetProcess`). A `RunningDevnet` is all this without the client and the accounts.
+- `stop()`, which stops the devnet's process group and resolves once no process of it is left and its folder is deleted.
+
+`withDevnet(options, async (devnet) => { ... })` starts one, does the work and
+stops it, also when the work throws.
+
+`DEVNET_PORT` and `DEVNET_DIR` of the environment are ignored. The folder is
+deleted at the end, and one port for all would keep a second devnet from starting.
+
+Several devnets run at once, in one test file or in many, each with ports, a folder
+and a chain of its own. Each is seven programs, so start one for a file and not one
+for a test.
+
+A start that fails throws a `DevnetError` and leaves nothing. Its message has the
+end of the devnet's log, and its `code` (`DevnetErrorCode`) is `no_checkout`,
+`no_program`, `port_in_use`, `start_timeout`, `start_failed`, `aborted`,
+`bad_option` or `unsupported_platform`. Two come from `stop`: `stop_failed` when
+processes may still run, and `folder_left` when all have ended and the folder could
+not be deleted. When a start fails and what it started does not stop, both are told
+in one `AggregateError`.
+
+**When the test process ends without `stop`**, by an error, by Ctrl-C or even by
+SIGKILL, a small guard process stops the devnet and deletes its folder within a
+second or so. Only when that guard is killed by SIGKILL too, as when a machine runs
+out of memory, does the devnet stay. Then find it and end it by hand:
+
+```bash
+ps -A -ww -o pgid= -o args= | grep '[/]cerebral-harness\.'   # the first number is the process group
+kill -KILL -- -<that number>
+rm -rf "${TMPDIR:-/tmp}"/cerebral-harness.<its six letters>
+```
+
+A devnet of a test that still runs is in that list too, so go by the folder. The
+harness itself never looks for a process by its name. It stops the one process group
+that it made, so a program that leaves its group is not stopped. None of the node's
+does. A SIGKILL in the instant between the making of the folder and the start of the
+guard leaves an empty folder and no process.
+
 ## Architecture
 
 The SDK talks to a device-local enclave over two channels, both on loopback with pinned TLS:
@@ -802,6 +888,7 @@ scripts/refresh-vectors.sh <cerebral-node checkout> [<commit>]   # re-vendor the
 scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the commit in vectors/SOURCE
 scripts/refresh-contract.sh <cerebral-node checkout> [<commit>]  # copy the gateway's contract again, and generate its types
 scripts/record-gateway.sh <cerebral-node checkout>               # record the gateway's answers again
+npm run test:harness -- <cerebral-node checkout>                 # the devnet harness of the built package
 CHROMIUM=<program> npm run test:tabs -- 300                      # two tabs of a real browser pay at once
 ```
 
@@ -815,7 +902,8 @@ makes a mandate and reverses a protected payment through `GatewayClient` and
 programs are built with cargo, or taken from the folder that `DEVNET_BIN` names.
 The test needs Node 22.18 or later (of version 23, 23.6 or later), which runs
 its TypeScript as it is.
-CI does not run it.
+CI does not run it, nor `test:harness`, which starts devnets through
+`@cerebral/sdk/devnet`, pays, stops them and looks for processes that are left.
 
 ## License
 

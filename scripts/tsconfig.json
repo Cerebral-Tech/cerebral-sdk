@@ -4,7 +4,7 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "rootDir": "..",
-    "paths": { "@cerebral/sdk": ["../src/index.ts"] }
+    "paths": { "@cerebral/sdk": ["../src/index.ts"], "@cerebral/sdk/devnet": ["../src/devnet.ts"] }
   },
   "include": ["*.ts"]
 }

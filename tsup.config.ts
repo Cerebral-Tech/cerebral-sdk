@@ -1,10 +1,10 @@
-import { defineConfig } from 'tsup';
+import { defineConfig, type Options } from 'tsup';
 
-export default defineConfig({
-  entry: ['src/index.ts'],
-  format: ['cjs', 'esm'],
-  dts: true,
-  sourcemap: true,
-  clean: true,
-  target: 'es2022',
-});
+// `npm run build` empties dist/ first: with `clean`, each of the two would delete what the other wrote.
+const shared: Options = { format: ['cjs', 'esm'], dts: true, sourcemap: true, target: 'es2022' };
+
+// Two builds and not one of two entries, so that index.js stays one file that takes in nothing of devnet.js.
+export default defineConfig([
+  { ...shared, entry: ['src/index.ts'] },
+  { ...shared, entry: ['src/devnet.ts'], platform: 'node', external: ['@cerebral/sdk'] },
+]);

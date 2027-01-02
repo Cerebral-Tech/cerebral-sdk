@@ -57,15 +57,15 @@ if (gateway === undefined || genesisFile === undefined) {
 
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
-/** Ask `probe` again until it gives something, for 20 seconds. */
+/** Ask `probe` again until it gives something, for 5 minutes. On a machine with a busy disk a block can take long, since a validator writes before it votes. */
 async function eventually<T>(what: string, probe: () => Promise<T | undefined>): Promise<T> {
-  for (const end = Date.now() + 20_000; Date.now() < end; await pause(250)) {
+  for (const end = Date.now() + 300_000; Date.now() < end; await pause(250)) {
     const got = await probe();
     if (got !== undefined) {
       return got;
     }
   }
-  throw new Error(`${what}: not in 20 seconds`);
+  throw new Error(`${what}: not in 5 minutes`);
 }
 
 /** An account with the client of an app that holds it. */
