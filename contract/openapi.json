@@ -78,9 +78,9 @@
                   "live": {
                     "value": {
                       "protocol_version": 5,
-                      "chain_id": "a7b52eebb7274dd24362bee1a3aec7d4dfb23673f71883e5620a950af2162461",
+                      "chain_id": "778d40d8cf892666388af24d64d96925a8b4e0b0f8fa3217c66fc91e4461b0aa",
                       "height": 1,
-                      "head_hash": "44e4f1919a5781a02d0c8ed8bea1fe9932ccbf2e86c5243ccc78764e132dbf4e",
+                      "head_hash": "501acd3e6375f2e2bac53c4d4a71b5c8c1cd531909656069defd4f076e931200",
                       "root_hash": "5249e68b9b99425f5124ee0603d11865863b4149ac39274b14a792e2738b642a",
                       "mempool_size": 0,
                       "fee_refusals": 0
@@ -156,24 +156,24 @@
                 "examples": {
                   "live": {
                     "value": {
-                      "chain_id": "a7b52eebb7274dd24362bee1a3aec7d4dfb23673f71883e5620a950af2162461",
-                      "launch_nonce": "5cb589ce7e806493a7128d933aac4f83b351b06186ce8a9acb381581b04e6152",
+                      "chain_id": "778d40d8cf892666388af24d64d96925a8b4e0b0f8fa3217c66fc91e4461b0aa",
+                      "launch_nonce": "8e1bec30d0b51436dc5cd8889b1cea2de52d6ea62e7f6ae1045c7e275469d605",
                       "propose_interval_ms": 1000,
                       "validators": [
                         {
-                          "id": "00647388ba2014439541597fd5b3f5bb647000caef934abb01ad74a1c92542d18b",
+                          "id": "0013b1764e3f5a0de67545ad3ca680396867d5322c359a43d57b4858cf80f35306",
                           "trust": "1"
                         },
                         {
-                          "id": "0083e505f7f488427735c328739f3dd1fd7b04ef6cc7ea9eaf2d41caf180fdf833",
+                          "id": "00248d3e22538c24c5f244c43fb0704d60242f9dee329c6835204d88f5380fe2ab",
                           "trust": "1"
                         },
                         {
-                          "id": "008d949d40c92e7d507f384188f81385833e81d412c7a13f1984520c92551eaebc",
+                          "id": "0058d9263c4cc5bb2520310fc85833eb0b6e4f656cb4bd221bf85c155a98e4550f",
                           "trust": "1"
                         },
                         {
-                          "id": "00b4352a90e1db730824125d036cf45adede33145b8721d57202ec7deb0d03e376",
+                          "id": "006f637d322006eece3f6db4695030fb4749d9cacb5f3b67c505d33198dabf7bde",
                           "trust": "1"
                         }
                       ],
@@ -191,7 +191,8 @@
                           20,
                           32,
                           33,
-                          34
+                          34,
+                          64
                         ],
                         "base_fee": "1000",
                         "hold_fee_step": "1000",
@@ -301,11 +302,11 @@
                 "examples": {
                   "live": {
                     "value": {
-                      "as_of_ms": 1798627642456,
+                      "as_of_ms": 1798716075383,
                       "block_interval_ms": 1000,
-                      "chain_id": "a7b52eebb7274dd24362bee1a3aec7d4dfb23673f71883e5620a950af2162461",
-                      "height": 23,
-                      "last_block_at_ms": 1798627641855,
+                      "chain_id": "778d40d8cf892666388af24d64d96925a8b4e0b0f8fa3217c66fc91e4461b0aa",
+                      "height": 22,
+                      "last_block_at_ms": 1798716073359,
                       "record_version": 1,
                       "stalled_after_ms": 16000,
                       "state": "live",
@@ -390,13 +391,13 @@
                   "with_payment": {
                     "value": {
                       "height": 4,
-                      "hash": "855d21bae627a79fa89deb46a5ac599c081ec1be3ca7f4abf9b2500300f6497f",
-                      "parent": "d5a35e5d281fc11e63504d8467535a9a4a834b5b4a7f2d36a0a144cba53ef283",
+                      "hash": "b9a726b9429004a4591e0248da005ed5381d627665aa280d27eea11575388799",
+                      "parent": "fa8e09a1ff1b7ab6e719553fa13c361c7c744e6907dfec4b4d470aded7ae67a9",
                       "round": 4,
                       "post_root": "0134b17eff250c77f9bcba78302ea9ac204c2a4eba5e9e2c4f9ec750da7e0baa",
                       "tx_ids": [
-                        "b0a9c5247cafb922b955e5f2f8a9e84477661fd4716a4e167afbd7b3761d4aec",
-                        "7931e7407f670466f0ec3019b8ecf7e0aff972f9ec6fdbf96e91ad4fc6107056"
+                        "de7e2b3c5ab98dbfba7a7dee17b8edc0015ee7709be4e357d1eacfcb72623fbd",
+                        "c3f4f04fc6d0a61e6004df80e7750a8696f867f57999140dc7e2e5d52d2a4a0f"
                       ],
                       "transitions": []
                     },
@@ -578,9 +579,32 @@
                   "$ref": "#/components/schemas/Transaction"
                 },
                 "examples": {
+                  "name_register": {
+                    "value": {
+                      "id": "e48b19a6dc3566d25779db829facaa804771fcce3c3751aeba0d0e5f7747674e",
+                      "kind": "name_register",
+                      "signer": "0056cbbc2c0907ddc0de8c36e1e59fde915d6c896cad2b6410aeced4688782c3fa",
+                      "nonce": 0,
+                      "fields": {
+                        "name": "corner-shop"
+                      },
+                      "reference": null,
+                      "fee": "1000",
+                      "height": 20,
+                      "position": 0,
+                      "linked": null,
+                      "names": [
+                        {
+                          "account": "0056cbbc2c0907ddc0de8c36e1e59fde915d6c896cad2b6410aeced4688782c3fa",
+                          "name": "corner-shop"
+                        }
+                      ]
+                    },
+                    "x-request": "/v1/tx/e48b19a6dc3566d25779db829facaa804771fcce3c3751aeba0d0e5f7747674e"
+                  },
                   "instant_payment": {
                     "value": {
-                      "id": "b0a9c5247cafb922b955e5f2f8a9e84477661fd4716a4e167afbd7b3761d4aec",
+                      "id": "de7e2b3c5ab98dbfba7a7dee17b8edc0015ee7709be4e357d1eacfcb72623fbd",
                       "kind": "instant_payment",
                       "signer": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
                       "nonce": 0,
@@ -592,65 +616,69 @@
                       "fee": "1000",
                       "height": 4,
                       "position": 0,
-                      "linked": null
+                      "linked": null,
+                      "names": []
                     },
-                    "x-request": "/v1/tx/b0a9c5247cafb922b955e5f2f8a9e84477661fd4716a4e167afbd7b3761d4aec"
+                    "x-request": "/v1/tx/de7e2b3c5ab98dbfba7a7dee17b8edc0015ee7709be4e357d1eacfcb72623fbd"
                   },
                   "refund": {
                     "value": {
-                      "id": "30604fdab7ee05a458a42268bd99b6e53338baf0382f7ca2947dd27c42cebbf3",
+                      "id": "57e90dc6cf2903ae0e5fb57080265286e5401fe3737e7e2cdc476ae1789cf11d",
                       "kind": "refund",
                       "signer": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                       "nonce": 0,
                       "fields": {
                         "amount": "1500",
-                        "payment_id": "b0a9c5247cafb922b955e5f2f8a9e84477661fd4716a4e167afbd7b3761d4aec",
+                        "payment_id": "de7e2b3c5ab98dbfba7a7dee17b8edc0015ee7709be4e357d1eacfcb72623fbd",
                         "to": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c"
                       },
                       "reference": "0707070707070707070707070707070707070707070707070707070707070707",
                       "fee": "1000",
                       "height": 12,
                       "position": 4,
-                      "linked": true
+                      "linked": true,
+                      "names": []
                     },
-                    "x-request": "/v1/tx/30604fdab7ee05a458a42268bd99b6e53338baf0382f7ca2947dd27c42cebbf3"
+                    "x-request": "/v1/tx/57e90dc6cf2903ae0e5fb57080265286e5401fe3737e7e2cdc476ae1789cf11d"
                   },
                   "mandate_collect": {
                     "value": {
-                      "id": "41658dbb19f4a94eab89ae93b78948959e2287d24cabbc567900d1f78f9461d3",
+                      "id": "181711cb76308cb39f4f27bb3b3af0622cc0bd45c626bf068e3d3e6f0660c45d",
                       "kind": "mandate_collect",
                       "signer": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                       "nonce": 1,
                       "fields": {
                         "amount": "2500",
-                        "mandate_id": "ec5a103e92562432ac0647b8c4ce4ff102f7d257a2987f596c82673d3a1dcdcd"
+                        "mandate_id": "4f52d2b5a84d51b68800c347711393591362e8c07683349dad8ab7969b59a1ee"
                       },
                       "reference": "0000000000000000000000000000000000000000000000000000000000000000",
                       "fee": "1000",
                       "height": 13,
                       "position": 0,
-                      "linked": null
+                      "linked": null,
+                      "names": []
                     },
-                    "x-request": "/v1/tx/41658dbb19f4a94eab89ae93b78948959e2287d24cabbc567900d1f78f9461d3"
+                    "x-request": "/v1/tx/181711cb76308cb39f4f27bb3b3af0622cc0bd45c626bf068e3d3e6f0660c45d"
                   },
                   "identity_attest": {
                     "value": {
-                      "id": "1de51d443df7832b2919c04c34a3d21388704083dd743842c51c36db57cc342a",
+                      "id": "a5c93d1b2308117a6ab7290757390b629960fa5ffad2a4cb6471ff6175e3d12f",
                       "kind": "identity_attest",
                       "signer": "00ca369a66a222e5b62ac175756b2e693133267c95ac9b5db415e64f9d8ec2e974",
                       "nonce": 0,
                       "fields": {
                         "commitment": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
-                        "expires_at": 1001,
+                        "expires_at": 1003,
                         "subject": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c"
                       },
                       "reference": null,
                       "fee": "1000",
-                      "height": 3,
+                      "height": 5,
                       "position": 0,
-                      "linked": null
+                      "linked": null,
+                      "names": []
                     },
-                    "x-request": "/v1/tx/1de51d443df7832b2919c04c34a3d21388704083dd743842c51c36db57cc342a"
+                    "x-request": "/v1/tx/a5c93d1b2308117a6ab7290757390b629960fa5ffad2a4cb6471ff6175e3d12f"
                   }
                 }
               }
@@ -808,7 +836,8 @@
                       "nonce": 16,
                       "exists": true,
                       "held_incoming": "0",
-                      "held_outgoing": "7800"
+                      "held_outgoing": "7800",
+                      "name": null
                     },
                     "x-request": "/v1/accounts/00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c"
                   }
@@ -936,176 +965,177 @@
                       "account": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
                       "items": [
                         {
-                          "height": 20,
-                          "id": "d656f8b067e41014f099a0099af50308354df656429942e403390cb01c3ca3f1",
-                          "kind": "dispute_resolve",
+                          "height": 18,
+                          "id": "ea028f81f161f6b1d2681583bc350e61667716a9f8ece97f6f20742a4a386ae9",
+                          "kind": "reversal_accept",
                           "position": 2,
                           "type": "tx"
                         },
                         {
-                          "height": 20,
-                          "id": "3ef2123347bdee23859cefc20bb3a927c9bde25817d042a6832eaeb083a65200",
-                          "kind": "reversal_accept",
-                          "position": 1,
-                          "type": "tx"
-                        },
-                        {
-                          "height": 20,
-                          "id": "6d085ba56c67c3d961b3b33c76506c4982bdf700fd9a2b1b95cded99f4b0ad36",
+                          "height": 18,
+                          "id": "f239dde838d6db497a559db7fe45bef0a0b1c49bb12f13029774e7a333bdb287",
                           "kind": "protected_payment",
-                          "position": 0,
+                          "position": 1,
                           "type": "tx"
                         },
                         {
                           "height": 18,
-                          "id": "5808bd857263032154f22bb650a435a77d3f4a5def490fe24e3c4218d5d8254c",
-                          "kind": "reversal_refuse",
+                          "id": "3eed273a440d73a2c961ae134904c0a883a3d15e77eeabad78e4e3116246ce30",
+                          "kind": "dispute_resolve",
                           "position": 0,
                           "type": "tx"
                         },
                         {
                           "height": 16,
-                          "id": "7ea0297325522513dd8ca2beb7445e7b2989fe10d355196a3f7471132bb5004c",
+                          "id": "e952e35d0084e2096c8d1602e56d679bc57d16311fa8c7b23dacaf3bd285a253",
+                          "kind": "reversal_refuse",
+                          "position": 0,
+                          "type": "tx"
+                        },
+                        {
+                          "height": 15,
+                          "id": "e5cc019c0aeeb11e36cd29c4c9e2b70bf2caeedf02ac4f42b6cb0ba76eec017c",
                           "kind": "reversal_refuse",
                           "position": 1,
                           "type": "tx"
                         },
                         {
-                          "height": 16,
-                          "id": "e029bb68b71931f12956b946a4fea119bfcf45c3c2c6c1439508c21d1a0a0684",
+                          "height": 15,
+                          "id": "f73d8b766c0dfd708963a9b13d67f8c7919249dd5df33ffdc83514a04fd4e43f",
                           "kind": "mandate_cancel",
                           "position": 0,
                           "type": "tx"
                         },
                         {
                           "height": 13,
-                          "id": "41658dbb19f4a94eab89ae93b78948959e2287d24cabbc567900d1f78f9461d3",
+                          "id": "181711cb76308cb39f4f27bb3b3af0622cc0bd45c626bf068e3d3e6f0660c45d",
                           "kind": "mandate_collect",
                           "position": 0,
                           "type": "tx"
                         },
                         {
                           "height": 12,
-                          "id": "30604fdab7ee05a458a42268bd99b6e53338baf0382f7ca2947dd27c42cebbf3",
+                          "id": "57e90dc6cf2903ae0e5fb57080265286e5401fe3737e7e2cdc476ae1789cf11d",
                           "kind": "refund",
                           "position": 4,
                           "type": "tx"
                         },
                         {
                           "height": 12,
-                          "id": "c72b979561665c78e88030ae323e12babafe41c7833bf5973fd9a10ad6643477",
+                          "id": "e65753c9112e8f5a869e578ce00c3e4a0f6f53c7012f5a91fe4bc97ca1c05906",
                           "kind": "reversal_request",
                           "position": 3,
                           "type": "tx"
                         },
                         {
                           "height": 12,
-                          "id": "459cfa709f32f7b8b74cb46863e4905e1540816e6dc4001b8ebb1ac9e82599f7",
+                          "id": "21af2898418d0d81b3c709c479dd97685ad3e4ae9f1e098c365fff6bedeb2550",
                           "kind": "reversal_request",
                           "position": 2,
                           "type": "tx"
                         },
                         {
                           "height": 12,
-                          "id": "91b66b80831b1f461b1aec9b0a61a9278ef89005be41225fc1542dd386e38f8e",
+                          "id": "e0878f0c69d5f9e3ec5b08ff27cfd17b1f5d56896f449ed42f293073c23829c6",
                           "kind": "reversal_request",
                           "position": 1,
                           "type": "tx"
                         },
                         {
                           "height": 12,
-                          "id": "ede1a4e08f9d800f8e58b3491df7161ea4e1aef05f0869f41f5c050d55d5367c",
+                          "id": "3836e4adf434941829963c2f650320c990b7f413e56e3d456e8c58947bbef288",
                           "kind": "reversal_request",
                           "position": 0,
                           "type": "tx"
                         },
                         {
                           "height": 11,
-                          "mandate_id": "1e4dc9d4d95364476cbe1b861479247b38eb023760b270c1afa046c36017bbd7",
+                          "mandate_id": "0044c3b3621a59c91541d9f887521fb5f43fdefcca8b40fd56531ae713c88e76",
                           "payee": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                           "payer": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
                           "type": "mandate_expired"
                         },
                         {
                           "height": 9,
-                          "id": "dfbf649b2260e848042987cbf9c095ed4258d84df867f60f5aab8018a4b5456c",
+                          "id": "d619d3c327639e48a80c005fcf8e81e587bac98abb9031b4b1737cd0403c884f",
+                          "kind": "mandate_create",
+                          "position": 3,
+                          "type": "tx"
+                        },
+                        {
+                          "height": 9,
+                          "id": "0044c3b3621a59c91541d9f887521fb5f43fdefcca8b40fd56531ae713c88e76",
                           "kind": "mandate_create",
                           "position": 2,
                           "type": "tx"
                         },
                         {
                           "height": 9,
-                          "id": "1e4dc9d4d95364476cbe1b861479247b38eb023760b270c1afa046c36017bbd7",
+                          "id": "4f52d2b5a84d51b68800c347711393591362e8c07683349dad8ab7969b59a1ee",
                           "kind": "mandate_create",
                           "position": 1,
                           "type": "tx"
                         },
                         {
                           "height": 9,
-                          "id": "ec5a103e92562432ac0647b8c4ce4ff102f7d257a2987f596c82673d3a1dcdcd",
-                          "kind": "mandate_create",
+                          "id": "fc0658c42f45134f41e759cf99f446d6fec80dc4fab103ac6d2993bc6e4544c6",
+                          "kind": "protected_payment",
                           "position": 0,
                           "type": "tx"
                         },
                         {
                           "amount": "100",
                           "height": 9,
-                          "payment_id": "86cca8a5817f277ea408b36dc544b27b0517ab26c6a961bc838c90297e002940",
+                          "payment_id": "15da7bdea49dc8fd3bae02c1420a0d5dbd83ca353a5797fa8bee3395cd7f6729",
                           "receiver": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                           "sender": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
                           "type": "payment_settled"
                         },
                         {
                           "height": 8,
-                          "id": "321b04359e535c96fa23cca534014d85b88787adab6a05b53734a8a4021d153a",
+                          "id": "7b59f8e982435621879a9af312b362d37132d07a1ec1afbcd24fc87824495375",
                           "kind": "protected_payment",
                           "position": 3,
                           "type": "tx"
                         },
                         {
                           "height": 8,
-                          "id": "783c7d9df4798cf7f0d7ff465e6ebc356a730db7caf31498125048c0fa64508f",
+                          "id": "c631e63d42afc72ecabdb6dc007a22498d011236688b95931269c10b57518ad1",
                           "kind": "protected_payment",
                           "position": 2,
                           "type": "tx"
                         },
                         {
                           "height": 8,
-                          "id": "8e2adf18d23da8e309e4a8de67c459b3d32fdc56eb1eb81e822c328eac895c53",
+                          "id": "15da7bdea49dc8fd3bae02c1420a0d5dbd83ca353a5797fa8bee3395cd7f6729",
                           "kind": "protected_payment",
                           "position": 1,
                           "type": "tx"
                         },
                         {
                           "height": 8,
-                          "id": "86cca8a5817f277ea408b36dc544b27b0517ab26c6a961bc838c90297e002940",
-                          "kind": "protected_payment",
-                          "position": 0,
-                          "type": "tx"
-                        },
-                        {
-                          "height": 7,
-                          "id": "473d695096aa06e6ad9273544390b354e6c2b92ec037c180c1ba7e24976ba3f8",
+                          "id": "58c8c26fdfee8195a506f4a692cd485ae2e86ed1a26943caf91b58118bd90164",
                           "kind": "protected_payment",
                           "position": 0,
                           "type": "tx"
                         },
                         {
                           "height": 4,
-                          "id": "7931e7407f670466f0ec3019b8ecf7e0aff972f9ec6fdbf96e91ad4fc6107056",
+                          "id": "c3f4f04fc6d0a61e6004df80e7750a8696f867f57999140dc7e2e5d52d2a4a0f",
                           "kind": "instant_payment",
                           "position": 1,
                           "type": "tx"
                         },
                         {
                           "height": 4,
-                          "id": "b0a9c5247cafb922b955e5f2f8a9e84477661fd4716a4e167afbd7b3761d4aec",
+                          "id": "de7e2b3c5ab98dbfba7a7dee17b8edc0015ee7709be4e357d1eacfcb72623fbd",
                           "kind": "instant_payment",
                           "position": 0,
                           "type": "tx"
                         }
                       ],
-                      "next_cursor": null
+                      "next_cursor": null,
+                      "names": []
                     },
                     "x-request": "/v1/accounts/00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c/history"
                   }
@@ -1241,7 +1271,7 @@
                   "none": {
                     "value": {
                       "account": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
-                      "height": 23,
+                      "height": 24,
                       "attestation": null
                     },
                     "x-request": "/v1/accounts/00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c/attestation"
@@ -1249,11 +1279,11 @@
                   "attested": {
                     "value": {
                       "account": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
-                      "height": 3,
+                      "height": 7,
                       "attestation": {
                         "issuer": "00ca369a66a222e5b62ac175756b2e693133267c95ac9b5db415e64f9d8ec2e974",
                         "commitment": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
-                        "expires_at": 1001
+                        "expires_at": 1003
                       }
                     },
                     "x-request": "/v1/accounts/00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c/attestation"
@@ -1339,6 +1369,176 @@
         }
       }
     },
+    "/v1/names/{name}": {
+      "get": {
+        "operationId": "getName",
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "Find the account that has a name",
+        "description": "Who has a name, by the blocks up to this height. A name is public and permanent: anybody can read it, it leads to every payment the account made or got, and nobody can change or remove it. The first account to register a name has it, so a name is no proof of who holds the account, and a bank's or a shop's name may be a stranger's. Show the account beside the name before a person pays, sign the account you showed, and keep it: a name never moves to another account, so a later answer with another account is false or comes from another network. Before the first payment to a name, check the account with the payee another way. Warn when registered_at is recent, and when you found the name free before: whoever sees a lookup can register the name before the payee does. The gateway sees who looks up which name. A network whose enabled_kinds leave out 64, the number of name_register, has no names.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Name"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account, or null.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameRecord"
+                },
+                "examples": {
+                  "held": {
+                    "value": {
+                      "name": "corner-shop",
+                      "height": 20,
+                      "account": "0056cbbc2c0907ddc0de8c36e1e59fde915d6c896cad2b6410aeced4688782c3fa",
+                      "similar": null,
+                      "tx_id": "e48b19a6dc3566d25779db829facaa804771fcce3c3751aeba0d0e5f7747674e",
+                      "registered_at": 20
+                    },
+                    "x-request": "/v1/names/corner-shop"
+                  },
+                  "reads_like_another": {
+                    "value": {
+                      "name": "cornershop",
+                      "height": 20,
+                      "account": null,
+                      "similar": "corner-shop",
+                      "tx_id": null,
+                      "registered_at": null
+                    },
+                    "x-request": "/v1/names/cornershop"
+                  },
+                  "free": {
+                    "value": {
+                      "name": "bakery",
+                      "height": 20,
+                      "account": null,
+                      "similar": null,
+                      "tx_id": null,
+                      "registered_at": null
+                    },
+                    "x-request": "/v1/names/bakery"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not read.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache keeps this answer.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "bad_name",
+                        "name_without_letter",
+                        "name_starts_with_digit",
+                        "name_like_number",
+                        "bad_request"
+                      ]
+                    }
+                  }
+                },
+                "examples": {
+                  "bad_name": {
+                    "value": {
+                      "reason": "bad_name",
+                      "detail": "no account can have this name: the name is not 1 to 32 of a to z, 0 to 9 and single hyphens inside it"
+                    },
+                    "x-request": "/v1/names/Corner"
+                  },
+                  "name_without_letter": {
+                    "value": {
+                      "reason": "name_without_letter",
+                      "detail": "no account can have this name: the name holds no letter"
+                    },
+                    "x-request": "/v1/names/1234"
+                  },
+                  "name_starts_with_digit": {
+                    "value": {
+                      "reason": "name_starts_with_digit",
+                      "detail": "no account can have this name: the name starts with a digit"
+                    },
+                    "x-request": "/v1/names/5k"
+                  },
+                  "name_like_number": {
+                    "value": {
+                      "reason": "name_like_number",
+                      "detail": "no account can have this name: the name reads as a number or an address"
+                    },
+                    "x-request": "/v1/names/dead8eef"
+                  },
+                  "bad_request": {
+                    "value": {
+                      "reason": "bad_request",
+                      "detail": "Invalid URL: Invalid UTF-8 in `name`"
+                    },
+                    "x-request": "/v1/names/%ff"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/SlowBody"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "431": {
+            "$ref": "#/components/responses/HeadTooLarge"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/OtherClientError"
+          },
+          "502": {
+            "$ref": "#/components/responses/NodeUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/OtherServerError"
+          }
+        }
+      }
+    },
     "/v1/payments/{hex}": {
       "get": {
         "operationId": "getPayment",
@@ -1373,7 +1573,7 @@
                 "examples": {
                   "requested": {
                     "value": {
-                      "payment_id": "473d695096aa06e6ad9273544390b354e6c2b92ec037c180c1ba7e24976ba3f8",
+                      "payment_id": "58c8c26fdfee8195a506f4a692cd485ae2e86ed1a26943caf91b58118bd90164",
                       "sender": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
                       "receiver": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                       "amount": "7000",
@@ -1385,11 +1585,11 @@
                       "to_receiver": null,
                       "end_height": null
                     },
-                    "x-request": "/v1/payments/473d695096aa06e6ad9273544390b354e6c2b92ec037c180c1ba7e24976ba3f8"
+                    "x-request": "/v1/payments/58c8c26fdfee8195a506f4a692cd485ae2e86ed1a26943caf91b58118bd90164"
                   },
                   "accepted": {
                     "value": {
-                      "payment_id": "321b04359e535c96fa23cca534014d85b88787adab6a05b53734a8a4021d153a",
+                      "payment_id": "fc0658c42f45134f41e759cf99f446d6fec80dc4fab103ac6d2993bc6e4544c6",
                       "sender": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
                       "receiver": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                       "amount": "400",
@@ -1399,9 +1599,9 @@
                       "outcome": "accepted",
                       "to_sender": "400",
                       "to_receiver": "0",
-                      "end_height": 20
+                      "end_height": 18
                     },
-                    "x-request": "/v1/payments/321b04359e535c96fa23cca534014d85b88787adab6a05b53734a8a4021d153a"
+                    "x-request": "/v1/payments/fc0658c42f45134f41e759cf99f446d6fec80dc4fab103ac6d2993bc6e4544c6"
                   }
                 }
               }
@@ -1564,10 +1764,10 @@
                   "payer": {
                     "value": {
                       "account": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
-                      "height": 23,
+                      "height": 24,
                       "held": [
                         {
-                          "payment_id": "473d695096aa06e6ad9273544390b354e6c2b92ec037c180c1ba7e24976ba3f8",
+                          "payment_id": "58c8c26fdfee8195a506f4a692cd485ae2e86ed1a26943caf91b58118bd90164",
                           "role": "sender",
                           "counterparty": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                           "amount": "7000",
@@ -1576,22 +1776,22 @@
                           "dispute_age": null
                         },
                         {
-                          "payment_id": "6d085ba56c67c3d961b3b33c76506c4982bdf700fd9a2b1b95cded99f4b0ad36",
-                          "role": "sender",
-                          "counterparty": "00c61c286ca16b5d198930fdbe0129cef925b258c543b119776bb741c526449dea",
-                          "amount": "600",
-                          "state": "held",
-                          "due_at": 520,
-                          "dispute_age": null
-                        },
-                        {
-                          "payment_id": "8e2adf18d23da8e309e4a8de67c459b3d32fdc56eb1eb81e822c328eac895c53",
+                          "payment_id": "c631e63d42afc72ecabdb6dc007a22498d011236688b95931269c10b57518ad1",
                           "role": "sender",
                           "counterparty": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                           "amount": "200",
                           "state": "disputed",
                           "due_at": null,
-                          "dispute_age": 7
+                          "dispute_age": 9
+                        },
+                        {
+                          "payment_id": "f239dde838d6db497a559db7fe45bef0a0b1c49bb12f13029774e7a333bdb287",
+                          "role": "sender",
+                          "counterparty": "00c61c286ca16b5d198930fdbe0129cef925b258c543b119776bb741c526449dea",
+                          "amount": "600",
+                          "state": "held",
+                          "due_at": 518,
+                          "dispute_age": null
                         }
                       ],
                       "next_cursor": null
@@ -1747,10 +1947,10 @@
                   "payer": {
                     "value": {
                       "account": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
-                      "height": 23,
+                      "height": 24,
                       "requests": [
                         {
-                          "payment_id": "473d695096aa06e6ad9273544390b354e6c2b92ec037c180c1ba7e24976ba3f8",
+                          "payment_id": "58c8c26fdfee8195a506f4a692cd485ae2e86ed1a26943caf91b58118bd90164",
                           "role": "sender",
                           "counterparty": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                           "amount": "7000",
@@ -1903,15 +2103,15 @@
                 "examples": {
                   "disputed": {
                     "value": {
-                      "height": 23,
+                      "height": 24,
                       "disputes": [
                         {
-                          "payment_id": "8e2adf18d23da8e309e4a8de67c459b3d32fdc56eb1eb81e822c328eac895c53",
+                          "payment_id": "c631e63d42afc72ecabdb6dc007a22498d011236688b95931269c10b57518ad1",
                           "sender": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
                           "receiver": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                           "amount": "200",
-                          "disputed_at": 16,
-                          "dispute_age": 7
+                          "disputed_at": 15,
+                          "dispute_age": 9
                         }
                       ],
                       "next_cursor": null
@@ -2047,7 +2247,7 @@
                 "examples": {
                   "active": {
                     "value": {
-                      "mandate_id": "ec5a103e92562432ac0647b8c4ce4ff102f7d257a2987f596c82673d3a1dcdcd",
+                      "mandate_id": "4f52d2b5a84d51b68800c347711393591362e8c07683349dad8ab7969b59a1ee",
                       "payer": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
                       "payee": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                       "cap_per_period": "3000",
@@ -2058,14 +2258,14 @@
                       "end_height": null,
                       "collections": [
                         {
-                          "tx_id": "41658dbb19f4a94eab89ae93b78948959e2287d24cabbc567900d1f78f9461d3",
+                          "tx_id": "181711cb76308cb39f4f27bb3b3af0622cc0bd45c626bf068e3d3e6f0660c45d",
                           "height": 13,
                           "amount": "2500"
                         }
                       ],
                       "next_cursor": null
                     },
-                    "x-request": "/v1/mandates/ec5a103e92562432ac0647b8c4ce4ff102f7d257a2987f596c82673d3a1dcdcd"
+                    "x-request": "/v1/mandates/4f52d2b5a84d51b68800c347711393591362e8c07683349dad8ab7969b59a1ee"
                   }
                 }
               }
@@ -2104,14 +2304,14 @@
                       "reason": "bad_limit",
                       "detail": "limit must be a whole number from 1 to 200"
                     },
-                    "x-request": "/v1/mandates/ec5a103e92562432ac0647b8c4ce4ff102f7d257a2987f596c82673d3a1dcdcd?limit=201"
+                    "x-request": "/v1/mandates/4f52d2b5a84d51b68800c347711393591362e8c07683349dad8ab7969b59a1ee?limit=201"
                   },
                   "bad_cursor": {
                     "value": {
                       "reason": "bad_cursor",
                       "detail": "cursor is not one this route gave"
                     },
-                    "x-request": "/v1/mandates/ec5a103e92562432ac0647b8c4ce4ff102f7d257a2987f596c82673d3a1dcdcd?cursor=none"
+                    "x-request": "/v1/mandates/4f52d2b5a84d51b68800c347711393591362e8c07683349dad8ab7969b59a1ee?cursor=none"
                   },
                   "bad_request": {
                     "value": {
@@ -2244,10 +2444,10 @@
                   "payer": {
                     "value": {
                       "account": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c",
-                      "height": 23,
+                      "height": 24,
                       "mandates": [
                         {
-                          "mandate_id": "ec5a103e92562432ac0647b8c4ce4ff102f7d257a2987f596c82673d3a1dcdcd",
+                          "mandate_id": "4f52d2b5a84d51b68800c347711393591362e8c07683349dad8ab7969b59a1ee",
                           "role": "payer",
                           "counterparty": "00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a",
                           "cap_per_period": "3000",
@@ -2384,7 +2584,7 @@
               "examples": {
                 "payment": {
                   "value": {
-                    "tx": "0200a7b52eebb7274dd24362bee1a3aec7d4dfb23673f71883e5620a950af21624610100b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c000000000000000000c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a881300000000000000000000000000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a007d3779ad7bb091512d274769e0b746a4176afaa58541dd9aad83058c53b7b3e1cfd4ec7ad99788e1ac088c7e346719f5c04d9dbe7bdef71c8f0978be1f1e9003"
+                    "tx": "0200778d40d8cf892666388af24d64d96925a8b4e0b0f8fa3217c66fc91e4461b0aa0100b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c000000000000000000c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a881300000000000000000000000000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a005239951e2e387f0fa3a4c58d245b0d3b0177817a75e80bf01989799f15bfdb9dcaf64dd96646582baa906caead5d86046689f74a40feccfc9ab6fc8b0dfdba02"
                   }
                 }
               }
@@ -2631,7 +2831,7 @@
                       "amount": "1000000",
                       "fee": "1000",
                       "status": "accepted",
-                      "tx": "fe39bdb06f1560b5a81cae138e2a8df343d05bbb141d1c7ebe2f6d29d3735504"
+                      "tx": "6f67509d0e0dab326544d099b1cbc5f6ff67f274880d99f4511e8575c9ed31cf"
                     },
                     "x-request": "/v1/faucet"
                   }
@@ -2954,7 +3154,7 @@
                 },
                 "examples": {
                   "block": {
-                    "value": "event: block\ndata: {\"hash\":\"61b10e043df55bafdd0a4d26dc9bc76346e6582beb52a0cb5e7d8afdb2d562ba\",\"height\":7,\"parent\":\"eecea9752d40ebbedd665855ed82e4aa943d377e54c4d688fe0877769d6fbf5b\",\"transition_count\":1,\"tx_count\":3,\"type\":\"block\"}\n\nevent: payment_settled\ndata: {\"amount\":\"100\",\"height\":7,\"payment_id\":\"ef603321e62d3a7becd776554ff6c4e607c54f40d58dd720b4024129754ce3c0\",\"receiver\":\"00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a\",\"sender\":\"00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c\",\"type\":\"payment_settled\"}\n\nevent: tx\ndata: {\"height\":7,\"id\":\"34c97bde0e0bafee825642b3bd5e23a429e7f780367f9dd210eff68db67b5408\",\"kind\":\"mandate_create\",\"position\":0,\"type\":\"tx\"}\n\nevent: tx\ndata: {\"height\":7,\"id\":\"3a28484dec3b4028029906cd44b884f1da823160a9b282cfc8f5666d8e38af4d\",\"kind\":\"mandate_create\",\"position\":1,\"type\":\"tx\"}\n\nevent: tx\ndata: {\"height\":7,\"id\":\"ba2ae22a4a763bd8b0013d0ae5dd29a3784c253a36554027cdcc6fedb78a3357\",\"kind\":\"mandate_create\",\"position\":2,\"type\":\"tx\"}\n\n",
+                    "value": "event: block\ndata: {\"hash\":\"5f4c6e294cf9f0eba9603ce2267358ffdba3ea9b1decd5fbb67425bdfc429aca\",\"height\":9,\"parent\":\"0d4b233f233d5f1a1d6f7c385fca0859b54a4e332385e9c5cc6a3e6d67ee94d3\",\"transition_count\":1,\"tx_count\":4,\"type\":\"block\"}\n\nevent: payment_settled\ndata: {\"amount\":\"100\",\"height\":9,\"payment_id\":\"15da7bdea49dc8fd3bae02c1420a0d5dbd83ca353a5797fa8bee3395cd7f6729\",\"receiver\":\"00c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a\",\"sender\":\"00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c\",\"type\":\"payment_settled\"}\n\nevent: tx\ndata: {\"height\":9,\"id\":\"fc0658c42f45134f41e759cf99f446d6fec80dc4fab103ac6d2993bc6e4544c6\",\"kind\":\"protected_payment\",\"position\":0,\"type\":\"tx\"}\n\nevent: tx\ndata: {\"height\":9,\"id\":\"4f52d2b5a84d51b68800c347711393591362e8c07683349dad8ab7969b59a1ee\",\"kind\":\"mandate_create\",\"position\":1,\"type\":\"tx\"}\n\nevent: tx\ndata: {\"height\":9,\"id\":\"0044c3b3621a59c91541d9f887521fb5f43fdefcca8b40fd56531ae713c88e76\",\"kind\":\"mandate_create\",\"position\":2,\"type\":\"tx\"}\n\nevent: tx\ndata: {\"height\":9,\"id\":\"d619d3c327639e48a80c005fcf8e81e587bac98abb9031b4b1737cd0403c884f\",\"kind\":\"mandate_create\",\"position\":3,\"type\":\"tx\"}\n\n",
                     "x-request": "/v1/events"
                   }
                 }
@@ -3067,7 +3267,7 @@
                     "jsonrpc": "2.0",
                     "method": "submit_tx",
                     "params": [
-                      "0200a7b52eebb7274dd24362bee1a3aec7d4dfb23673f71883e5620a950af21624610100b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c100000000000000000c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a84030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000b9995ffee8d28017998962dfe19dc0be4d6ac18f95916b6d50936b6957d8e91172659090d819372587a0af4d1cd066505dddae1e0e816a7c5803e5b7f40aac00"
+                      "0200778d40d8cf892666388af24d64d96925a8b4e0b0f8fa3217c66fc91e4461b0aa0100b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c100000000000000000c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a840300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005fda013c78fbf3737af3cd830eeb2acc148cc81e03432938d23540a11a046a7fd579a819de9e77a533d0b635b98fd644b132abbe683340e64df8ea12d7feb703"
                     ]
                   }
                 }
@@ -3106,15 +3306,15 @@
                       "id": 1,
                       "jsonrpc": "2.0",
                       "result": {
-                        "chain_id": "a7b52eebb7274dd24362bee1a3aec7d4dfb23673f71883e5620a950af2162461",
-                        "head_hash": "a4f4ea57eb53b225233e43426d0a0f63480bb0526cd94d386cc48d0ee4bb8b54",
+                        "chain_id": "778d40d8cf892666388af24d64d96925a8b4e0b0f8fa3217c66fc91e4461b0aa",
+                        "head_hash": "4cd4d12a2651e2664bcf70bd76c8a7fbe90d26c6fc625b27a11ea1f21197e06d",
                         "height": 42,
                         "is_primary": false,
                         "mempool_size": 1,
-                        "node_id_hex": "be9b8b3ed157c8cf0697e875820e96a9247208b45b0500cdbe2041a895f2d726",
-                        "peer_id": "12D3KooWNeRCGyxrLsbiFWykYwe5oQgCMtcH5ZZTCQxR7QGkHPyF",
+                        "node_id_hex": "e65db6aee3bdbd25a190510ee8a901eeb4b6119a496c3927160dfb449bfdb20a",
+                        "peer_id": "12D3KooWRKcpX1qUt3dnXb7oeqzhuFLhkYwfKEA8PL5DUfCQUpDo",
                         "protocol_version": 5,
-                        "root_hash": "d99c7521328d33fd68aef4eeae96ef2b56e80b733fd8226598618bda7462d0af",
+                        "root_hash": "0994e7f73c263664d9a671d6683f1fd31814c4384f56993c8d54fcc547e81de3",
                         "validator_count": 4,
                         "verified_peer_count": 4
                       }
@@ -3428,6 +3628,18 @@
         },
         "example": "00b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c"
       },
+      "Name": {
+        "name": "name",
+        "in": "path",
+        "required": true,
+        "description": "The name to look for. One that no account can have is refused, with the reason that its registration would get.",
+        "schema": {
+          "type": "string",
+          "description": "Letters, digits and hyphens.",
+          "pattern": "^[0-9A-Za-z-]+$"
+        },
+        "example": "corner-shop"
+      },
       "TxId": {
         "name": "hex",
         "in": "path",
@@ -3436,7 +3648,7 @@
         "schema": {
           "$ref": "#/components/schemas/Hash"
         },
-        "example": "b0a9c5247cafb922b955e5f2f8a9e84477661fd4716a4e167afbd7b3761d4aec"
+        "example": "de7e2b3c5ab98dbfba7a7dee17b8edc0015ee7709be4e357d1eacfcb72623fbd"
       },
       "PaymentId": {
         "name": "hex",
@@ -3446,7 +3658,7 @@
         "schema": {
           "$ref": "#/components/schemas/Hash"
         },
-        "example": "473d695096aa06e6ad9273544390b354e6c2b92ec037c180c1ba7e24976ba3f8"
+        "example": "58c8c26fdfee8195a506f4a692cd485ae2e86ed1a26943caf91b58118bd90164"
       },
       "MandateId": {
         "name": "hex",
@@ -3456,7 +3668,7 @@
         "schema": {
           "$ref": "#/components/schemas/Hash"
         },
-        "example": "ec5a103e92562432ac0647b8c4ce4ff102f7d257a2987f596c82673d3a1dcdcd"
+        "example": "4f52d2b5a84d51b68800c347711393591362e8c07683349dad8ab7969b59a1ee"
       },
       "BlockHeight": {
         "name": "height",
@@ -3936,6 +4148,26 @@
         "description": "An account in hexadecimal, a scheme byte and a public key. It is 00 and 64 characters for an Ed25519 key or 01 and 66 characters for a P-256 key. A path takes capitals too, and the answer gives the account back as it was sent. Everywhere else it is in lowercase.",
         "pattern": "^(00[0-9a-fA-F]{64}|01[0-9a-fA-F]{66})$"
       },
+      "NamedAccount": {
+        "type": "object",
+        "description": "An account and the name it has. Show the name beside the account, and never in its place.",
+        "required": [
+          "account",
+          "name"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/Account",
+            "description": "The account."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name: 1 to 32 of a to z, 0 to 9 and single hyphens, a letter first.",
+            "pattern": "^[a-z](-?[a-z0-9]){0,31}$"
+          }
+        },
+        "additionalProperties": false
+      },
       "Amount": {
         "type": "string",
         "description": "A whole number of the smallest unit, as a decimal string, since a JSON number in JavaScript loses digits of a large amount.",
@@ -3986,7 +4218,8 @@
           "mandate_create",
           "mandate_collect",
           "mandate_cancel",
-          "identity_attest"
+          "identity_attest",
+          "name_register"
         ]
       },
       "KindTag": {
@@ -4036,6 +4269,10 @@
           {
             "const": 48,
             "description": "identity_attest"
+          },
+          {
+            "const": 64,
+            "description": "name_register"
           }
         ]
       },
@@ -4098,6 +4335,30 @@
           {
             "const": "expiry_out_of_range",
             "description": "The attestation ends at or before the height of the node's last block, or more than max_mandate_blocks after it. Give at least two above that height: a node takes one above, and no block can hold it, since the next block has that height itself. A node may be a block behind the height you read, so stay a few blocks below the longest life too."
+          },
+          {
+            "const": "bad_name",
+            "description": "A name is 1 to 32 of the letters a to z, the digits and the hyphen. No hyphen stands first, last or beside another."
+          },
+          {
+            "const": "name_without_letter",
+            "description": "The name holds no letter."
+          },
+          {
+            "const": "name_starts_with_digit",
+            "description": "The name starts with a digit."
+          },
+          {
+            "const": "name_like_number",
+            "description": "The name holds more than four digits, or it holds a digit and could be a part of an account in hexadecimal: eight or more characters besides hyphens that are all hexadecimal digits, or an o and then an o, a 0, an l or a 1 with nothing after them but hexadecimal digits, o and l. An account begins with 00 or 01."
+          },
+          {
+            "const": "account_has_name",
+            "description": "The account has a name. It keeps that one for good and takes no other."
+          },
+          {
+            "const": "name_taken",
+            "description": "Another account has this name, or one that reads like it: hyphens do not count, 0 reads as o and 1 as l."
           },
           {
             "const": "block_not_found",
@@ -4422,7 +4683,13 @@
           "bad_commitment",
           "unknown_subject",
           "attestation_not_found",
-          "expiry_out_of_range"
+          "expiry_out_of_range",
+          "bad_name",
+          "name_without_letter",
+          "name_starts_with_digit",
+          "name_like_number",
+          "account_has_name",
+          "name_taken"
         ]
       },
       "Refusal": {
@@ -4749,7 +5016,8 @@
           "nonce",
           "exists",
           "held_incoming",
-          "held_outgoing"
+          "held_outgoing",
+          "name"
         ],
         "properties": {
           "account": {
@@ -4775,6 +5043,18 @@
           "held_outgoing": {
             "$ref": "#/components/schemas/Amount",
             "description": "Protected payments it sent that may still come back."
+          },
+          "name": {
+            "description": "The name the account took, or null for none. Whoever took it first has it: it is no proof of who that is.",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z](-?[a-z0-9]){0,31}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -4825,6 +5105,75 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Attestation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NameRecord": {
+        "type": "object",
+        "description": "Who has a name, if anybody.",
+        "required": [
+          "name",
+          "height",
+          "account",
+          "similar",
+          "tx_id",
+          "registered_at"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name, as the path gave it.",
+            "pattern": "^[a-z](-?[a-z0-9]){0,31}$"
+          },
+          "height": {
+            "$ref": "#/components/schemas/Height",
+            "description": "The height the answer is for."
+          },
+          "account": {
+            "description": "The account that has exactly this name, or null for none. Sign a payment to this account and never to a name.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Account"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "similar": {
+            "description": "Another registered name that reads like this one, or null for none. It keeps this one from being registered. Show it as a warning, and never as the name that was meant: it may be the stranger who took a look-alike first.",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z](-?[a-z0-9]){0,31}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tx_id": {
+            "description": "The transaction that registered it, or null for none.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Hash"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "registered_at": {
+            "description": "The height of the block that holds that transaction, or null for none. A name registered a short time ago deserves a warning before it is paid.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Height"
               },
               {
                 "type": "null"
@@ -5022,7 +5371,8 @@
         "required": [
           "account",
           "items",
-          "next_cursor"
+          "next_cursor",
+          "names"
         ],
         "properties": {
           "account": {
@@ -5054,6 +5404,13 @@
           },
           "next_cursor": {
             "$ref": "#/components/schemas/PositionCursor"
+          },
+          "names": {
+            "type": "array",
+            "description": "The name of the account, and those of the accounts in its settlements, disputes and ended mandates, by account. An account with no name is not listed.",
+            "items": {
+              "$ref": "#/components/schemas/NamedAccount"
+            }
           }
         },
         "additionalProperties": false
@@ -5508,6 +5865,21 @@
         },
         "additionalProperties": false
       },
+      "NameRegisterFields": {
+        "type": "object",
+        "description": "What a registration says.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name that the signer took.",
+            "pattern": "^[a-z](-?[a-z0-9]){0,31}$"
+          }
+        },
+        "additionalProperties": false
+      },
       "Transaction": {
         "type": "object",
         "description": "A committed transaction. Its kind decides what fields holds.",
@@ -5521,7 +5893,8 @@
           "fee",
           "height",
           "position",
-          "linked"
+          "linked",
+          "names"
         ],
         "properties": {
           "id": {
@@ -5560,6 +5933,13 @@
           },
           "linked": {
             "description": "For a refund, whether the payment it names paid its signer and the refunds of that payment stay within its amount. Null for every other kind."
+          },
+          "names": {
+            "type": "array",
+            "description": "The names that its signer and the account in its fields have now, which they may have taken after it. An account with no name is not listed.",
+            "items": {
+              "$ref": "#/components/schemas/NamedAccount"
+            }
           }
         },
         "additionalProperties": false,
@@ -5742,6 +6122,23 @@
               },
               "fields": {
                 "$ref": "#/components/schemas/IdentityAttestFields"
+              },
+              "reference": {
+                "type": "null"
+              },
+              "linked": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "description": "An account takes a name, for good.",
+            "properties": {
+              "kind": {
+                "const": "name_register"
+              },
+              "fields": {
+                "$ref": "#/components/schemas/NameRegisterFields"
               },
               "reference": {
                 "type": "null"
@@ -6680,8 +7077,8 @@
       "signature_bytes": 65,
       "sdk": "The Cerebral SDK gives the id as txId of what signTransfer returns, and as transactionId(tx) for a transaction of any kind.",
       "example": {
-        "tx": "0200a7b52eebb7274dd24362bee1a3aec7d4dfb23673f71883e5620a950af21624610100b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c000000000000000000c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a881300000000000000000000000000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a007d3779ad7bb091512d274769e0b746a4176afaa58541dd9aad83058c53b7b3e1cfd4ec7ad99788e1ac088c7e346719f5c04d9dbe7bdef71c8f0978be1f1e9003",
-        "id": "b0a9c5247cafb922b955e5f2f8a9e84477661fd4716a4e167afbd7b3761d4aec"
+        "tx": "0200778d40d8cf892666388af24d64d96925a8b4e0b0f8fa3217c66fc91e4461b0aa0100b8b089bcd2a848709597af745e54d5c8b7ede7f25e6e837f50ed6c4752c5941c000000000000000000c38b63dc56369d23fee8b6403d90770caf52546e36e542976831f226a9311c4a881300000000000000000000000000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a005239951e2e387f0fa3a4c58d245b0d3b0177817a75e80bf01989799f15bfdb9dcaf64dd96646582baa906caead5d86046689f74a40feccfc9ab6fc8b0dfdba02",
+        "id": "de7e2b3c5ab98dbfba7a7dee17b8edc0015ee7709be4e357d1eacfcb72623fbd"
       }
     }
   },

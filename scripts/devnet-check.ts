@@ -107,7 +107,8 @@ class Account {
 
 const chainId = await new CerebralClient({ baseUrl: gateway }).getChainId();
 const network = networkFromGenesis(readFileSync(genesisFile), chainId);
-deepEqual([network.validators.length, network.enabledKinds.length, network.enabledSchemes], [4, 10, [0, 1]]);
+// The kind of a name (64) is there from the node that has names on. scripts/names-check.ts registers one.
+deepEqual([network.validators.length, network.enabledKinds.filter((kind) => kind !== 64).length, network.enabledSchemes], [4, 10, [0, 1]]);
 console.log(`the devnet's genesis file is that of chain ${chainId}`);
 
 const [ann, ben, cam] = [new Account(ed25519Key(0xa1)), new Account(ed25519Key(0xb2)), new Account(p256Key())];

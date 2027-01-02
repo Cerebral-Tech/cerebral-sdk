@@ -14,13 +14,27 @@ TypeScript SDK for fintech apps building on Cerebral. Sign transactions, submit 
 
 ## Install
 
+The SDK is not on npm yet. Install a commit of this repository, which npm fetches
+and builds:
+
 ```bash
-npm install @cerebral/sdk
-# or
-pnpm add @cerebral/sdk
-# or
-yarn add @cerebral/sdk
+npm install --allow-git=root github:Cerebral-Tech/cerebral-sdk#<commit>
 ```
+
+- Give the full id of a commit. A branch moves, and your lock file keeps the commit
+  that it was at.
+- From version 12 on npm installs nothing from git unless `allow-git` says so. Put
+  `allow-git=root` into the `.npmrc` of your app, so that `npm ci` of a colleague or
+  of your CI works too. Version 10 needs neither.
+- npm 12 with `ignore-scripts=true` installs the SDK without its build and reports no
+  error, and the first import then fails. Add `--ignore-scripts=false` to the command.
+- To work on the SDK beside your app, clone this repository, run `npm ci` in it, which
+  builds it, and `npm install <its folder>` in your app. That links the folder. After a
+  change run `npm run build` in it.
+- This was tried with npm 10, 11 and 12, and not with pnpm or yarn.
+
+Once the SDK is on npm, `npm install @cerebral/sdk` takes the place of the command. It
+comes built then and needs neither git nor `allow-git`. Your imports stay as they are.
 
 ## Usage
 
@@ -126,8 +140,10 @@ All zero counts as no reference. Any other 32 bytes are refused, as `not_opaque`
 when they read as text or as a padded value and as `reference_not_made`
 otherwise. A block is public and permanent, and 32 bytes made elsewhere may be
 the hash of something personal, which no check can tell from a salted one. The
-SDK knows the last 65,536 references it made, until the process ends, so after a
-restart a transfer takes a new one. To let the payee match the payment, send them
+SDK knows the last 65,536 references it made, until the process ends. One that you
+stored is refused after a restart, so draw a new one for a transfer that was not
+signed before it. A `SafeSender` keeps the reference of a payment for you:
+[see there](#a-reference-for-a-payment). To let the payee match the payment, send them
 the text and its salt outside the chain.
 
 ### Other kinds of transaction
@@ -181,7 +197,8 @@ what the kind needs:
 | `buildMandateCreate` | `MandateCreateIntent` | a debit order: lets `payee` collect up to a cap in each period | the payer |
 | `buildMandateCollect` | `MandateCollectIntent` | collects under a mandate | the payee |
 | `buildMandateCancel` | `MandateCancelIntent` | ends a mandate | the payer |
-| `buildIdentityAttest`, `buildNameRegister` | `IdentityAttestIntent`, `NameRegisterIntent` | nothing yet: every network refuses these reserved kinds, and so do the builders (`kind_not_enabled`) | |
+| `buildNameRegister` | `NameRegisterIntent` | gives the account a public and permanent [name](#names-in-place-of-hexadecimal-addresses) | the account |
+| `buildIdentityAttest` | `IdentityAttestIntent` | nothing yet: the kind is reserved, and the builder refuses every call (`kind_not_enabled`) | |
 
 A builder refuses what the node refuses without reading the chain, with the
 node's reason code in `details.reason` (`BuilderRefusalReason`): an amount or a
@@ -193,14 +210,15 @@ for each `NoReferenceIntent`): only `buildInstantPayment` and `buildRefund` take
 one. What depends on the chain, such as a balance, a held payment or a limit of
 the network, stays the node's to refuse.
 
-Two checks are the SDK's own: the one on references above, and one that refuses
+Four checks are the SDK's own: the one on references above, two on
+[names](#names-in-place-of-hexadecimal-addresses), and one that refuses
 a receiver no key can sign for, since funds paid there are lost. It is the check
 of `checkReceivingAddress`, which reads the scheme from the address: a scheme 0
 key is refused as `not_a_point`, `non_canonical` or `small_order`, and a scheme 1
 key that is no point of P-256 as `not_a_p256_point`.
 
 `sign` checks a transaction written by hand too, before the enclave sees it. It
-refuses bytes that are no transaction, a reserved kind, a receiver no key can
+refuses bytes that are no transaction, a reserved kind, a name that no account can take, a receiver no key can
 sign for, and a reference that reads as text or as a padded value or that the
 kind must leave all zero. It signs under no domain but `DomainTag.Transaction`
 (`unknown_domain`).
@@ -327,9 +345,11 @@ try {
   can go through, and it may be the first. So keep the `txId` and the `raw` of
   every payment you signed at that nonce.
 - The reason `nonce_too_low` means that the nonce is used, perhaps by one of
-  yours. After that answer, and not before it, look up every `txId` that you
-  keep for the nonce, at the same node. Sign the payment at a later nonce only
-  when each of them answers `tx_not_found`.
+  yours. After that answer, and not before it, read the account at the same
+  node, and then look up every `txId` that you keep for the nonce. Sign the
+  payment at a later nonce only when the account's nonce is above the old one
+  and each `txId` answers `tx_not_found`. While the account's nonce is not above
+  it, the node that answers is behind the network, and nothing is known yet.
 
 ### Blocks from a peer
 
@@ -494,7 +514,7 @@ case (`OutcomeCases`). Leaving one out does not compile.
 | --- | --- | --- |
 | `committed` (`CommittedPayment`) | A block holds the payment as the name was first asked to make it. Final | Deliver |
 | `unknown` (`UnknownPayment`) | It may be paid now or later | Show it as pending, with its `reason`, and call `resume` |
-| `refused` (`RefusedPayment`) | No node of the network can ever take it as it is, for example an amount of zero or a payment to oneself. Nothing was paid | Leave it, or correct it: `forget` the name, then `send` the corrected payment with it |
+| `refused` (`RefusedPayment`) | No node of the network can ever take it as it is, for example an amount of zero, a payment to oneself, or a name that another account took first (`name_taken`). Nothing was paid, and no fee | Leave it, or correct it: `forget` the name, then `send` the corrected payment with it |
 | `cannotCommit` (`SentPayment`) | Another transaction used its nonce, and no copy is on the chain. Nothing was paid | Call `send` with the same name, which signs it at a new nonce. To pay something else instead, `forget` the name first. If that fails as `not_over`, the payment may have gone through after all: `resume` it |
 | `replaced` (`ReplacedPayment`) | A block holds what you signed with `replace`, and `paid` says what that was. The payment itself can no longer be made | The order is not paid as it was asked. Compare the receiver, the amount and the reference of `paid` with the order. The receiver has that amount and no more. If something is still owed, pay at most the difference, under a new name |
 
@@ -555,19 +575,16 @@ for (const name of await sender.unfinished()) {
   answers does so until the app is closed.
 - The builder (`TransactionBuilder`) may make any kind of transaction, for the
   account and the nonce it is given. It must make the same payment each time.
-- Give a `reference` that you drew once and keep with the order, or give none. A
-  builder that draws a new one each time makes another payment each time: `send`
-  then fails with `name_in_use`, and `replace` ends as `replaced`.
+- Give no `reference` unless you need one of your own. See
+  [below](#a-reference-for-a-payment).
 - What a builder throws, `send` throws, while nothing of the payment may have left.
   Once something may have, `send` goes on with what is stored.
 - When the gateway serves another network than `chainId`, for example a test network
   that was started afresh, a payment stays `unknown` with the reason `wrong_chain`.
   Nothing is sent or signed there. That network can tell nothing of the payment.
 - One transaction belongs to one name. Two orders of one amount to one receiver
-  would be the same transaction, so an instant payment or a refund that you give no
-  `reference` gets a random one. A kind that takes none is signed at the next nonce
-  when another name has that very transaction. A payment that is signed again keeps
-  its reference.
+  would be the same transaction, so the reference sets them apart. A kind that takes
+  none is signed at the next nonce when another name has that very transaction.
 - The same payment means the same kind, receiver, amount and reference, and for a
   mandate the same terms. What `replace` signs is `replaced` when any of them differs.
 - Once a payment may have left, `replace` answers `unknown` with the reason when the
@@ -607,6 +624,27 @@ That no payment is made twice rests on three things which the SDK cannot check:
   `navigator.locks` at all gives no error, and there, as for two programs over one
   store, each can overwrite the other.
 
+#### A reference for a payment
+
+Give an instant payment or a refund no `reference`. The sender then draws a random one,
+keeps it with the payment and uses it each time the payment is signed again, also after
+a restart. `getTransaction` shows it once a block holds the payment.
+
+You need one of your own only where the payee is to match the payment by a text, such as
+an invoice number:
+
+1. Call `saltedReference(text)` once for the order, before the first `send`. Store the
+   salt and the reference with the order, and send the payee the text and the salt.
+2. Have the builder give that reference each time. One that draws a new one each time
+   makes another payment each time: `send` then fails with `name_in_use`, and `replace`
+   ends as `replaced`.
+3. After a restart `send` takes the stored reference where the sender's store holds the
+   payment of that name. Where it does not, because the app ended before the payment was
+   signed or because you called `forget`, `send` fails with `reference_not_made`. Then
+   call `saltedReference(text)` anew, store the new salt and reference in place of the old,
+   and call `send` again. If the store itself may have been lost, do
+   [what follows from that](#when-the-store-is-lost) first.
+
 #### When the store is lost
 
 A store that was cleared, that lost its last writes or that is damaged no longer says
@@ -616,8 +654,8 @@ tell in two cases only:
 - The record does not read: every call fails with `store_unreadable`.
 - The browser's database outlived the record: every call fails with `store_lost`.
 
-In every other case the account looks like one that has never paid, and **the sender
-pays without a warning**. "Clear site data", and a browser that makes room, remove
+In every other case the account looks like one that has never paid, or has not paid
+since, and **the sender pays without a warning**. "Clear site data", and a browser that makes room, remove
 `localStorage` and the database together. Node and React Native have no such database.
 So an app that knows or suspects that its store was cleared calls `recover` before it
 sends anything, for example when it holds no order of an account whose nonce
@@ -670,14 +708,16 @@ The app may be ended at any of these steps. What it finds at its next start:
 
 | Ended | Every other call fails with | Go on with |
 |---|---|---|
-| Before `recover` has made its first payment | `store_lost` or `store_unreadable`, where the sender can tell. Elsewhere nothing fails, so note your suspicion in your own records until then | Step 1 |
+| Before `recover` has begun to pay | `store_lost` or `store_unreadable`, where the sender can tell. Elsewhere nothing fails, so note your suspicion in your own records until then | Step 1 |
 | While `recover` pays | `store_lost` | Step 2, to the same nonce |
 | After `recover`, before `confirmHistoryRead` | `history_not_read`, in every tab | Step 2. It gives the same answer and spends nothing. Then step 3 |
 | After `confirmHistoryRead` | Nothing | Your start-up routine, for the orders that you have not noted as paid |
 
-`recover` fails as `nothing_lost` for a record that reads and is the last one, and
-never touches it. That holds for a new record too, so call it before the first payment
-after a clear: later it can no longer tell that something was lost. A damaged record is kept aside under a name
+`recover` fails as `nothing_lost` for a record that reads and is the last one that the
+sender knows of, and never touches it. **That is no proof that nothing was lost.** A new
+record counts as the last one too, so call `recover` before the first payment after a
+clear: later it can no longer tell that something was lost. And so does [a record that
+was put back from an old copy](#when-the-store-was-put-back-from-a-backup). A damaged record is kept aside under a name
 with `:lost:` if the store has room, for whoever looks into it. The sender never reads
 it, so you may remove it. The same
 `store_lost` comes when a second tab uses a store of its own, such as
@@ -685,9 +725,142 @@ it, so you may remove it. The same
 A call that still runs when the record goes sends nothing more, and only looks.
 `RecoverOptions` and `RecoveredStore` are the types of `recover`.
 
+#### When the store was put back from a backup
+
+A backup that is restored, a new phone set up from the old one's backup, a virtual
+machine set back to a snapshot, a data folder copied from elsewhere: each puts back a
+record that reads well and knows nothing of the payments made after the copy. The
+sender cannot see that. It pays such an order again, and `recover` alone fails as
+`nothing_lost`. Your own records are often as old, so they give no warning either. If
+you know or suspect that this has happened, say so before anything is sent:
+
+```typescript
+import { buildInstantPayment } from '@cerebral/sdk';
+
+const { settledBelow, lost } = await sender.recover({
+  restored: 'the backup of 30 December, put back on 31 December at 14:05',
+  settle: (slot) => buildInstantPayment(chainId, { ...slot, to: ownOtherAddress, amount: '1' }),
+});
+await lookForEveryOrder(lost); // in the history, and note in your own records which are paid
+await sender.confirmHistoryRead(settledBelow);
+```
+
+The record is then recovered like a lost one, by the six steps above. It takes 16
+payments, or more where the record or the browser's database knows of a higher nonce.
+Without `settle` it says how many, and changes nothing.
+
+- `restored` is a text of your own for this one time that the store was put back. Note
+  it before you begin, and send nothing while the note stands. Pass the same text until
+  `confirmHistoryRead` has ended, also after a restart of the program: the recovery then
+  goes on and does not begin again. Then remove the note.
+- **Take a new text after every restore, also when a note still stands.** A note that
+  came back with the copy belongs to an earlier restore. With its text, `recover` can
+  give the old answer and settle nothing, and an order can then be paid twice. Keep the
+  note where a restore does not bring it back, if you can.
+- Stop every program and close every tab that pays from the account before you begin,
+  and start them again afterwards. After a virtual machine was set back, restart the
+  program too: calls that were in its memory go on, and can send before you have said
+  anything.
+- Never write it into your start-up routine as a fixed text. Each start would make the
+  payments again.
+- `recovery_begun` means that the record holds a recovery that began without this text,
+  and nothing was changed. The copy may have been made in the middle of one. End that
+  one with `recover` without `restored` and `confirmHistoryRead`, send nothing, and then
+  call `recover` with `restored` again.
+- For a record that was up to date after all, this costs the payments and nothing else.
+
+**Two devices that pay from one account** are another matter, and no recovery makes them
+safe. When a second phone is set up from the backup of the first and both stay in use,
+each has a record that lacks what the other sends, from then on. Each can pay an order
+that the other has paid, also right after a recovery. Use one of them: stop the first for
+good, and then call `recover` with `restored` on the second. Or give each an account of
+its own.
+
 Bytes that another program signed and keeps go through
 `gateway.submitTransaction(raw)`, whose `SubmitAnswer` speaks of that one copy
 alone. Its reasons are of the type `KnownSubmitReason`.
+
+### Names in place of hexadecimal addresses
+
+An account can take a name, such as `corner-shop`, and a payer can look it up. The
+network decides whether it takes names: 64 is then in `enabledKinds` of
+`getChainParams`. A devnet does. The rules are proposed, and no testnet takes names yet.
+
+**A name is public and permanent, and it leads to every payment of the account, past
+and future.** Nobody can change or remove it. It must never be a legal name, a birth
+date, a phone number or an identity number, nor the name or brand of someone else. No check can tell a person's name from a handle, so the person must
+read the rule before they choose. The builder asks for the rule. A registration that
+you write by hand is signed with no word of it.
+
+```typescript
+import { HANDLE_RULE, buildNameRegister, checkName } from '@cerebral/sdk';
+
+show(HANDLE_RULE); // in the person's own language, before the button
+checkName(handle); // throws with a reason (NameRefusalReason) when no account can take it
+const outcome = await sender.send('my handle', (slot) =>
+  buildNameRegister(chainId, { ...slot, name: handle, shown: HANDLE_RULE }),
+);
+```
+
+A name has 1 to 32 characters of `a` to `z`, `0` to `9` and the hyphen, a letter
+first and at most four digits. Hyphens do not count, `0` reads as `o` and `1` as `l`,
+so `c0rnershop` is taken once `corner-shop` is. The outcome is `refused` with
+`name_taken` when another account was first, or `account_has_name` when this account
+has one. No fee is paid. To try another handle after `name_taken`, `forget` the name
+of the send and `send` again. Before you tell the person that they have no name, read
+`name` of `getAccount` some blocks later: a gateway can be wrong, and a copy that waits
+at another node can still commit. After `account_has_name`, read `name` of `getAccount` first.
+
+A payer looks a name up and pays the account:
+
+```typescript
+const payee = await gateway.getName('corner-shop', storage);
+const account = await payee.match<string | undefined | Promise<string | undefined>>({
+  known: ({ account }) => account, // the person checked it before
+  first: async ({ name, accountToCheck, warnings, confirm }) => {
+    // Show each warning, and have the person compare the whole account with the payee.
+    const comparedWithPayee = await personHasChecked(name, accountToCheck, warnings); // 'in_person', 'channel_known_before' or undefined
+    return comparedWithPayee && confirm({ comparedWithPayee, warningsShown: warnings });
+  },
+  changed: () => show('This name leads to another account than before. Pay nobody.'),
+  free: ({ lookAlike }) => show(lookAlike ? `Nobody has this name. Careful: ${lookAlike.registered} looks the same.` : 'Nobody has this name.'),
+  noNames: () => show('This network has no names.'),
+});
+```
+
+The result (`NameLookup`) opens only through `match`, with a function for each case
+(`NameCases`). A builder refuses a name in place of an account
+(`name_in_place_of_account`): a payment is signed for the account that the person saw.
+
+- **`first` is the case that matters.** Anybody can take the name of a shop or a bank.
+  `confirm` keeps the account with the name, so that the person is asked once. It takes
+  what your app claims (`NameCheck`): how the account was compared, and which warnings
+  were shown. A channel counts when the person had it before and it did not bring them
+  the name. The e-mail with the name in it does not.
+- **Compare the whole account**, best by a scan. Never ask for its last characters: a
+  stranger can make an account that ends the same.
+- **Show each warning** (`NameWarning`): `recent`, registered less than seven days ago;
+  `seen_free`, this device saw the name free before, and whoever saw that lookup may
+  have taken it; `looks_like_one_you_know`, such as `rnodern-bank` after `modern-bank`;
+  `close_to_one_you_know`, such as `corner-shop-pay` after `corner-shop`. The last one
+  compares names from six letters on.
+- **`lookAlike` is a warning** and never "did you mean". It may be the stranger.
+- **The store** is the second argument, `localStorage` or one like it. It keeps which
+  names were confirmed and which were free, so it tells whom this person looked up.
+  Without its record each name is a `first` again. A damaged record is an error
+  (`names_unreadable`), since a changed account would else pass for a new one.
+- **A confirmed name proves some lies.** No two names read the same and none is removed.
+  An answer that says otherwise is `changed` for the name itself, and for another name
+  the error `bad_answer` with the reason `contradicts_confirmed_name`.
+- **No answer has a proof.** A gateway can give a false account at the first lookup, and
+  only the payee can tell. Before a large payment ask a second gateway too.
+- **A lookup tells the gateway** who is about to pay whom. An account that your app keeps
+  from an earlier payment needs none.
+
+Beside accounts, `getAccount`, `getTransaction` and `getAccountHistory` give the names
+that they have now, in `name` and `names`. An older node gives neither. Show such a
+name with a sign that no name can hold, such as `@`, beside the account and never in
+place of it. `nameFromHex` reads the name in the bytes of a registration.
 
 ### Follow the chain
 
@@ -726,9 +899,11 @@ for the height every 2 seconds and reads each block, or streams when you pass a
 ### What a gateway can lie about
 
 The client checks what a transaction says against its id, the chain identifier,
-that blocks follow one another, and the validators against the genesis file. No
+that blocks follow one another, the validators against the genesis file, and an account
+by its name against the one that was confirmed. No
 route of the gateway proves that a block was committed, so it can claim a
-payment that was never made, a wrong balance, or that a payment is not found.
+payment that was never made, a wrong balance, another account for a name that is new to
+the device, or that a payment is not found.
 Before you hand over goods, read a gateway that you or somebody you trust runs.
 
 ## Test an app against a devnet
@@ -817,6 +992,12 @@ that it made, so a program that leaves its group is not stopped. None of the nod
 does. A SIGKILL in the instant between the making of the folder and the start of the
 guard leaves an empty folder and no process.
 
+## An MCP server for AI clients
+
+[`mcp/`](./mcp/) holds a server of the Model Context Protocol, through which an AI client reads the chain and passes on transactions that a wallet has signed. It holds no key. It is a package of its own, so the SDK gains no dependency.
+
+It can also observe the chain: plain rules name patterns such as a circle of payments, and the AI client can ask about them. That is centralised inference on a testnet, by one operator, and a pattern is no proof of a wrong. See [the observer](./mcp/README.md#the-observer).
+
 ## Architecture
 
 The SDK talks to a device-local enclave over two channels, both on loopback with pinned TLS:
@@ -856,7 +1037,7 @@ signer's. The enclave signs
 `SHA-256("cerebral:tx:v2" || 0x00 || bytes before the signature)`, and that
 digest is the transaction id. Every kind encodes and decodes through
 `encodeTransaction`, `encodeSignedTx` and `decodeSignedTx`; the node applies
-every kind but the reserved `IdentityAttest` and `NameRegister`, once the
+every kind but the reserved `IdentityAttest`, once the
 genesis file of its network enables it.
 `decodeSignedTx` refuses what the node refuses before it checks the signature,
 with the node's reason code (`bad_tx_encoding`, `unknown_kind`,
@@ -890,6 +1071,7 @@ scripts/refresh-vectors.sh <cerebral-node checkout> [<commit>]   # re-vendor the
 scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the commit in vectors/SOURCE
 scripts/refresh-contract.sh <cerebral-node checkout> [<commit>]  # copy the gateway's contract again, and generate its types
 scripts/record-gateway.sh <cerebral-node checkout>               # record the gateway's answers again
+scripts/devnet-test.sh <cerebral-node checkout> scripts/names-check.ts   # names on a devnet: a lost race, a lookup, a payment
 npm run test:harness -- <cerebral-node checkout>                 # the devnet harness of the built package
 npm run test:examples -- <cerebral-node checkout>                # the README of each example against a devnet
 npm run test:template -- <folder with the node's programs>       # the steps of the CI template, for each example

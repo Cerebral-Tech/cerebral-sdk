@@ -37,15 +37,34 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
   `SendOutcome` of five cases and the count `send`. It gives a payment without a
   reference a random one. Tabs of a browser may share its store. `recover` begins a new
   record after a store was lost. Every call is then refused as `history_not_read` until
-  the app has looked for each order in the history and says so with `confirmHistoryRead`. `details.unsettled` says how many payments that takes.
+  the app has looked for each order in the history and says so with `confirmHistoryRead`. `restored` declares that a record was put back from a
+  backup, which the sender cannot see. `details.unsettled` says how many payments that takes.
 - `@cerebral/sdk/devnet`, a second entry for an app's tests in Node: `startDevnet`
   and `withDevnet` start a devnet of cerebral-node, give its gateway, a client and
   funded accounts, and stop it. The main entry takes in nothing of it.
+- A `prepare` script, so that npm builds the package when it installs it from git.
+  Before, such an install ended without an error and without a build.
+- Names of accounts, for a network that takes them: `buildNameRegister` registers one,
+  once it is given `HANDLE_RULE`, the text that a wallet shows first. `checkName` says
+  whether an account could take a name. `getName` of `GatewayClient` looks one up and
+  gives a `NameLookup` of five cases, which remembers the accounts that a person
+  confirmed. `confirm` takes a `NameCheck`, what the app claims that the person did. `name` and `names` stand in the answers of an account, a transaction and
+  a history of a node that gives them. `nameFromHex` reads a registration.
+- `mcp/`, an MCP server for AI clients, in a package of its own that is not
+  published: it reads the chain through a gateway and, when its operator turns
+  that on, passes signed transactions on. `@cerebral/sdk` does not change by it.
+- An observer in `mcp/`, off until its operator turns it on: eight rules name
+  patterns in the chain, and three read-only tools list them and answer questions.
+  It is centralised inference on a testnet, and no language model comes with it.
+  One could choose the order of an answer, and code writes every sentence.
 - `templates/app-tests.yml`, a workflow for GitHub Actions that an app copies. It is
   in the repository and not in the package.
 
 ### Changed
 
+- `buildNameRegister` builds a transaction where it refused every call, and takes
+  `shown`. `sign` takes a registration whose name an account can have.
+- A name in place of an account is refused with the reason `name_in_place_of_account`.
 - `getAccount` and `getBalance` read a balance that the node writes as a decimal
   string, and still read a number.
 - An `Address` is the encoded account in hex, 66 characters at scheme 0 (`00`

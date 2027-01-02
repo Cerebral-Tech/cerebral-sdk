@@ -148,6 +148,19 @@ What the SDK cannot check is whether the app did what it declares.
 
 A record that does not read is copied aside if the store has room for it. The new record is written first and is the smaller one, so a full store does not stop a recovery. An old record that reads is not copied: its names are in the new one, and nothing else of it is believed.
 
+A record that was put back from an old copy reads well, and in Node and React Native nothing outside it tells. So the app has to say it, with `restored`. The record then counts as lost: its names are told, its nonces and that of the database are lower bounds, and the count is certain only once a payment of `settle` is in a block, since the database may be as old as the record.
+
+| Option | Why not |
+|---|---|
+| Tell the app to move the entry of the store aside | It has to know the name of the entry, and loses what the record knows of the nonces |
+| A yes or no, such as `recordIsOld: true` | A broken-off recovery has to go on when the call is repeated, and a copy can bring a recovery along. A yes tells neither from the other. The random runs paid orders twice by it: such a recovery ended at a nonce below the payments made since |
+| Go by the account's nonce to see that a recovery is old | A payment made since may wait in a node and show nowhere |
+| A text for this one time | Chosen. It is stored with the recovery. The same text goes on, and any other recovery in the record is refused as `recovery_begun`, which changes nothing |
+
+After `confirmHistoryRead` the text is gone. The same one would begin again, which costs payments. To remember it would be cheaper for an app that passes a fixed text, and would let the next backup pass without a word.
+
+Two devices with one account, as when one is set up from the backup of the other, are out of reach. Each record lacks what the other device sends after any recovery.
+
 What a tab wrote and did not live to note in the database is noted by the next call that reads it, before it goes by it. Otherwise that call could send on the word of a record whose loss nothing shows. The random runs found this one.
 
 A second tab with a store of its own, such as `sessionStorage`, finds no record where the database knows of one. That is refused too, and the error names it as a cause. Two stores for one account would each lack what the other sent.
@@ -160,7 +173,7 @@ The record keeps what the name was first asked to pay. A payment that is signed 
 
 A name stands for what it was first asked to pay, and a new reference makes another payment. A payment that was signed and never sent gives way to another at its nonce and is signed again at a free one. So only one sent payment ever holds a nonce.
 
-The random runs hold R1 to R13 together. In a quarter of them, or in all with `SEND_LOSES` set, the store is cleared or loses its last one to six writes at any moment, and the app recovers it by the steps of the README and no more. It may be ended before each step and in the middle of one, and then does what it does at every start: it calls `send` for each order without an outcome. A recovery may be broken off by its time, by a person or by a write that fails, begin with a node that is behind, and lose its store again. A run has two senders with a store object each, two nodes of which one may stand still, answers that are lost, requests that something repeats, refusals by state, a second device with the same key, approvals that are cancelled, and an app that may end at any write. Four names pay accounts of their own, so the chain shows how often each was paid. Four more pay the same amount to the same account, two by a mandate. After each step every name that was told `committed` must have a transaction of its own in a block, which says what the name asked for, and `replaced` one that does not. CI makes 100 runs, and `SEND_RUNS` asks for more. With any of the five faults that the two reviews found put back, they fail by what the fault leads to.
+The random runs hold R1 to R13 together. In a quarter of them, or in all with `SEND_LOSES` set, the store is cleared or loses its last one to six writes at any moment, and the app recovers it by the steps of the README and no more. It may be ended before each step and in the middle of one, and then does what it does at every start: it calls `send` for each order without an outcome. A recovery may be broken off by its time, by a person or by a write that fails, begin with a node that is behind, and lose its store again. In a part of the runs, or in all with `SEND_COPIES` set, a copy of any age is put back, often with what the app had noted, and the app declares it. With `SEND_COPIES=unsaid` it says nothing, and 144 of 300 runs pay an order twice. A run has two senders with a store object each, two nodes of which one may stand still, answers that are lost, requests that something repeats, refusals by state, a second device with the same key, approvals that are cancelled, and an app that may end at any write. Four names pay accounts of their own, so the chain shows how often each was paid. Four more pay the same amount to the same account, two by a mandate. After each step every name that was told `committed` must have a transaction of its own in a block, which says what the name asked for, and `replaced` one that does not. CI makes 100 runs, and `SEND_RUNS` asks for more. With any of the five faults that the two reviews found put back, they fail by what the fault leads to.
 
 ### The states of a payment
 
@@ -280,12 +293,13 @@ Every name of row S5 keeps its form and its behaviour. `CerebralErrorCode`, `Cer
 
 ## Faults planted
 
-The code was tried with 125 faults, one at a time, and the tests catch each. The groups below the next table hold 73 of them. The other 52 are of a store that is lost, of how a call ends and of the database.
+The code was tried with 138 faults, one at a time, and the tests catch each. The groups below the next table hold 73 of them. The other 65 are of a store that is lost or was put back, of how a call ends and of the database.
 
 | New group | Faults |
 |---|---|
 | R12, a lost store | Only the next nonce counts, or one too few, or the call ends one too early. The number in the database, or what the old record shows, is passed over. The count is certain at once, or once the nonce rises, or goes to the database before it is. It is not kept, or not taken up again. A recovery that has not ended counts as done. A nonce is used by a payment signed for another. The chain is not read. Payments may be signed meanwhile. A person's time to approve counts. A good record is replaced. The new one has no floor, or is not the last. A damaged record is thrown away |
 | R13, the history | A call is taken before the declaration, or in the middle of a wait. `recover` called again starts over, or goes by an older recovery. The declaration is taken for another recovery, before one has ended, or ends nothing. The names are not kept, or only those of a record that parses, or a quoted one is cut |
+| A record put back | The declaration does nothing, or is taken from a yes. The database is believed. A recovery that the copy brought along goes on. The text goes missing from the record, or from one that a plain call takes up, or is taken unread |
 | R2 after a loss | A running call goes on sending. The tabs are not told of a record that its writer did not note. The database goes back to a lower number |
 | What a recovery says | The number of payments is not told. After a payment it says that nothing was sent. A time that ran out reads as ended by the app |
 | How a call ends | A time that ran out is told as ended by the app, and the reverse. A round that was cut short counts. A person is asked for a call that has ended |
