@@ -6,5 +6,5 @@
     "rootDir": "..",
     "paths": { "@cerebral/sdk": ["../src/index.ts"], "@cerebral/sdk/devnet": ["../src/devnet.ts"] }
   },
-  "include": ["*.ts"]
+  "include": ["*.ts", "../mcp/src/**/*.test.ts"]
 }

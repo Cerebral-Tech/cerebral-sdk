@@ -7,8 +7,9 @@ import type { KnownSubmitReason } from './gateway.js';
 
 /**
  * - `final`: no node of the chain takes these bytes, now or ever. The reason
- *   follows from the bytes and from the genesis file, which the chain
- *   identifier names and which never changes.
+ *   follows from the bytes, from the genesis file, which the chain identifier
+ *   names and which never changes, or from the record of a name, which no
+ *   transaction changes or removes (row ND3 of ADR-011).
  * - `state`: this node does not take them by what it knows now. Another node
  *   may hold a copy, and this one may take the next.
  * - `queue`: as `state`, for what passes by itself when blocks are made.
@@ -25,6 +26,13 @@ export const VERDICTS: Readonly<Record<KnownSubmitReason, Verdict>> = {
   self_mandate: 'final',
   period_out_of_range: 'final', // the period is 0
   bad_commitment: 'final', // the commitment and the end do not go together
+  bad_name: 'final',
+  name_without_letter: 'final',
+  name_starts_with_digit: 'final',
+  name_like_number: 'final',
+  // The bytes against the names of the chain. Such a record is never changed, so each node that has the block says the same.
+  account_has_name: 'final',
+  name_taken: 'final',
   // The bytes against the genesis file.
   unknown_kind: 'final', // a node starts only with a genesis file whose kinds it knows, so this one is not among them
   kind_not_enabled: 'final',

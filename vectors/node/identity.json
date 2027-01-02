@@ -1,0 +1,93 @@
+{
+  "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+  "description": "The identity attestation of queue row B08: its salted commitment, an attestation, a removal, and the state root with table 4 filled. Accounts outside a transaction's fields are encoded: the scheme byte, then the key",
+  "format": "cerebral-golden-vectors/1",
+  "group": "identity",
+  "vectors": [
+    {
+      "commitment": "f9b51413c2a2b2c226e79b85896527c1539240459a1b5b647fcd0c6bbc70d66d",
+      "description": "Queue row B08: the commitment of an attestation, the hash under cerebral:identity-commitment:v1 of the version (1 byte), the chain identifier, the subject with its scheme byte, the code of the statement (1 byte, 1 for test only) and the salt. The salt is a test value: a real one is 32 random bytes that never reach the chain",
+      "message_hex": "01d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35100a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0015a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "name": "identity_commitment",
+      "salt": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "statement": 1,
+      "subject": "00a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+      "tag": "cerebral:identity-commitment:v1"
+    },
+    {
+      "bytes_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3513000884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b030000000000000000a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0f9b51413c2a2b2c226e79b85896527c1539240459a1b5b647fcd0c6bbc70d66d40420f000000000000d84d986f5c07fda2664b9399576b38ce0f818ecac78e18cc03bbbc7dff5b065fab03e85c9e32ff66fb54cb17eb15c8a2f29a9298c6a08a905be5ee2767fc450f",
+      "description": "Kind 0x30 with the commitment of identity_commitment",
+      "fields": {
+        "body": {
+          "commitment": "f9b51413c2a2b2c226e79b85896527c1539240459a1b5b647fcd0c6bbc70d66d",
+          "expires_at": "1000000",
+          "subject": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0"
+        },
+        "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+        "kind": 48,
+        "nonce": "3",
+        "signer": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+        "version": 2
+      },
+      "length": 214,
+      "name": "tx_identity_attest_opened",
+      "signature_hex": "d84d986f5c07fda2664b9399576b38ce0f818ecac78e18cc03bbbc7dff5b065fab03e85c9e32ff66fb54cb17eb15c8a2f29a9298c6a08a905be5ee2767fc450f",
+      "signing_seed": "2121212121212121212121212121212121212121212121212121212121212121",
+      "tx_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3513000884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b030000000000000000a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0f9b51413c2a2b2c226e79b85896527c1539240459a1b5b647fcd0c6bbc70d66d40420f0000000000",
+      "tx_id": "ea1d9568fab34a60c987e490f3a595f3b51566bfe72376f384173d0c8ad0179d",
+      "type": "SignedTx"
+    },
+    {
+      "bytes_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3513000884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b040000000000000000a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f00000000000000000000000000000000000000000000000000000000000000000000000000000000000eaeea4e36085bffbbaeab178d0921789a0f3bc4fb1a6860cfb0e42d5c522c90fd1a6cf032f8e82630f53fc7bececcd6eed18911463990e5bddc58f2b01a3f304",
+      "description": "Kind 0x30 with expires_at 0 and the all-zero commitment, which removes the attestation of the subject",
+      "fields": {
+        "body": {
+          "commitment": "0000000000000000000000000000000000000000000000000000000000000000",
+          "expires_at": "0",
+          "subject": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0"
+        },
+        "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+        "kind": 48,
+        "nonce": "4",
+        "signer": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+        "version": 2
+      },
+      "length": 214,
+      "name": "tx_identity_attest_removal",
+      "signature_hex": "eaeea4e36085bffbbaeab178d0921789a0f3bc4fb1a6860cfb0e42d5c522c90fd1a6cf032f8e82630f53fc7bececcd6eed18911463990e5bddc58f2b01a3f304",
+      "signing_seed": "2121212121212121212121212121212121212121212121212121212121212121",
+      "tx_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3513000884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b040000000000000000a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "tx_id": "a433843ada2d939284ae9f91c9630bc5d16cbce2638b8242cf0d0eaa8b585293",
+      "type": "SignedTx"
+    },
+    {
+      "accounts": [
+        {
+          "balance": "999000",
+          "id": "00884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+          "nonce": "0"
+        },
+        {
+          "balance": "1000",
+          "id": "00a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+          "nonce": "0"
+        }
+      ],
+      "attestations": [
+        {
+          "commitment": "97cb55a4523559726c45ce850308c5913f69430ec9c786c0372c57bb949ec65d",
+          "expires_at": "7",
+          "subject": "00884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b"
+        },
+        {
+          "commitment": "f9b51413c2a2b2c226e79b85896527c1539240459a1b5b647fcd0c6bbc70d66d",
+          "expires_at": "1000000",
+          "subject": "00a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0"
+        }
+      ],
+      "description": "State root of a ledger with two accounts at nonce 0 and two attestations, the other three tables empty. Table 4 holds each subject, its commitment and its expiry, in ascending order of subject",
+      "name": "state_root_attestations",
+      "state_root": "22ea41fb9f4ef82edf5b063cb4d78485d92fb11cf3124229bdbd4dd919b8cd1f"
+    }
+  ]
+}

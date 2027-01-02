@@ -14,7 +14,7 @@
 
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -258,6 +258,26 @@ ok((await gateway.getAccount(phone.address)).nonce >= settledBelow);
 say(`the store was lost: ${used} payments used up the nonces ${at} to ${settledBelow - 1}, at which a lost one could have waited`);
 const again = await send(phone, 'order 3, after the loss', order);
 ok(again.nonce >= settledBelow);
+
+// 6. The app's folder is put back from a backup. Nothing in it tells, so the app says so.
+const backup = `${folder}-backup`;
+cpSync(folder, backup, { recursive: true });
+await send(phone, 'order 4, after the backup', order);
+rmSync(folder, { recursive: true });
+cpSync(backup, folder, { recursive: true });
+rmSync(backup, { recursive: true });
+equal(await appOf(phone).recover().then(() => 'recovered', reason), 'nothing_lost');
+const { nonce: next } = await gateway.getAccount(phone.address);
+const put = await appOf(phone).recover({
+  restored: 'the backup',
+  waitMs: 300_000,
+  settle: (slot) => buildInstantPayment(chainId, { ...slot, to: shop.address, amount: '1' }),
+});
+equal(put.settledBelow, next + 16);
+deepEqual(put.lost, ['order 3, after the loss']);
+equal(await appOf(phone).send('order 4, after the backup', order).then(() => 'sent', reason), 'history_not_read');
+await appOf(phone).confirmHistoryRead(put.settledBelow);
+say(`a backup was put back and declared: the order made after it is held until the history is read, from nonce ${put.settledBelow}`);
 
 // The blocks followed hold each transaction once, with no gap and no double.
 const last = Math.max(...committed.map(({ height }) => height));

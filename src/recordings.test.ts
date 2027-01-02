@@ -58,7 +58,7 @@ describe('against the recorded answers of a gateway', () => {
 
   it('reads a transaction of each kind, whose content gives its id', async () => {
     const kinds = names.filter((name) => /^tx_(?!not_found)/.test(name));
-    expect(kinds).toHaveLength(9);
+    expect(kinds).toHaveLength(10);
     for (const name of kinds) {
       expect(`tx_${(await replay(name).getTransaction(said(name).id)).kind}`).toBe(name);
     }
@@ -74,10 +74,33 @@ describe('against the recorded answers of a gateway', () => {
 
   it('reads an account, new and used', async () => {
     expect(await replay('account_new').getAccount(ann)).toEqual({
-      account: ann, balance: '0', nonce: 0, exists: false, heldIncoming: '0', heldOutgoing: '0',
+      account: ann, balance: '0', nonce: 0, exists: false, heldIncoming: '0', heldOutgoing: '0', name: null,
     });
+    expect((await replay('account').getAccount(ann)).name).toBe('corner-shop');
     expect(BigInt((await replay('account').getAccount(ann)).heldOutgoing)).toBeGreaterThan(0n);
     expect((await replay('attestation_none').getAttestation(ann)).attestation).toBeNull();
+  });
+
+  it('looks a name up: free, then of an account, and one that reads the same', async () => {
+    const kept = new Map<string, string>();
+    const memory = { getItem: (name: string) => kept.get(name), setItem: (name: string, value: string) => kept.set(name, value) };
+    const other = (): never => {
+      throw new Error('another case');
+    };
+    const cases = { known: other, first: other, changed: other, free: other, noNames: other };
+    const free = await replay('params', 'name_free').getName('corner-shop', memory);
+    expect(free.match<unknown>({ ...cases, free: ({ lookAlike }) => lookAlike })).toBeNull();
+    const held = await replay('params', 'name_held').getName('corner-shop', memory);
+    const payee = held.match({ ...cases, first: (found) => found });
+    expect(payee).toMatchObject({ accountToCheck: ann, txId: said('tx_name_register').id });
+    expect(payee.warnings.map(({ kind }) => kind)).toEqual(['recent', 'seen_free']);
+    expect(await payee.confirm({ comparedWithPayee: 'in_person', warningsShown: payee.warnings })).toBe(ann);
+    const again = await replay('params', 'name_held').getName('corner-shop', memory);
+    expect(again.match({ ...cases, known: ({ account }) => account })).toBe(ann);
+    const similar = await replay('params', 'name_similar').getName('c0rnershop', memory);
+    expect(similar.match<unknown>({ ...cases, free: ({ lookAlike }) => lookAlike })).toEqual({ kind: 'another_name_reads_the_same', registered: 'corner-shop' });
+    // What the client refuses before it asks, the node refuses for the same reason.
+    expect(said('name_like_number').error ?? said('name_like_number').reason).toBe('name_like_number');
   });
 
   it('reads a protected payment and a mandate in each state', async () => {
@@ -132,7 +155,7 @@ describe('against the recorded answers of a gateway', () => {
     const submit = (name: string) => replay(name).submitTransaction(JSON.parse(exchange(name).body).tx);
     expect(await submit('submit_accepted')).toEqual({ waits: true, txId: payment.id, alreadyPending: false, mempoolSize: 1 });
     expect(await submit('submit_already_pending')).toMatchObject({ waits: true, alreadyPending: true });
-    for (const reason of ['duplicate_slot', 'nonce_too_low', 'insufficient_balance', 'wrong_chain']) {
+    for (const reason of ['duplicate_slot', 'nonce_too_low', 'insufficient_balance', 'wrong_chain', 'name_taken', 'account_has_name']) {
       expect(await submit(`submit_${reason}`)).toMatchObject({ waits: false, reason });
     }
   });
@@ -173,6 +196,6 @@ describe('against the recorded answers of a gateway', () => {
   });
 
   it('takes every recorded answer but those to what the client never asks', () => {
-    expect(names.filter((name) => !taken.has(name))).toEqual(['submit_bad_tx_hex', 'submit_invalid_body', 'bad_account_hex', 'not_found']);
+    expect(names.filter((name) => !taken.has(name))).toEqual(['submit_bad_tx_hex', 'submit_invalid_body', 'name_like_number', 'bad_account_hex', 'not_found']);
   });
 });

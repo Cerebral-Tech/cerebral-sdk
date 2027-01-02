@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as sdk from './index.js';
+
+// How long a busy machine may take for one test, whose work is computing alone.
+vi.setConfig({ testTimeout: 60_000 });
 
 const path = (relative: string): string => fileURLToPath(new URL(relative, import.meta.url));
 const ENTRY = path('index.ts');
@@ -17,11 +20,11 @@ const VALUES = {
     'saltedReference', 'serialiseSignedTransaction', 'signedTxLength', 'transactionId', 'verifySignedTx',
   ],
   '0.2.0-pre': [
-    'GatewayClient', 'MAX_BLOCKS_PER_RESPONSE', 'MAX_BLOCK_RESPONSE_BYTES', 'MAX_FRAME_BYTES', 'SafeSender', 'blockHash', 'buildDisputeResolve',
+    'GatewayClient', 'HANDLE_RULE', 'MAX_BLOCKS_PER_RESPONSE', 'MAX_BLOCK_RESPONSE_BYTES', 'MAX_FRAME_BYTES', 'SafeSender', 'blockHash', 'buildDisputeResolve',
     'buildIdentityAttest', 'buildInstantPayment', 'buildMandateCancel', 'buildMandateCollect', 'buildMandateCreate',
     'buildNameRegister', 'buildProtectedPayment', 'buildRefund', 'buildReversalAccept', 'buildReversalRefuse',
-    'buildReversalRequest', 'decodeBlockRequest', 'decodeBlockResponse', 'decodeCommittedBlock', 'encodeBlockRequest',
-    'isKnownReason', 'measurements', 'networkFromGenesis', 'resetMeasurements', 'verifyCommittedBlock',
+    'buildReversalRequest', 'checkName', 'decodeBlockRequest', 'decodeBlockResponse', 'decodeCommittedBlock', 'encodeBlockRequest',
+    'isKnownReason', 'measurements', 'nameFromHex', 'networkFromGenesis', 'resetMeasurements', 'verifyCommittedBlock',
   ],
 };
 const TYPES = {
@@ -40,7 +43,7 @@ const TYPES = {
     'ChainBlock', 'CommitCertificate', 'CommittedBlock', 'CommittedPayment', 'DisputeResolveIntent', 'FollowOptions', 'Gateway',
     'GatewayClientOptions', 'GatewayFetch', 'GatewayRequest', 'GatewayResponse', 'IdentityAttestIntent', 'KnownReason',
     'KnownSubmitReason', 'MandateCancelIntent', 'MandateCollectIntent', 'MandateCreateIntent', 'MeasuredSource',
-    'NameRegisterIntent', 'Network', 'NoReferenceIntent', 'OutcomeCases', 'PageOptions', 'ProtectedPaymentIntent', 'RecoverOptions', 'RecoveredStore', 'RefundIntent',
+    'NameCases', 'NameCheck', 'NameLookup', 'NameRefusalReason', 'NameRegisterIntent', 'NameWarning', 'Network', 'NoReferenceIntent', 'OutcomeCases', 'PageOptions', 'ProtectedPaymentIntent', 'RecoverOptions', 'RecoveredStore', 'RefundIntent',
     'RefusedPayment', 'ReplacedPayment', 'ReversalAcceptIntent', 'ReversalRefuseIntent', 'ReversalRequestIntent', 'SafeSenderOptions', 'SendOptions',
     'SendOutcome', 'SendStore', 'SentPayment', 'SignerIntent', 'StreamOptions', 'SubmitAnswer', 'TransactionBuilder',
     'TransactionSigner', 'UnknownPayment', 'Validator', 'VerifiedBlock', 'VerifiedBlockResponse',
@@ -61,9 +64,11 @@ declare global {
   const sender: SafeSender;
   const storage: SendStore;
   const leaving: AbortController;
+  const handle: string;
+  const personHasChecked: (name: string, account: string, warnings: object[]) => Promise<'in_person' | 'channel_known_before' | undefined>;
   const askToSpend: (payments: number) => Promise<void>;
   const lookForEveryOrder: (names: string[]) => Promise<void>;
-  function show(what: string): void;
+  function show(what: string): undefined;
   function dealWith(ids: string[], height: number): Promise<void>;
   const genesisBin: Uint8Array;
   function askPeer(request: Uint8Array): Promise<Uint8Array>;
@@ -152,7 +157,7 @@ describe('the package entry point', () => {
       }),
     );
     expect(faults).toEqual([]);
-    expect(EXAMPLES.size).toBe(16);
+    expect(EXAMPLES.size).toBe(19);
   });
 
   it("i16_builds a transaction to the node's bytes by the names it exports", () => {
