@@ -652,8 +652,8 @@ tell in two cases only:
 - The record does not read: every call fails with `store_unreadable`.
 - The browser's database outlived the record: every call fails with `store_lost`.
 
-In every other case the account looks like one that has never paid, and **the sender
-pays without a warning**. "Clear site data", and a browser that makes room, remove
+In every other case the account looks like one that has never paid, or has not paid
+since, and **the sender pays without a warning**. "Clear site data", and a browser that makes room, remove
 `localStorage` and the database together. Node and React Native have no such database.
 So an app that knows or suspects that its store was cleared calls `recover` before it
 sends anything, for example when it holds no order of an account whose nonce
@@ -706,20 +706,73 @@ The app may be ended at any of these steps. What it finds at its next start:
 
 | Ended | Every other call fails with | Go on with |
 |---|---|---|
-| Before `recover` has made its first payment | `store_lost` or `store_unreadable`, where the sender can tell. Elsewhere nothing fails, so note your suspicion in your own records until then | Step 1 |
+| Before `recover` has begun to pay | `store_lost` or `store_unreadable`, where the sender can tell. Elsewhere nothing fails, so note your suspicion in your own records until then | Step 1 |
 | While `recover` pays | `store_lost` | Step 2, to the same nonce |
 | After `recover`, before `confirmHistoryRead` | `history_not_read`, in every tab | Step 2. It gives the same answer and spends nothing. Then step 3 |
 | After `confirmHistoryRead` | Nothing | Your start-up routine, for the orders that you have not noted as paid |
 
-`recover` fails as `nothing_lost` for a record that reads and is the last one, and
-never touches it. That holds for a new record too, so call it before the first payment
-after a clear: later it can no longer tell that something was lost. A damaged record is kept aside under a name
+`recover` fails as `nothing_lost` for a record that reads and is the last one that the
+sender knows of, and never touches it. **That is no proof that nothing was lost.** A new
+record counts as the last one too, so call `recover` before the first payment after a
+clear: later it can no longer tell that something was lost. And so does [a record that
+was put back from an old copy](#when-the-store-was-put-back-from-a-backup). A damaged record is kept aside under a name
 with `:lost:` if the store has room, for whoever looks into it. The sender never reads
 it, so you may remove it. The same
 `store_lost` comes when a second tab uses a store of its own, such as
 `sessionStorage`: give it the store that the first one has, and recover nothing.
 A call that still runs when the record goes sends nothing more, and only looks.
 `RecoverOptions` and `RecoveredStore` are the types of `recover`.
+
+#### When the store was put back from a backup
+
+A backup that is restored, a new phone set up from the old one's backup, a virtual
+machine set back to a snapshot, a data folder copied from elsewhere: each puts back a
+record that reads well and knows nothing of the payments made after the copy. The
+sender cannot see that. It pays such an order again, and `recover` alone fails as
+`nothing_lost`. Your own records are often as old, so they give no warning either. If
+you know or suspect that this has happened, say so before anything is sent:
+
+```typescript
+import { buildInstantPayment } from '@cerebral/sdk';
+
+const { settledBelow, lost } = await sender.recover({
+  restored: 'the backup of 30 December, put back on 31 December at 14:05',
+  settle: (slot) => buildInstantPayment(chainId, { ...slot, to: ownOtherAddress, amount: '1' }),
+});
+await lookForEveryOrder(lost); // in the history, and note in your own records which are paid
+await sender.confirmHistoryRead(settledBelow);
+```
+
+The record is then recovered like a lost one, by the six steps above. It takes 16
+payments, or more where the record or the browser's database knows of a higher nonce.
+Without `settle` it says how many, and changes nothing.
+
+- `restored` is a text of your own for this one time that the store was put back. Note
+  it before you begin, and send nothing while the note stands. Pass the same text until
+  `confirmHistoryRead` has ended, also after a restart of the program: the recovery then
+  goes on and does not begin again. Then remove the note.
+- **Take a new text after every restore, also when a note still stands.** A note that
+  came back with the copy belongs to an earlier restore. With its text, `recover` can
+  give the old answer and settle nothing, and an order can then be paid twice. Keep the
+  note where a restore does not bring it back, if you can.
+- Stop every program and close every tab that pays from the account before you begin,
+  and start them again afterwards. After a virtual machine was set back, restart the
+  program too: calls that were in its memory go on, and can send before you have said
+  anything.
+- Never write it into your start-up routine as a fixed text. Each start would make the
+  payments again.
+- `recovery_begun` means that the record holds a recovery that began without this text,
+  and nothing was changed. The copy may have been made in the middle of one. End that
+  one with `recover` without `restored` and `confirmHistoryRead`, send nothing, and then
+  call `recover` with `restored` again.
+- For a record that was up to date after all, this costs the payments and nothing else.
+
+**Two devices that pay from one account** are another matter, and no recovery makes them
+safe. When a second phone is set up from the backup of the first and both stay in use,
+each has a record that lacks what the other sends, from then on. Each can pay an order
+that the other has paid, also right after a recovery. Use one of them: stop the first for
+good, and then call `recover` with `restored` on the second. Or give each an account of
+its own.
 
 Bytes that another program signed and keeps go through
 `gateway.submitTransaction(raw)`, whose `SubmitAnswer` speaks of that one copy
