@@ -16,7 +16,7 @@ export interface TextSchema {
   maxLength?: number;
 }
 export interface NumberSchema {
-  type: 'integer';
+  type: 'integer' | readonly ['integer', 'null'];
   description?: string;
   minimum: number;
   maximum: number;
@@ -44,7 +44,12 @@ export type Schema = TextSchema | NumberSchema | TruthSchema | ListSchema | Obje
 export function fault(schema: Schema, value: unknown, at = ''): string | undefined {
   const wrong = (what: string): string => `${at === '' ? 'the whole' : at} ${what}`;
   if (typeof schema.type !== 'string' && value === null) {
-    return undefined;
+    return 'enum' in schema && schema.enum ? wrong('is not one of its words') : undefined; // as in JSON Schema, whose list then lacks null
+  }
+  if (isNumber(schema)) {
+    return Number.isSafeInteger(value) && (value as number) >= schema.minimum && (value as number) <= schema.maximum
+      ? undefined
+      : wrong(`must be a whole number from ${schema.minimum} to ${schema.maximum}`);
   }
   switch (schema.type) {
     case 'object':
@@ -54,15 +59,12 @@ export function fault(schema: Schema, value: unknown, at = ''): string | undefin
       if (value.length > schema.maxItems) return wrong(`must have at most ${schema.maxItems} items`);
       return first(value, (item, index) => fault(schema.items, item, `${at}[${index}]`));
     }
-    case 'integer':
-      return Number.isSafeInteger(value) && (value as number) >= schema.minimum && (value as number) <= schema.maximum
-        ? undefined
-        : wrong(`must be a whole number from ${schema.minimum} to ${schema.maximum}`);
     default:
       return isText(schema) ? textFault(schema, value, wrong) : typeof value === 'boolean' ? undefined : wrong('must be true or false');
   }
 }
 
+const isNumber = (schema: Schema): schema is NumberSchema => [schema.type].flat()[0] === 'integer';
 const isText = (schema: TextSchema | TruthSchema): schema is TextSchema => [schema.type].flat()[0] === 'string';
 
 function first<T>(items: readonly T[], look: (item: T, index: number) => string | undefined): string | undefined {

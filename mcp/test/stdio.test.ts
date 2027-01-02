@@ -160,6 +160,35 @@ test('ends soon after its input, also when the gateway never answers a submit or
   }
 });
 
+test('goes on with a submit when nobody reads its log any more', async () => {
+  const slow = createServer((request, response) => {
+    request.resume();
+    const text = exchange(request.method === 'POST' ? 'submit_accepted' : 'status').text;
+    setTimeout(() => response.writeHead(request.method === 'POST' ? 202 : 200).end(text), request.method === 'POST' ? 1_000 : 0);
+  });
+  await listening(slow, async (at) => {
+    const child = spawn(process.execPath, [SERVER], { env: { ...env, CEREBRAL_GATEWAY_URL: `http://127.0.0.1:${at}` }, stdio: 'pipe' });
+    let stdout = '';
+    child.stdout.on('data', (chunk) => (stdout += chunk));
+    child.stdin.on('error', () => undefined);
+    try {
+      child.stdin.write(`${initialize}\n`);
+      await new Promise((done) => setTimeout(done, 500));
+      child.stderr.destroy();
+      child.stdin.write(`${submitting}\n`);
+      for (const id of [6, 7, 8]) {
+        await new Promise((done) => setTimeout(done, 150));
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'get_chain_status', arguments: {} } })}\n`);
+      }
+      for (const end = Date.now() + 8_000; !/"id":5\b/.test(stdout) && child.exitCode === null && child.signalCode === null && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+      const answered = stdout.trimEnd().split('\n').map((line) => JSON.parse(line)).find(({ id }) => id === 5);
+      equal(answered?.result.structuredContent.state, 'waits');
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+});
+
 test('goes on for a client that asks what it speaks and then opens with a handshake', async () => {
   const child = spawn(process.execPath, [SERVER], { env, stdio: ['pipe', 'pipe', 'ignore'] });
   let stdout = '';

@@ -910,6 +910,8 @@ guard leaves an empty folder and no process.
 
 [`mcp/`](./mcp/) holds a server of the Model Context Protocol, through which an AI client reads the chain and passes on transactions that a wallet has signed. It holds no key. It is a package of its own, so the SDK gains no dependency.
 
+It can also observe the chain: plain rules name patterns such as a circle of payments, and the AI client can ask about them. That is centralised inference on a testnet, by one operator, and a pattern is no proof of a wrong. See [the observer](./mcp/README.md#the-observer).
+
 ## Architecture
 
 The SDK talks to a device-local enclave over two channels, both on loopback with pinned TLS:

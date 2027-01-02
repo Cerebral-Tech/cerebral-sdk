@@ -17,8 +17,8 @@ export interface Connected {
 }
 
 /** Start the server with these settings and connect to it. `node` are options of the server's Node. */
-async function connect(env: Record<string, string>, revision: (typeof REVISIONS)[number], node: string[]): Promise<Connected> {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [...node, SERVER], env, stderr: 'pipe' });
+async function connect(env: Record<string, string>, revision: (typeof REVISIONS)[number], node: string[], server: string): Promise<Connected> {
+  const transport = new StdioClientTransport({ command: process.execPath, args: [...node, server], env, stderr: 'pipe' });
   let log = '';
   transport.stderr?.on('data', (chunk: Buffer) => (log += chunk.toString()));
   const client = new Client(
@@ -48,9 +48,9 @@ async function connect(env: Record<string, string>, revision: (typeof REVISIONS)
 export async function served(
   env: Record<string, string>,
   work: (server: Connected) => Promise<void>,
-  { revision = '2026-07-28', node = [] }: { revision?: (typeof REVISIONS)[number]; node?: string[] } = {},
+  { revision = '2026-07-28', node = [], server: program = SERVER }: { revision?: (typeof REVISIONS)[number]; node?: string[]; server?: string } = {},
 ): Promise<Connected> {
-  const server = await connect(env, revision, node);
+  const server = await connect(env, revision, node, program);
   try {
     await work(server);
   } finally {

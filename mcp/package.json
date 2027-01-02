@@ -21,8 +21,9 @@
   "scripts": {
     "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc",
     "typecheck": "tsc --noEmit && tsc -p test",
-    "test": "npm run --silent build && node --test test/stdio.test.ts",
-    "test:devnet": "npm run --silent build && node test/devnet-check.ts"
+    "test": "npm run --silent build && node --test test/stdio.test.ts test/observer.test.ts",
+    "test:devnet": "npm run --silent build && node test/devnet-check.ts",
+    "test:observer-devnet": "npm run --silent build && node test/observer-devnet-check.ts"
   },
   "dependencies": {
     "@cerebral/sdk": "file:..",

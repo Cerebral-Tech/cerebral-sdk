@@ -34,18 +34,18 @@ export const NOTICE =
 const TX_ID = '^tx:[0-9a-f]{64}$';
 const ACCOUNT = '^(00[0-9a-f]{64}|010[23][0-9a-f]{64})$';
 
-const text = (pattern: string, description?: string): TextSchema => ({ type: 'string', pattern, ...(description === undefined ? {} : { description }) });
-const count = (description: string): Schema => ({ type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description });
-const words = (description: string): TextSchema => ({ type: 'string', maxLength: 600, description: `${description} Written by this server.` });
+export const text = (pattern: string, description?: string): TextSchema => ({ type: 'string', pattern, ...(description === undefined ? {} : { description }) });
+export const count = (description: string): Schema => ({ type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description });
+export const words = (description: string): TextSchema => ({ type: 'string', maxLength: 600, description: `${description} Written by this server.` });
 const hash = (description: string): TextSchema => text('^[0-9a-f]{64}$', description);
-const txId = (description: string): TextSchema => text(TX_ID, description);
-const account = (description: string): TextSchema => text(ACCOUNT, description);
-const amount = (description: string): TextSchema => text('^(0|[1-9][0-9]{0,38})$', `${description} In the smallest unit, as a decimal string.`);
+export const txId = (description: string): TextSchema => text(TX_ID, description);
+export const account = (description: string): TextSchema => text(ACCOUNT, description);
+export const amount = (description: string): TextSchema => text('^(0|[1-9][0-9]{0,38})$', `${description} In the smallest unit, as a decimal string.`);
 const strange = (of: string): TextSchema => ({
   type: 'string', pattern: '^([0-9a-f]{2})*$', maxLength: 2 * MAX_STRANGE_BYTES,
   description: `The ${of} as it was sent, when this server does not know it: the first ${MAX_STRANGE_BYTES} bytes of a stranger's text in hexadecimal.`,
 });
-const object = (properties: Readonly<Record<string, Schema>>, optional: readonly string[] = [], description?: string): ObjectSchema => ({
+export const object = (properties: Readonly<Record<string, Schema>>, optional: readonly string[] = [], description?: string): ObjectSchema => ({
   type: 'object',
   properties,
   required: Object.keys(properties).filter((name) => !optional.includes(name)),
@@ -53,12 +53,12 @@ const object = (properties: Readonly<Record<string, Schema>>, optional: readonly
   ...(description === undefined ? {} : { description }),
 });
 /** The form of a result: the notice, the chain, and what was asked for. */
-const result = (properties: Readonly<Record<string, Schema>>, optional: readonly string[] = []): ObjectSchema =>
+export const result = (properties: Readonly<Record<string, Schema>>, optional: readonly string[] = []): ObjectSchema =>
   object({ notice: { type: 'string', enum: [NOTICE] }, chainId: hash('The chain that the gateway serves.'), ...properties }, optional);
 
 const kind: Schema = { type: 'string', enum: [...KINDS, 'unknown'], description: 'What the transaction does.' };
 
-const ACCOUNT_INPUT = text(
+export const ACCOUNT_INPUT = text(
   '^(00[0-9a-fA-F]{64}|010[23][0-9a-fA-F]{64})$',
   'The address of the account in hexadecimal: 66 characters that begin with 00, or 68 that begin with 0102 or 0103. An address is public. Never put a private key here.',
 );
@@ -83,7 +83,7 @@ export interface ToolDefinition {
   readonly annotations: { readOnlyHint: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint: boolean };
 }
 
-const READS = { readOnlyHint: true, openWorldHint: true };
+export const READS = { readOnlyHint: true, openWorldHint: true };
 
 const SUBMIT = [
   'Pass a transaction that is already signed on to the chain. It can move money, and what a block holds cannot be undone.',
