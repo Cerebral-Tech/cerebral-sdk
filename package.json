@@ -45,11 +45,13 @@
     "access": "public"
   },
   "scripts": {
+    "prepare": "node scripts/prepare.mjs",
     "build": "npm run --silent clean && tsup",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:devnet": "scripts/devnet-test.sh",
     "test:harness": "npm run --silent build && node scripts/harness-check.ts",
+    "test:install": "node scripts/install-check.ts",
     "test:examples": "scripts/examples-test.sh",
     "test:tabs": "tsup --no-config --silent --format esm --platform node --target es2022 --external tsup --out-dir .tabs scripts/tabs-check.ts && node .tabs/tabs-check.js",
     "typecheck": "tsc --noEmit && tsc -p scripts && tsc -p examples",

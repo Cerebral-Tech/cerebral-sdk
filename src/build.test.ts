@@ -7,7 +7,6 @@ import {
   buildMandateCancel,
   buildMandateCollect,
   buildMandateCreate,
-  buildNameRegister,
   buildProtectedPayment,
   buildRefund,
   buildReversalAccept,
@@ -389,7 +388,6 @@ describe('builders of debit orders', () => {
 describe('the reserved kinds', () => {
   it.each([
     ['IdentityAttest', buildIdentityAttest, { subject: TO, commitment: REPRODUCED, expiresAt: 9 }],
-    ['NameRegister', buildNameRegister, { name: 'john-smith' }],
   ] as Array<[string, Kind['builder'], Changes]>)(
     'g3_h4_the builder of %s refuses every call, as every network refuses the kind, and repeats no value',
     (kind, builder, intent) => {
@@ -435,7 +433,6 @@ describe('the check before signing, of a transaction however it was made', () =>
 
   it.each([
     ['IdentityAttest', { type: 'IdentityAttest', subject: TO, commitment: REPRODUCED, expiresAt: 9n }],
-    ['NameRegister', { type: 'NameRegister', name: '61'.repeat(32) }],
   ] as Array<[string, TxBody]>)('g3_h4_refuses a %s, as its builder does', (_, body) => {
     expect(answer(() => checkBeforeSigning({ ...build('InstantPayment'), body }))).toBe('kind_not_enabled');
   });

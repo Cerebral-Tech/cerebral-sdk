@@ -52,6 +52,9 @@ function camel(value: any): any {
   return Object.fromEntries(Object.entries(value).map(([name, inner]) => [name.replace(/_(.)/g, (_, c) => c.toUpperCase()), camel(inner)]));
 }
 
+/** Fields that an older node leaves out. */
+const OLDER_LACK = new Set(['name', 'names']);
+
 describe('the answers of a gateway', () => {
   it('has an example for the answer of nearly every route', () => {
     expect(new Set(EXAMPLES.map(({ schema }) => schema)).size).toBeGreaterThanOrEqual(18);
@@ -62,7 +65,8 @@ describe('the answers of a gateway', () => {
   });
 
   it.each(EXAMPLES)('names each field that $name lacks, or has of another type', ({ schema, value }) => {
-    for (const path of fields(value)) {
+    // An older node leaves these out. GIVEN below holds them.
+    for (const path of [...fields(value)].filter((path) => !(path.length === 1 && OLDER_LACK.has(path[0] as string) && schema !== 'NameRecord'))) {
       const lacking = fault(schema, changed(value, path, (holder, field) => delete holder[field]));
       expect(lacking.code).toBe(CerebralErrorCode.BadAnswer);
       expect(lacking.message).toContain(path.at(-1));
@@ -106,7 +110,7 @@ describe('the answers of a gateway', () => {
     const later = { type: 'reward_paid', height: 4, to: 'x' };
     const block = { ...example('Block'), transitions: [later] };
     expect(decodeAnswer('Block', block, '/v1/x')).toMatchObject({ transitions: [{ type: 'unknown', sent: later }] });
-    const tx = { ...example('Transaction'), kind: 'name_register', fields: { name: 'y' } };
+    const tx = { ...example('Transaction'), kind: 'name_transfer', fields: { name: 'y' } };
     expect(decodeAnswer('Transaction', tx, '/v1/x')).toEqual({ kind: 'unknown', sent: tx });
     expect(fault('Block', { ...block, transitions: [{ height: 4 }] }).message).toContain("'transitions[0].type'");
   });
@@ -118,6 +122,31 @@ describe('the answers of a gateway', () => {
     for (const parent of [null, 5, 'xyz']) {
       expect(fault('StreamEvent', { ...event, parent }).message).toContain("'parent'");
     }
+  });
+
+  // What newer nodes give, by the answer that has it. A node from before gives none of it.
+  const GIVEN: Array<[keyof typeof CHECKS, string]> = [['AccountState', 'name'], ['Transaction', 'names'], ['History', 'names']];
+
+  it.each(GIVEN)('reads the %s of an older node, which has no %s, and refuses one of another form', (schema, field) => {
+    const examples = EXAMPLES.filter((one) => one.schema === schema);
+    expect(examples.length).toBeGreaterThan(0);
+    for (const { value } of examples) {
+      const { [field]: given, ...older } = value;
+      expect(given).toBeDefined();
+      expect(decodeAnswer(schema, older, '/v1/x')).not.toHaveProperty(field);
+      expect(decodeAnswer(schema, value, '/v1/x')).toMatchObject({ ...camel(older), [field]: given });
+      for (const bad of [5, 'Eve Ltd', [{ account: 'x', name: 'eve' }], [{ account: `00${'ab'.repeat(32)}`, name: 'pay eve now' }]]) {
+        const { message } = fault(schema, { ...value, [field]: bad });
+        expect(message).toContain(`'${field}`);
+        expect(message).not.toMatch(/eve/i);
+      }
+    }
+  });
+
+  it('takes a name by its form alone, so that a later rule keeps nobody from a balance', () => {
+    const named = (name: unknown) => ({ ...example('AccountState'), name });
+    for (const name of [null, 'a', '5k', 'shop-20261', 'z'.repeat(32), `a${'-b'.repeat(15)}`]) expect(decodeAnswer('AccountState', named(name), '/v1/x')).toMatchObject({ name });
+    for (const name of ['', 'z'.repeat(33), `a${'-b'.repeat(16)}`, 'a--b', '-a', 'a-', 'A', 'a\n', 'a b']) expect(fault('AccountState', named(name)).message).toContain("'name'");
   });
 
   it('takes a new word for a state', () => {
@@ -135,7 +164,7 @@ describe('the id of what a transaction says', () => {
     expect(idOf(value)).toBe(value.id);
     expect(idOf(value, 'ab'.repeat(32))).not.toBe(value.id);
     expect(idOf({ ...value, nonce: value.nonce + 1 })).not.toBe(value.id);
-    expect(idOf({ ...value, fields: { ...value.fields, amount: '1' } })).not.toBe(value.id);
+    expect(idOf({ ...value, fields: { ...value.fields, amount: '1', name: 'other' } })).not.toBe(value.id);
   });
 
   it('is none for a kind that this SDK does not know', () => {

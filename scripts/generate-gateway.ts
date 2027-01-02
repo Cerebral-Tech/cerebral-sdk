@@ -31,13 +31,21 @@ const VALUES: Record<string, Field> = {
   PositionCursor: ['string | null', 'text?'],
 };
 
+/** The one form of text that the document writes as a pattern: a name of an account. */
+const NAME_PATTERN = '^[a-z](-?[a-z0-9]){0,31}$';
+
 /**
  * Fields that a newer node gives and an older one lacks, with nothing else to
  * tell them by. Each is read when it is there, whether or not the document
- * names it yet, so that one version of the SDK serves both.
+ * names it yet, so that one version of the SDK serves both. An entry gives the
+ * field's comment, and its type and check where the document has not always
+ * named it. Those of a union are of each of its members.
  */
-const WHERE_GIVEN: Record<string, Record<string, [...Field, comment: string]>> = {
+const WHERE_GIVEN: Record<string, Record<string, [...Field, comment: string] | string>> = {
   BlockEvent: { parent: ['Hex', 'hash', 'Hash of the block before it. An older gateway leaves it out.'] },
+  AccountState: { name: 'The name that the account took, or null for none. Show it beside the account and never in its place: whoever took it first has it. An older gateway leaves it out.' },
+  Transaction: { names: 'The names that its signer and the account in its fields have now. An account with none is not listed. Show each beside its account and never in its place. An older gateway leaves it out.' },
+  History: { names: 'The names of the account and of those in its settlements, disputes and ended mandates. An account with none is not listed. Show each beside its account and never in its place. An older gateway leaves it out.' },
 };
 
 const camel = (name: string): string => name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
@@ -97,16 +105,17 @@ class Module {
           return [property, own ? { ...own, description: common.description } : common];
         }),
       );
-      this.addObject(member, { description: option.description, required: schema.required, properties });
+      this.addObject(member, { description: option.description, required: schema.required, properties }, name);
       return member;
     });
     this.addUnion(name, members, 'kind', schema.description);
   }
 
-  private addObject(name: string, schema: Json): void {
+  /** `of` is the union that it is a member of. */
+  private addObject(name: string, schema: Json, of = name): void {
     const check: Record<string, string> = {};
     this.checks.set(name, check);
-    const given = WHERE_GIVEN[name] ?? {};
+    const given = WHERE_GIVEN[of] ?? {};
     const lines = Object.entries<Json>(schema.properties).filter(([property]) => !(property in given)).map(([property, inner]) => {
       if (!schema.required.includes(property)) {
         throw new Error(`${name}.${property}: a field that is not required, which this generator does not read`);
@@ -115,7 +124,12 @@ class Module {
       check[property] = how;
       return `${comment(inner.description, '  ')}  ${camel(property)}: ${ts};\n`;
     });
-    for (const [property, [ts, how, words]] of Object.entries(given)) {
+    for (const [property, entry] of Object.entries(given)) {
+      const inner = schema.properties[property];
+      if (typeof entry === 'string' && !inner) {
+        throw new Error(`${name}.${property}: WHERE_GIVEN has no type for it, and the document does not name it`);
+      }
+      const [ts, how, words] = typeof entry === 'string' ? ([...this.field(inner, `${name}${pascal(property)}`), entry] as const) : entry;
       lines.push(`${comment(words, '  ')}  ${camel(property)}?: ${ts};\n`);
       check[property] = `${how}~`;
     }
@@ -153,7 +167,7 @@ class Module {
     }
     if (schema.enum) return [words(schema.enum), 'text'];
     if (schema.type === 'null') return ['null', 'null'];
-    if (schema.type === 'string') return ['string', 'text'];
+    if (schema.type === 'string') return ['string', schema.pattern === NAME_PATTERN ? 'name' : 'text'];
     if (schema.type === 'boolean') return ['boolean', 'bool'];
     throw new Error(`${name}: a form this generator does not read: ${JSON.stringify(schema).slice(0, 200)}`);
   }

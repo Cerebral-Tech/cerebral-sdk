@@ -37,4 +37,14 @@ describe('the copy of the contract', () => {
     expect(generate(newer, commit)).toBe(generate(document, commit));
     expect(generate(document, commit)).toContain('  parent?: Hex;');
   });
+
+  it('has the names of newer nodes in each answer where it is given, and stops where the document lost them', () => {
+    const text = generate(document, commit);
+    expect(text).toContain('  name?: string | null;');
+    expect(text.match(/^ {2}names\?: NamedAccount\[\];$/gm)).toHaveLength(document.components.schemas.Transaction.oneOf.length + 1);
+    const lost = structuredClone(document);
+    delete lost.components.schemas.AccountState.properties.name;
+    lost.components.schemas.AccountState.required = lost.components.schemas.AccountState.required.filter((name: string) => name !== 'name');
+    expect(() => generate(lost, commit)).toThrow('AccountState.name: WHERE_GIVEN has no type for it');
+  });
 });
