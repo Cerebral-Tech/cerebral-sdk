@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { bytesToHex, hexToBytes } from './codec.js';
 import type { GatewayFetch, GatewayResponse } from './gateway.js';
 import { domainHash, HashTag } from './hash.js';
+import { nameFromHex } from './names.js';
 import { ed25519PublicKey, ed25519Sign } from './test-helpers.js';
 import { decodeSignedTx, transactionId, type SignedTx } from './tx.js';
 import type { SignPayload, SignedPayload } from './types.js';
@@ -107,6 +108,8 @@ export class FakeNetwork {
   readonly pools: [Pool, Pool] = [new Map(), new Map()];
   readonly nonces = new Map<string, number>();
   readonly balances = new Map<string, bigint>();
+  /** Who has each name, by its bytes. */
+  readonly names = new Map<string, string>();
   readonly requests: Asked[] = [];
   height = 1;
   chainId = CHAIN;
@@ -156,10 +159,18 @@ export class FakeNetwork {
     if (nonce < this.nonceAt(node, signer)) return refusal(400, 'nonce_too_low');
     if (pool.has(id)) return answer(200, { status: 'already_pending', mempool_size: pool.size });
     if ([...pool.values()].some(({ tx }) => tx.signer === signer && Number(tx.nonce) === nonce)) return refusal(400, 'duplicate_slot');
+    const name = this.nameRefusal(signed);
+    if (name) return refusal(400, name);
     if ('amount' in signed.tx.body && amountOf(signed) === 0n) return refusal(400, 'zero_amount');
     if (amountOf(signed) > this.balance(signer)) return refusal(400, 'insufficient_balance');
     pool.set(id, signed);
     return answer(202, { status: 'accepted', mempool_size: pool.size });
+  }
+
+  /** Rows NR5 and NR6 of the node, on the bytes of a name alone. */
+  private nameRefusal({ tx: { signer, body } }: SignedTx): string | undefined {
+    if (body.type !== 'NameRegister') return undefined;
+    return [...this.names.values()].includes(signer) ? 'account_has_name' : this.names.has(body.name) ? 'name_taken' : undefined;
   }
 
   /** Make a block of what one node pools. */
@@ -167,13 +178,14 @@ export class FakeNetwork {
     this.height += 1;
     for (const [id, signed] of this.pools[node]) {
       const { signer, nonce } = signed.tx;
-      if (Number(nonce) !== this.nonce(signer) || amountOf(signed) > this.balance(signer)) continue;
+      if (Number(nonce) !== this.nonce(signer) || amountOf(signed) > this.balance(signer) || this.nameRefusal(signed)) continue;
+      if (signed.tx.body.type === 'NameRegister') this.names.set(signed.tx.body.name, signer);
       this.nonces.set(signer, Number(nonce) + 1);
       this.balances.set(signer, this.balance(signer) - amountOf(signed));
       this.chain.set(id, { signed, height: this.height });
     }
     for (const pool of this.pools) {
-      for (const [id, { tx }] of pool) if (Number(tx.nonce) < this.nonce(tx.signer)) pool.delete(id);
+      for (const [id, signed] of pool) if (Number(signed.tx.nonce) < this.nonce(signed.tx.signer) || this.nameRefusal(signed)) pool.delete(id);
     }
   }
 
@@ -220,6 +232,13 @@ export class FakeNetwork {
       return answer(200, {
         id, kind: 'mandate_create', signer: tx.signer, nonce: Number(tx.nonce), reference, fee: '0', height: found.height, position: 0, linked: null,
         fields: { payee, cap_per_period: String(capPerPeriod), period_blocks: Number(periodBlocks), term_blocks: Number(termBlocks) },
+      });
+    }
+    if (tx.body.type === 'NameRegister') {
+      const name = nameFromHex(tx.body.name);
+      return answer(200, {
+        id, kind: 'name_register', signer: tx.signer, nonce: Number(tx.nonce), fields: { name }, reference: null, fee: '1000', height: found.height, position: 0, linked: null,
+        names: [{ account: tx.signer, name }],
       });
     }
     const said = tx.body as { to: string; amount: bigint; reference: string };

@@ -1,0 +1,21 @@
+scripts/devnet-test.sh <cerebral-node checkout> scripts/names-check.ts, on 2026-12-31.
+SDK 90e6888. cerebral-node 4efaf45, whose devnet.sh ran four validators, a follower, the gateway and the faucet.
+
+13:52:11.968 chain e63e86507fcc... takes names
+13:52:11.981 the faucet pays the shop
+13:52:12.992 the faucet pays the rival
+13:52:14.001 the faucet pays the payer
+13:52:15.531 corner-shop is free, and the phone remembers that it saw so
+13:52:17.602 the shop registers corner-shop: refused (name_taken)
+13:52:17.602 the rival registers corner-shop: committed
+13:52:17.602 the first two submits were answered 202 and 202
+13:52:17.604 the shop paid no fee, and its nonce is still 0
+13:52:19.537 the shop forgets that try and registers paper-moon: committed at nonce 0
+13:52:19.555 it asks for one more: refused (account_has_name)
+13:52:19.556 the payer looks corner-shop up: 0102cd2ef381... to check, with the warnings recent and seen_free
+13:52:19.558 c0rnershop is free, with the warning that corner-shop reads the same
+13:52:21.497 the payer confirms the account and pays it 2500; the name in its place is refused before signing
+13:52:21.499 corner-shop is known from then on
+13:52:21.504 a gateway that gives another account for corner-shop: changed
+13:52:21.507 an account without its name, as an older node gives it, reads as before
+13:52:21.510 registered, raced for, looked up and paid by names

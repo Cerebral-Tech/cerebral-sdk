@@ -144,7 +144,8 @@ export class ChainTools {
 
   private async account(args: { account: string }, signal: AbortSignal): Promise<Fields> {
     const { client, status } = await this.chain(signal);
-    return { chainId: status.chainId, ...(await client.getAccount(args.account, { signal })) };
+    const { name, ...held } = await client.getAccount(args.account, { signal });
+    return { chainId: status.chainId, ...held, ...nameOf(name) };
   }
 
   private async transaction(args: { id: string }, signal: AbortSignal): Promise<Fields> {
@@ -267,12 +268,16 @@ const reasonOf = (reason: string): Fields => (isKnownReason(reason) ? { reason }
 const withIds = (fields: object): Fields =>
   Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, name === 'id' || name === 'paymentId' || name === 'mandateId' ? `tx:${value}` : value]));
 
+/** A name as `nameHex`, and nothing when an older node gives none. */
+const nameOf = (name: string | null | undefined): Fields => (name === undefined ? {} : { nameHex: name === null ? null : hexOf(name) });
+const fieldsOf = (tx: Exclude<Gateway.Transaction, { kind: 'unknown' }>): Fields => (tx.kind === 'name_register' ? nameOf(tx.fields.name) : withIds(tx.fields));
+
 function describe(tx: Gateway.Transaction): Fields {
   if (tx.kind === 'unknown') {
     return kindOf(String(tx.sent['kind']));
   }
-  const { kind, signer, nonce, fields, reference, fee, height, position, linked } = tx;
-  return { ...kindOf(kind), signer, nonce, fields: withIds(fields), reference, fee, height, position, linked };
+  const { kind, signer, nonce, reference, fee, height, position, linked } = tx;
+  return { ...kindOf(kind), signer, nonce, fields: fieldsOf(tx), reference, fee, height, position, linked };
 }
 
 function describeItem(item: Gateway.HistoryItem): Fields {

@@ -197,7 +197,8 @@ what the kind needs:
 | `buildMandateCreate` | `MandateCreateIntent` | a debit order: lets `payee` collect up to a cap in each period | the payer |
 | `buildMandateCollect` | `MandateCollectIntent` | collects under a mandate | the payee |
 | `buildMandateCancel` | `MandateCancelIntent` | ends a mandate | the payer |
-| `buildIdentityAttest`, `buildNameRegister` | `IdentityAttestIntent`, `NameRegisterIntent` | nothing yet: every network refuses these reserved kinds, and so do the builders (`kind_not_enabled`) | |
+| `buildNameRegister` | `NameRegisterIntent` | gives the account a public and permanent [name](#names-in-place-of-hexadecimal-addresses) | the account |
+| `buildIdentityAttest` | `IdentityAttestIntent` | nothing yet: the kind is reserved, and the builder refuses every call (`kind_not_enabled`) | |
 
 A builder refuses what the node refuses without reading the chain, with the
 node's reason code in `details.reason` (`BuilderRefusalReason`): an amount or a
@@ -209,14 +210,15 @@ for each `NoReferenceIntent`): only `buildInstantPayment` and `buildRefund` take
 one. What depends on the chain, such as a balance, a held payment or a limit of
 the network, stays the node's to refuse.
 
-Two checks are the SDK's own: the one on references above, and one that refuses
+Four checks are the SDK's own: the one on references above, two on
+[names](#names-in-place-of-hexadecimal-addresses), and one that refuses
 a receiver no key can sign for, since funds paid there are lost. It is the check
 of `checkReceivingAddress`, which reads the scheme from the address: a scheme 0
 key is refused as `not_a_point`, `non_canonical` or `small_order`, and a scheme 1
 key that is no point of P-256 as `not_a_p256_point`.
 
 `sign` checks a transaction written by hand too, before the enclave sees it. It
-refuses bytes that are no transaction, a reserved kind, a receiver no key can
+refuses bytes that are no transaction, a reserved kind, a name that no account can take, a receiver no key can
 sign for, and a reference that reads as text or as a padded value or that the
 kind must leave all zero. It signs under no domain but `DomainTag.Transaction`
 (`unknown_domain`).
@@ -512,7 +514,7 @@ case (`OutcomeCases`). Leaving one out does not compile.
 | --- | --- | --- |
 | `committed` (`CommittedPayment`) | A block holds the payment as the name was first asked to make it. Final | Deliver |
 | `unknown` (`UnknownPayment`) | It may be paid now or later | Show it as pending, with its `reason`, and call `resume` |
-| `refused` (`RefusedPayment`) | No node of the network can ever take it as it is, for example an amount of zero or a payment to oneself. Nothing was paid | Leave it, or correct it: `forget` the name, then `send` the corrected payment with it |
+| `refused` (`RefusedPayment`) | No node of the network can ever take it as it is, for example an amount of zero, a payment to oneself, or a name that another account took first (`name_taken`). Nothing was paid, and no fee | Leave it, or correct it: `forget` the name, then `send` the corrected payment with it |
 | `cannotCommit` (`SentPayment`) | Another transaction used its nonce, and no copy is on the chain. Nothing was paid | Call `send` with the same name, which signs it at a new nonce. To pay something else instead, `forget` the name first. If that fails as `not_over`, the payment may have gone through after all: `resume` it |
 | `replaced` (`ReplacedPayment`) | A block holds what you signed with `replace`, and `paid` says what that was. The payment itself can no longer be made | The order is not paid as it was asked. Compare the receiver, the amount and the reference of `paid` with the order. The receiver has that amount and no more. If something is still owed, pay at most the difference, under a new name |
 
@@ -778,6 +780,88 @@ Bytes that another program signed and keeps go through
 `gateway.submitTransaction(raw)`, whose `SubmitAnswer` speaks of that one copy
 alone. Its reasons are of the type `KnownSubmitReason`.
 
+### Names in place of hexadecimal addresses
+
+An account can take a name, such as `corner-shop`, and a payer can look it up. The
+network decides whether it takes names: 64 is then in `enabledKinds` of
+`getChainParams`. A devnet does. The rules are proposed, and no testnet takes names yet.
+
+**A name is public and permanent, and it leads to every payment of the account, past
+and future.** Nobody can change or remove it. It must never be a legal name, a birth
+date, a phone number or an identity number, nor the name or brand of someone else. No check can tell a person's name from a handle, so the person must
+read the rule before they choose. The builder asks for the rule. A registration that
+you write by hand is signed with no word of it.
+
+```typescript
+import { HANDLE_RULE, buildNameRegister, checkName } from '@cerebral/sdk';
+
+show(HANDLE_RULE); // in the person's own language, before the button
+checkName(handle); // throws with a reason (NameRefusalReason) when no account can take it
+const outcome = await sender.send('my handle', (slot) =>
+  buildNameRegister(chainId, { ...slot, name: handle, shown: HANDLE_RULE }),
+);
+```
+
+A name has 1 to 32 characters of `a` to `z`, `0` to `9` and the hyphen, a letter
+first and at most four digits. Hyphens do not count, `0` reads as `o` and `1` as `l`,
+so `c0rnershop` is taken once `corner-shop` is. The outcome is `refused` with
+`name_taken` when another account was first, or `account_has_name` when this account
+has one. No fee is paid. To try another handle after `name_taken`, `forget` the name
+of the send and `send` again. Before you tell the person that they have no name, read
+`name` of `getAccount` some blocks later: a gateway can be wrong, and a copy that waits
+at another node can still commit. After `account_has_name`, read `name` of `getAccount` first.
+
+A payer looks a name up and pays the account:
+
+```typescript
+const payee = await gateway.getName('corner-shop', storage);
+const account = await payee.match<string | undefined | Promise<string | undefined>>({
+  known: ({ account }) => account, // the person checked it before
+  first: async ({ name, accountToCheck, warnings, confirm }) => {
+    // Show each warning, and have the person compare the whole account with the payee.
+    const comparedWithPayee = await personHasChecked(name, accountToCheck, warnings); // 'in_person', 'channel_known_before' or undefined
+    return comparedWithPayee && confirm({ comparedWithPayee, warningsShown: warnings });
+  },
+  changed: () => show('This name leads to another account than before. Pay nobody.'),
+  free: ({ lookAlike }) => show(lookAlike ? `Nobody has this name. Careful: ${lookAlike.registered} looks the same.` : 'Nobody has this name.'),
+  noNames: () => show('This network has no names.'),
+});
+```
+
+The result (`NameLookup`) opens only through `match`, with a function for each case
+(`NameCases`). A builder refuses a name in place of an account
+(`name_in_place_of_account`): a payment is signed for the account that the person saw.
+
+- **`first` is the case that matters.** Anybody can take the name of a shop or a bank.
+  `confirm` keeps the account with the name, so that the person is asked once. It takes
+  what your app claims (`NameCheck`): how the account was compared, and which warnings
+  were shown. A channel counts when the person had it before and it did not bring them
+  the name. The e-mail with the name in it does not.
+- **Compare the whole account**, best by a scan. Never ask for its last characters: a
+  stranger can make an account that ends the same.
+- **Show each warning** (`NameWarning`): `recent`, registered less than seven days ago;
+  `seen_free`, this device saw the name free before, and whoever saw that lookup may
+  have taken it; `looks_like_one_you_know`, such as `rnodern-bank` after `modern-bank`;
+  `close_to_one_you_know`, such as `corner-shop-pay` after `corner-shop`. The last one
+  compares names from six letters on.
+- **`lookAlike` is a warning** and never "did you mean". It may be the stranger.
+- **The store** is the second argument, `localStorage` or one like it. It keeps which
+  names were confirmed and which were free, so it tells whom this person looked up.
+  Without its record each name is a `first` again. A damaged record is an error
+  (`names_unreadable`), since a changed account would else pass for a new one.
+- **A confirmed name proves some lies.** No two names read the same and none is removed.
+  An answer that says otherwise is `changed` for the name itself, and for another name
+  the error `bad_answer` with the reason `contradicts_confirmed_name`.
+- **No answer has a proof.** A gateway can give a false account at the first lookup, and
+  only the payee can tell. Before a large payment ask a second gateway too.
+- **A lookup tells the gateway** who is about to pay whom. An account that your app keeps
+  from an earlier payment needs none.
+
+Beside accounts, `getAccount`, `getTransaction` and `getAccountHistory` give the names
+that they have now, in `name` and `names`. An older node gives neither. Show such a
+name with a sign that no name can hold, such as `@`, beside the account and never in
+place of it. `nameFromHex` reads the name in the bytes of a registration.
+
 ### Follow the chain
 
 ```typescript
@@ -815,9 +899,11 @@ for the height every 2 seconds and reads each block, or streams when you pass a
 ### What a gateway can lie about
 
 The client checks what a transaction says against its id, the chain identifier,
-that blocks follow one another, and the validators against the genesis file. No
+that blocks follow one another, the validators against the genesis file, and an account
+by its name against the one that was confirmed. No
 route of the gateway proves that a block was committed, so it can claim a
-payment that was never made, a wrong balance, or that a payment is not found.
+payment that was never made, a wrong balance, another account for a name that is new to
+the device, or that a payment is not found.
 Before you hand over goods, read a gateway that you or somebody you trust runs.
 
 ## Test an app against a devnet
@@ -951,7 +1037,7 @@ signer's. The enclave signs
 `SHA-256("cerebral:tx:v2" || 0x00 || bytes before the signature)`, and that
 digest is the transaction id. Every kind encodes and decodes through
 `encodeTransaction`, `encodeSignedTx` and `decodeSignedTx`; the node applies
-every kind but the reserved `IdentityAttest` and `NameRegister`, once the
+every kind but the reserved `IdentityAttest`, once the
 genesis file of its network enables it.
 `decodeSignedTx` refuses what the node refuses before it checks the signature,
 with the node's reason code (`bad_tx_encoding`, `unknown_kind`,
@@ -981,6 +1067,7 @@ scripts/refresh-vectors.sh <cerebral-node checkout> [<commit>]   # re-vendor the
 scripts/refresh-vectors.sh --check <cerebral-node checkout>      # compare with the commit in vectors/SOURCE
 scripts/refresh-contract.sh <cerebral-node checkout> [<commit>]  # copy the gateway's contract again, and generate its types
 scripts/record-gateway.sh <cerebral-node checkout>               # record the gateway's answers again
+scripts/devnet-test.sh <cerebral-node checkout> scripts/names-check.ts   # names on a devnet: a lost race, a lookup, a payment
 npm run test:harness -- <cerebral-node checkout>                 # the devnet harness of the built package
 CHROMIUM=<program> npm run test:tabs -- 300                      # two tabs of a real browser pay at once
 ```

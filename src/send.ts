@@ -19,7 +19,8 @@
  *     as no node ever takes it, or its nonce is proven used by something else, and that is proven again just before.
  * R5. A nonce is proven used by one node, which says so itself and then knows none of the ids signed at it. Any other
  *     answer, and none, proves nothing.
- * R6. Only a reason that follows from the bytes and the genesis file calls a copy refused.
+ * R6. Only a reason that no later block can change calls a copy refused: it follows from the bytes, the genesis file or
+ *     the record of a name, which is permanent.
  * R7. A nonce that was used is not signed at again, also when its payment was forgotten.
  * R8. A record that does not read is an error and never an empty one.
  * R9. Once bytes may have left, a call ends with an outcome, and never with an error that reads like a failure. What
@@ -205,7 +206,7 @@ export interface UnknownPayment extends SentPayment {
   reason?: KnownReason | Gateway.OtherText;
 }
 
-/** No node of the network can ever take the payment as it was signed. */
+/** No node of the network can ever take the payment as it was signed. A registration that lost its name to another account ends so, with `name_taken`: no fee was paid. */
 export interface RefusedPayment extends SentPayment {
   reason: KnownReason | Gateway.OtherText;
   detail: string;

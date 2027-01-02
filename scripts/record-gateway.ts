@@ -17,6 +17,7 @@ import {
   buildMandateCancel,
   buildMandateCollect,
   buildMandateCreate,
+  buildNameRegister,
   buildProtectedPayment,
   buildRefund,
   buildReversalAccept,
@@ -25,6 +26,7 @@ import {
   bytesToHex,
   encodeSignedTx,
   encodeTransaction,
+  HANDLE_RULE,
   randomReference,
   transactionId,
   type Transaction,
@@ -138,6 +140,16 @@ await ask('submit_wrong_chain', '/v1/submit_tx', { tx: elsewhere.raw });
 await ask('submit_bad_tx_hex', '/v1/submit_tx', { tx: 'zz' });
 await ask('submit_invalid_body', '/v1/submit_tx', {});
 
+// A name: free, then of one account, which another cannot have and which has no second one.
+await ask('name_free', '/v1/names/corner-shop');
+const named = (key: TestKey, name: string): Transaction => buildNameRegister(chainId, { ...by(key), name, shown: HANDLE_RULE });
+const register = await send(ann, named(ann, 'corner-shop'));
+await ask('name_held', '/v1/names/corner-shop');
+await ask('name_similar', '/v1/names/c0rnershop');
+await ask('name_like_number', '/v1/names/shop-20261');
+await ask('submit_name_taken', '/v1/submit_tx', { tx: sign(ben, named(ben, 'corner-sh0p')).raw });
+await ask('submit_account_has_name', '/v1/submit_tx', { tx: sign(ann, named(ann, 'paper-moon')).raw });
+
 const refund = await send(ben, buildRefund(chainId, { ...by(ben), paymentId: paid.id, to: ann.address, amount: '50000' }));
 const held = { to: ben.address, amount: '7000', windowBlocks: 1000 };
 const protect = (windowBlocks: number): Promise<string> => send(ann, buildProtectedPayment(chainId, { ...by(ann), ...held, windowBlocks }));
@@ -169,7 +181,7 @@ await ask('healthz', '/healthz');
 await ask('readyz', '/readyz');
 const transactions = {
   instant_payment: paid.id, refund, protected_payment: waiting, reversal_request: request, reversal_accept: accept,
-  reversal_refuse: refuse, mandate_create: active, mandate_collect: collect, mandate_cancel: cancel,
+  reversal_refuse: refuse, mandate_create: active, mandate_collect: collect, mandate_cancel: cancel, name_register: register,
 };
 let paidAt = 0;
 for (const [kind, id] of Object.entries(transactions)) {

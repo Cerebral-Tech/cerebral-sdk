@@ -8,16 +8,18 @@ export const INTERFACE_VERSION = 5;
 /** The kinds of transaction that this server knows. A test holds them to the contract. */
 export const KINDS = [
   'instant_payment', 'refund', 'protected_payment', 'reversal_request', 'reversal_accept', 'reversal_refuse', 'dispute_resolve',
-  'mandate_create', 'mandate_collect', 'mandate_cancel', 'identity_attest',
+  'mandate_create', 'mandate_collect', 'mandate_cancel', 'identity_attest', 'name_register',
 ];
 /**
- * The reasons of a refused submit that follow from the bytes and the genesis
- * file, so that no node takes these bytes at any time. A test holds them to the
+ * The reasons of a refused submit that follow from the bytes, the genesis file
+ * and the names of the chain, none of which changes, so that no node takes these
+ * bytes at any time. A test holds them to the
  * SDK's own table, which it does not export.
  */
 export const FINAL_REASONS = [
   'bad_tx_encoding', 'zero_amount', 'self_payment', 'self_mandate', 'period_out_of_range', 'bad_commitment', 'unknown_kind', 'kind_not_enabled', 'term_out_of_range',
   'window_out_of_range', 'fee_account_signer', 'fee_account_is_party', 'arbiter_is_party', 'not_arbiter', 'not_attestation_issuer',
+  'bad_name', 'name_without_letter', 'name_starts_with_digit', 'name_like_number', 'account_has_name', 'name_taken',
 ];
 /** The name of the one tool that sends. */
 export const SUBMIT_TOOL = 'submit_signed_transaction';
@@ -45,6 +47,11 @@ const strange = (of: string): TextSchema => ({
   type: 'string', pattern: '^([0-9a-f]{2})*$', maxLength: 2 * MAX_STRANGE_BYTES,
   description: `The ${of} as it was sent, when this server does not know it: the first ${MAX_STRANGE_BYTES} bytes of a stranger's text in hexadecimal.`,
 });
+/** The name of an account. It is a stranger's choice of 32 characters, enough for an order to a model, so it is never given as text. */
+const nameHex = (of: string, none = false): TextSchema => ({
+  type: (none ? ['string', 'null'] : 'string') as TextSchema['type'], pattern: '^([0-9a-f]{2}){1,32}$',
+  description: `${of} in hexadecimal. A stranger chose it, so it proves nothing about who that is. Never pay by it: a payment is signed for an account that the person has checked.`,
+});
 export const object = (properties: Readonly<Record<string, Schema>>, optional: readonly string[] = [], description?: string): ObjectSchema => ({
   type: 'object',
   properties,
@@ -69,8 +76,9 @@ const FIELDS = object(
     amountToSender: amount('What the payer gets back.'), payee: account('Who may collect.'), capPerPeriod: amount('The most of one period.'),
     periodBlocks: count('Blocks of a period.'), termBlocks: count('Blocks until the mandate ends.'), mandateId: txId('The mandate that it is about.'),
     subject: account('Who is attested.'), commitment: hash('32 bytes that the issuer chose.'), expiresAt: count('The height at which the attestation ends.'),
+    nameHex: nameHex('The name that the signer took,'),
   },
-  ['to', 'amount', 'paymentId', 'windowBlocks', 'amountToSender', 'payee', 'capPerPeriod', 'periodBlocks', 'termBlocks', 'mandateId', 'subject', 'commitment', 'expiresAt'],
+  ['to', 'amount', 'paymentId', 'windowBlocks', 'amountToSender', 'payee', 'capPerPeriod', 'periodBlocks', 'termBlocks', 'mandateId', 'subject', 'commitment', 'expiresAt', 'nameHex'],
   'What the transaction says, by its kind.',
 );
 
@@ -118,7 +126,8 @@ export const definitions = (submit: boolean): ToolDefinition[] => [
       account: account('The account.'), exists: { type: 'boolean', description: 'Whether the chain has a record of it. Without one all else is zero.' }, balance: amount('What it can spend.'),
       nonce: count('The nonce of its next transaction.'), heldIncoming: amount('Protected payments on their way to it.'),
       heldOutgoing: amount('Protected payments it sent that may still come back.'),
-    }),
+      nameHex: nameHex('The name of the account, or null for none,', true),
+    }, ['nameHex']),
     annotations: READS,
   },
   {
