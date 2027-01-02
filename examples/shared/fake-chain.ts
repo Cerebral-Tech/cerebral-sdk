@@ -26,7 +26,8 @@ export class FakeChain {
   readonly balances = new Map<string, bigint>();
   readonly nonces = new Map<string, number>();
   readonly mandates = new Map<string, FakeMandate>();
-  readonly committed = new Map<string, { signed: SignedTx; height: number }>();
+  /** What the blocks hold. `linked` says of a refund whether it answers a payment to its signer and stays within it. */
+  readonly committed = new Map<string, { signed: SignedTx; height: number; linked?: boolean }>();
   readonly pool = new Map<string, SignedTx>();
   /** For how many blocks a node holds what no block takes. A real one holds it for about five minutes. */
   holds = 0;
@@ -77,6 +78,7 @@ export class FakeChain {
     if (Number(tx.nonce) < this.nonce(signer)) return 'nonce_too_low';
     if (Number(tx.nonce) > this.nonce(signer)) return 'nonce_mismatch';
     if (body.type !== 'MandateCancel' && this.balance(signer) < FEE + (body.type === 'InstantPayment' || body.type === 'Refund' || body.type === 'ProtectedPayment' ? body.amount : 0n)) return 'insufficient_balance';
+    if (body.type === 'MandateCreate' && Number(body.termBlocks) > PARAMS.ledger.max_mandate_blocks) return 'term_out_of_range';
     if (body.type === 'MandateCollect') {
       const mandate = this.#mandateAt(body.mandateId, height);
       if (!mandate) return 'mandate_not_found';
@@ -112,7 +114,23 @@ export class FakeChain {
       mandate.collections.unshift({ tx_id: id, height: this.height, amount: String(body.amount) });
     }
     if (body.type === 'MandateCancel') (this.mandates.get(body.mandateId) as FakeMandate).cancelledAt = this.height;
-    this.committed.set(id, { signed, height: this.height });
+    this.committed.set(id, { signed, height: this.height, ...(body.type === 'Refund' && { linked: this.#isLinked(signer, body) }) });
+  }
+
+  /**
+   * Whether a refund names a payment or a collection that its signer got from
+   * `to`, and all such refunds stay within it. Nothing refuses one that is not.
+   */
+  #isLinked(signer: string, { paymentId, to, amount }: { paymentId: string; to: string; amount: bigint }): boolean {
+    const paid = this.committed.get(paymentId)?.signed.tx;
+    if (paid === undefined) return false;
+    const { body } = paid;
+    const [from, receiver] =
+      body.type === 'InstantPayment' ? [paid.signer, body.to] : body.type === 'MandateCollect' ? [this.mandates.get(body.mandateId)?.payer, paid.signer] : [];
+    if (from !== to || receiver !== signer || !('amount' in body)) return false;
+    const before = [...this.committed.values()].filter((one) => one.linked).map((one) => one.signed.tx.body);
+    const back = before.reduce((sum, one) => (one.type === 'Refund' && one.paymentId === paymentId ? sum + one.amount : sum), 0n);
+    return back + amount <= body.amount;
   }
 
   #submit(raw: string): [number, unknown] {
@@ -158,7 +176,7 @@ export class FakeChain {
     }
     if (route === 'tx') {
       const found = this.committed.get(id);
-      return found ? [200, answerOf(id, found.signed, found.height)] : [404, { reason: 'tx_not_found', detail: 'no block holds it' }];
+      return found ? [200, answerOf(id, found.signed, found.height, found.linked)] : [404, { reason: 'tx_not_found', detail: 'no block holds it' }];
     }
     const mandate = route === 'mandates' ? this.mandates.get(id) : undefined;
     if (mandate) {
@@ -174,19 +192,19 @@ export class FakeChain {
 }
 
 const ACCOUNT = `00${'aa'.repeat(32)}`;
-/** The rules of the ledger, of which the fee is the one that matters here. */
+/** The rules of the ledger, those of a node where they matter here: the fee, the kinds that this chain takes and how long a mandate may last. */
 const PARAMS = {
   chain_id: CHAIN_ID, launch_nonce: 'aa'.repeat(32), propose_interval_ms: 1_000, validators: [{ id: ACCOUNT, trust: '1' }],
   ledger: {
-    fee_account: ACCOUNT, arbiter: ACCOUNT, attestation_issuer: ACCOUNT, enabled_kinds: [1, 32, 33, 34], base_fee: String(FEE), hold_fee_step: '0', hold_step_blocks: 1, max_hold_blocks: 1,
-    answer_blocks: 1, max_open_held_per_sender: 1, max_auto_per_block: 1, max_txs_per_block: 256, max_mandate_blocks: 1_000_000, max_mandates_per_payer: 64,
+    fee_account: ACCOUNT, arbiter: ACCOUNT, attestation_issuer: ACCOUNT, enabled_kinds: [0x01, 0x02, 0x20, 0x21, 0x22], base_fee: String(FEE), hold_fee_step: '0', hold_step_blocks: 1, max_hold_blocks: 1,
+    answer_blocks: 1, max_open_held_per_sender: 1, max_auto_per_block: 1, max_txs_per_block: 256, max_mandate_blocks: 31_536_000, max_mandates_per_payer: 64,
   },
 };
 
 const KINDS: Record<string, string> = { InstantPayment: 'instant_payment', Refund: 'refund', ProtectedPayment: 'protected_payment', MandateCreate: 'mandate_create', MandateCollect: 'mandate_collect', MandateCancel: 'mandate_cancel' };
 
 /** A committed transaction as the gateway writes it. */
-function answerOf(id: string, { tx }: SignedTx, height: number): object {
+function answerOf(id: string, { tx }: SignedTx, height: number, linked: boolean | null = null): object {
   const { body } = tx;
   const fields: Record<string, unknown> =
     body.type === 'InstantPayment' ? { to: body.to, amount: String(body.amount) }
@@ -198,5 +216,5 @@ function answerOf(id: string, { tx }: SignedTx, height: number): object {
     : {};
   const reference = 'reference' in body ? body.reference : null;
   const fee = body.type === 'MandateCancel' ? '0' : String(FEE);
-  return { id, kind: KINDS[body.type], signer: tx.signer, nonce: Number(tx.nonce), fields, reference, fee, height, position: 0, linked: body.type === 'Refund' ? true : null };
+  return { id, kind: KINDS[body.type], signer: tx.signer, nonce: Number(tx.nonce), fields, reference, fee, height, position: 0, linked };
 }
