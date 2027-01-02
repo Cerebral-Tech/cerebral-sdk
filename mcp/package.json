@@ -1,0 +1,36 @@
+{
+  "name": "@cerebral/mcp",
+  "version": "0.2.0-pre",
+  "private": true,
+  "description": "An MCP server that lets an AI client read a Cerebral chain and pass on transactions that were signed elsewhere. It holds no key.",
+  "license": "Apache-2.0",
+  "author": "Cerebral (https://cerebral.network)",
+  "homepage": "https://github.com/Cerebral-Tech/cerebral-sdk/tree/main/mcp",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Cerebral-Tech/cerebral-sdk.git",
+    "directory": "mcp"
+  },
+  "type": "module",
+  "bin": {
+    "cerebral-mcp": "./dist/main.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "typecheck": "tsc --noEmit && tsc -p test",
+    "test": "npm run --silent build && node --test test/stdio.test.ts",
+    "test:devnet": "npm run --silent build && node test/devnet-check.ts"
+  },
+  "dependencies": {
+    "@cerebral/sdk": "file:..",
+    "@modelcontextprotocol/server": "^2.6.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^22.20.7",
+    "typescript": "^5.5.0"
+  }
+}

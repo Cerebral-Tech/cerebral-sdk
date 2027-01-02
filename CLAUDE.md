@@ -45,13 +45,13 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 
 ## Checks
 
-Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-gateway-transport.md`) and C02 (the devnet harness, `docs/plans/c02-devnet-harness.md`). C02 did not run Vectors, Contract, Tabs and Measure again. `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The rest run by hand.
+Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-gateway-transport.md`) and C02 (the devnet harness, `docs/plans/c02-devnet-harness.md`). C02 did not run Vectors, Contract, Tabs and Measure again. C06 (the MCP server, `docs/plans/c06-mcp-server.md`) ran the first five rows and its own two. `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The rest run by hand.
 
 | Check | Command | Result on 2026-12-30 |
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 977 tests in 22 files, golden vectors and recorded gateway answers included |
+| Tests | `npm test` | pass, 1157 tests in 28 files, golden vectors, recorded gateway answers and the tools of `mcp/` included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |
@@ -59,10 +59,16 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 | Contract | `scripts/refresh-contract.sh --check <cerebral-node checkout>` | pass at the commit in `contract/SOURCE` |
 | Devnet | `npm run test:devnet -- <cerebral-node checkout>` | pass at the same commit |
 | Harness | `npm run test:harness -- <cerebral-node checkout>` | pass, 7 tests |
+| MCP server | in `mcp/`, after the root's build: `npm ci`, `npm run typecheck`, `npm test`, `npm audit` | pass, 12 tests, 0 vulnerabilities. No CI job runs it. It needs `openssl` |
+| MCP devnet | in `mcp/`: `npm run test:devnet -- <cerebral-node checkout>` | pass, 4 tests |
 | Tabs | `CHROMIUM=<program> npm run test:tabs -- 600` | pass with Chromium 145: 900 names paid once each, by the locks, and a count of 50,000 steps with none lost, by the number in the database. It downloads no browser and takes some 7 minutes |
 | Measure | `npm run bench` | the time the checks take on the machine it runs on |
 
 There is no app to boot: the SDK needs an enclave on the device, which is not built yet. `examples/fintech-sample-app/` shows the intended use. `scripts/devnet-test.sh <cerebral-node checkout>` plays the enclave's part and tests the built package against a devnet, which no CI job does. `@cerebral/sdk/devnet` (`src/devnet.ts`) starts one for an app's tests. `src/index.ts` must never lead to it, since it uses Node's modules.
+
+## The MCP server
+
+`mcp/` is a private package that lets an AI client read the chain and pass on signed bytes. It must hold no key and repeat no input that it refuses, must answer `unknown` and never a failure once bytes may have left, must say in every error of a submit that an earlier call may have sent the payment, must ask the gateway through `direct.ts` alone, and must give text of strangers in hexadecimal or not at all. Its tools (`mcp/src/`, without `server.ts` and `main.ts`) import nothing but the SDK and Node's modules, so that the root's `npm test` runs them.
 
 ## Golden vectors
 

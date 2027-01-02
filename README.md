@@ -819,6 +819,10 @@ that it made, so a program that leaves its group is not stopped. None of the nod
 does. A SIGKILL in the instant between the making of the folder and the start of the
 guard leaves an empty folder and no process.
 
+## An MCP server for AI clients
+
+[`mcp/`](./mcp/) holds a server of the Model Context Protocol, through which an AI client reads the chain and passes on transactions that a wallet has signed. It holds no key. It is a package of its own, so the SDK gains no dependency.
+
 ## Architecture
 
 The SDK talks to a device-local enclave over two channels, both on loopback with pinned TLS:
