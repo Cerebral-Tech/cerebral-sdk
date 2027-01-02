@@ -49,9 +49,9 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 
 | Check | Command | Result on 2026-12-30 |
 |---|---|---|
-| Install | `npm ci` | pass |
+| Install | `npm ci` | pass. Its `prepare` script builds `dist/` where a file of it is missing, and else leaves it as it is |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 1157 tests in 28 files, golden vectors, recorded gateway answers and the tools of `mcp/` included |
+| Tests | `npm test` | pass, 1171 tests in 29 files, golden vectors, recorded gateway answers and the tools of `mcp/` included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |
@@ -61,6 +61,7 @@ Last run on 2026-12-30, for queue rows B10 (the gateway client, `docs/plans/b10-
 | Harness | `npm run test:harness -- <cerebral-node checkout>` | pass, 7 tests |
 | MCP server | in `mcp/`, after the root's build: `npm ci`, `npm run typecheck`, `npm test`, `npm audit` | pass, 12 tests, 0 vulnerabilities. No CI job runs it. It needs `openssl` |
 | MCP devnet | in `mcp/`: `npm run test:devnet -- <cerebral-node checkout>` | pass, 4 tests |
+| Install from git | `npm run test:install`, for another npm with `NPM_CLI=<its npm-cli.js>` | pass with npm 10.9.9, 11.21.3 and 12.2.3. It takes the last commit |
 | Tabs | `CHROMIUM=<program> npm run test:tabs -- 600` | pass with Chromium 145: 900 names paid once each, by the locks, and a count of 50,000 steps with none lost, by the number in the database. It downloads no browser and takes some 7 minutes |
 | Measure | `npm run bench` | the time the checks take on the machine it runs on |
 
