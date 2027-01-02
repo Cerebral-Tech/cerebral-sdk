@@ -9,6 +9,7 @@
 
 import { CerebralError, CerebralErrorCode } from './errors.js';
 import { CHECKS, type Transaction as TransactionAnswer } from './gateway.generated.js';
+import { isNameForm } from './names.js';
 import { transactionId, type TxBody } from './tx.js';
 import type { ChainId, Hex } from './types.js';
 
@@ -25,6 +26,7 @@ const VALUES: Readonly<Record<string, [(value: unknown) => boolean, string]>> = 
   account: [matches(/^(00[0-9a-f]{64}|01[0-9a-f]{66})$/), 'an account in lowercase hex'],
   amount: [matches(/^(0|[1-9][0-9]{0,38})$/), 'an amount as a decimal string'],
   count: [(value) => Number.isSafeInteger(value) && (value as number) >= 0, 'a whole number from 0 to 2^53 - 1'],
+  name: [isNameForm, 'a name of 1 to 32 letters, digits and single hyphens'],
   text: [(value) => typeof value === 'string', 'a string'],
   bool: [(value) => typeof value === 'boolean', 'true or false'],
   null: [(value) => value === null, 'null'],
@@ -140,7 +142,11 @@ const BODIES: { [K in Exclude<TransactionAnswer['kind'], 'unknown'>]: (tx: Extra
   identity_attest: ({ fields }) => ({
     type: 'IdentityAttest', subject: fields.subject, commitment: fields.commitment, expiresAt: BigInt(fields.expiresAt),
   }),
+  // The name has passed its form, which is all that its bytes need. The hash says whether it is the one that was signed.
+  name_register: ({ fields }) => ({ type: 'NameRegister', name: hexOfName(fields.name) }),
 };
+
+const hexOfName = (name: string): Hex => Array.from(name, (letter) => letter.charCodeAt(0).toString(16)).join('').padEnd(64, '0');
 
 /**
  * The id of the transaction that an answer describes, from its content: the

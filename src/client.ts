@@ -148,7 +148,7 @@ export class CerebralClient {
    * However the transaction was made, by a builder or by hand, the client reads
    * it before the enclave sees it. It refuses one that names a receiver no key
    * can sign for, one whose reference is text, a padded value or one that the
-   * node refuses, and one of a reserved kind.
+   * node refuses, a name that no account can take, and one of a reserved kind.
    *
    * @param payload Domain tag plus the hex-encoded bytes to sign.
    * @returns The signer address and the signature.

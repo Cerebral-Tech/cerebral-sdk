@@ -6,7 +6,7 @@
  */
 
 import { U128_MAX, U64_MAX, bytesToHex, decodeAddress, fixedBytes } from './codec.js';
-import { CerebralError } from './errors.js';
+import { CerebralError, CerebralErrorCode } from './errors.js';
 import type { Address, Balance, ChainId, Hex } from './types.js';
 
 /** The all-zero chain identifier, a placeholder rather than a network. */
@@ -23,8 +23,18 @@ export function checkChainId(chainId: ChainId, label: string): ChainId {
   return normalised;
 }
 
-/** An address, an encoded account of either scheme, in lower case with no prefix. */
+/**
+ * An address, an encoded account of either scheme, in lower case with no prefix. A name in its place gets words that
+ * lead to the lookup, since a payer signs an account and never a name (row ND4 of ADR-011).
+ */
 export function parseAccount(value: Address, label: string): Address {
+  if (typeof value === 'string' && value.length <= 32 && /^[a-z][a-z0-9-]*$/.test(value)) {
+    throw new CerebralError(
+      CerebralErrorCode.InvalidArgument,
+      `${label} must be an account, and this reads as a name. Nothing is signed for a name: look it up with getName of GatewayClient, have the person check the account, and pass that account.`,
+      { details: { reason: 'name_in_place_of_account' } },
+    );
+  }
   return bytesToHex(decodeAddress(value, label));
 }
 

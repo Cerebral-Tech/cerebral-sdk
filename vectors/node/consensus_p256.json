@@ -1,0 +1,213 @@
+{
+  "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+  "description": "Envelope v2 and commit certificate v2 with a scheme 1 validator, on a network that lists schemes 0 and 1, and the messages it refuses. Validator ids are encoded: the scheme byte, then the key",
+  "format": "cerebral-golden-vectors/1",
+  "group": "consensus-p256",
+  "vectors": [
+    {
+      "bytes_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000110102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f0000000000000000016a4c5e1345ad94126a440b3ed7bc95efa950ce916d16b761468409861f6e2d1565f94a3489dba48b4e0d3d817f985be64adf2fcaa5c17425d55d83f75348471b",
+      "description": "CerPrepare (17) of a scheme 1 validator for the sample block. The sender is its encoded id, one byte longer than a scheme 0 id",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "envelope_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000110102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f0000000000000000",
+      "fields": {
+        "block_digest": "b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f",
+        "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+        "height": "1",
+        "payload": "",
+        "phase": 17,
+        "sender": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+        "version": 2,
+        "view": "0"
+      },
+      "name": "envelope_v2_prepare_scheme_1",
+      "signature_hex": "6a4c5e1345ad94126a440b3ed7bc95efa950ce916d16b761468409861f6e2d1565f94a3489dba48b4e0d3d817f985be64adf2fcaa5c17425d55d83f75348471b",
+      "signature_scheme": 1,
+      "signed_hash_hex": "d45fa315589700726bd094dadbb59501cbe12caf0b41b9030775228a6c8ef2ed",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "type": "SignedMessage"
+    },
+    {
+      "bytes_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000120102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f000000000000000001bc79cd3e91064121c67d0025b8de45356f430bd5ce4572ed05492c75ac0485ca3c333306716e146b46597e2c40317cf64c80bfeef3642fa8fd986dcd2fe5e37c",
+      "description": "CerCommit (18) of a scheme 1 validator for the sample block",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "envelope_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000120102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f0000000000000000",
+      "fields": {
+        "block_digest": "b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f",
+        "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+        "height": "1",
+        "payload": "",
+        "phase": 18,
+        "sender": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+        "version": 2,
+        "view": "0"
+      },
+      "name": "envelope_v2_commit_scheme_1",
+      "signature_hex": "bc79cd3e91064121c67d0025b8de45356f430bd5ce4572ed05492c75ac0485ca3c333306716e146b46597e2c40317cf64c80bfeef3642fa8fd986dcd2fe5e37c",
+      "signature_scheme": 1,
+      "signed_hash_hex": "8bd2b451fe9579c39d7b8eead5758c42872a39586657f2e38d6e98fb961c5798",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "type": "SignedMessage"
+    },
+    {
+      "bytes_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000110102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f0000000000000000016a4c5e1345ad94126a440b3ed7bc95efa950ce916d16b761468409861f6e2d159a06b5ca76245b75b1f2c27e8067a4197207cae301562a5f1e5c46cba91ade36",
+      "description": "The prepare with s replaced by n - s (rule CS2)",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "envelope_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000110102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f0000000000000000",
+      "fields": {
+        "block_digest": "b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f",
+        "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+        "height": "1",
+        "payload": "",
+        "phase": 17,
+        "sender": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+        "version": 2,
+        "view": "0"
+      },
+      "name": "envelope_v2_prepare_high_s_refused",
+      "reason": "signature_invalid",
+      "signature_hex": "6a4c5e1345ad94126a440b3ed7bc95efa950ce916d16b761468409861f6e2d159a06b5ca76245b75b1f2c27e8067a4197207cae301562a5f1e5c46cba91ade36",
+      "signature_scheme": 1,
+      "signed_hash_hex": "d45fa315589700726bd094dadbb59501cbe12caf0b41b9030775228a6c8ef2ed",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "type": "RefusedMessage"
+    },
+    {
+      "bytes_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000110102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f0000000000000000006a4c5e1345ad94126a440b3ed7bc95efa950ce916d16b761468409861f6e2d1565f94a3489dba48b4e0d3d817f985be64adf2fcaa5c17425d55d83f75348471b",
+      "description": "The prepare with scheme byte 0 on its signature, which is not the scheme of its sender",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "envelope_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000110102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f0000000000000000",
+      "fields": {
+        "block_digest": "b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f",
+        "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+        "height": "1",
+        "payload": "",
+        "phase": 17,
+        "sender": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+        "version": 2,
+        "view": "0"
+      },
+      "name": "envelope_v2_prepare_scheme_byte_refused",
+      "reason": "signature_invalid",
+      "signature_hex": "6a4c5e1345ad94126a440b3ed7bc95efa950ce916d16b761468409861f6e2d1565f94a3489dba48b4e0d3d817f985be64adf2fcaa5c17425d55d83f75348471b",
+      "signature_scheme": 0,
+      "signed_hash_hex": "d45fa315589700726bd094dadbb59501cbe12caf0b41b9030775228a6c8ef2ed",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "type": "RefusedMessage"
+    },
+    {
+      "bytes_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000110102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f0000000000000000016a4c5e1345ad94126a440b3ed7bc95efa950ce916d16b761468409861f6e2d1565f94a3489dba48b4e0d3d817f985be64adf2fcaa5c17425d55d83f75348471b",
+      "description": "The prepare on a network whose genesis file lists scheme 0 alone (rule CS4)",
+      "enabled_schemes": [
+        0
+      ],
+      "envelope_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000110102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f0000000000000000",
+      "fields": {
+        "block_digest": "b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f",
+        "chain_id": "d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c351",
+        "height": "1",
+        "payload": "",
+        "phase": 17,
+        "sender": "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241",
+        "version": 2,
+        "view": "0"
+      },
+      "name": "envelope_v2_prepare_scheme_disabled_refused",
+      "reason": "bad_encoding",
+      "signature_hex": "6a4c5e1345ad94126a440b3ed7bc95efa950ce916d16b761468409861f6e2d1565f94a3489dba48b4e0d3d817f985be64adf2fcaa5c17425d55d83f75348471b",
+      "signature_scheme": 1,
+      "signed_hash_hex": "d45fa315589700726bd094dadbb59501cbe12caf0b41b9030775228a6c8ef2ed",
+      "signing_scalar": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "type": "RefusedMessage"
+    },
+    {
+      "bytes_hex": "0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f04000000000000000000000000a5e41338a4e1e800107bb61c8bfaa239e4e31a6504b45ffa5686aca44458cc11623d98145229d7f9bf27c266c5ccc586ea41dfe2e41fc76e4b93069649175c0b01000000003f53f863acd5ff72d8fade121767f3ea25a4b437a0b22e023d68601aeeeb96dd4f1151ec08ed06577aa7f4a468ecea2818fab525c0ae1efc7bc0fa44c4b4670d020000000022a75fdee6d4b4bfa88754a1ae73d875ec170f32719767a8e3ac4938561a963ba6f3bc463b9dce6c6aadc28de5c3dca96798560abc5f5ea02d461ab2d79901090400000001bc79cd3e91064121c67d0025b8de45356f430bd5ce4572ed05492c75ac0485ca3c333306716e146b46597e2c40317cf64c80bfeef3642fa8fd986dcd2fe5e37c",
+      "description": "Commit certificate v2 of the sample block: three scheme 0 validators and the scheme 1 validator, index 4 of 5",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "name": "commit_certificate_v2_scheme_1",
+      "signers": [
+        {
+          "index": 0,
+          "signature": "a5e41338a4e1e800107bb61c8bfaa239e4e31a6504b45ffa5686aca44458cc11623d98145229d7f9bf27c266c5ccc586ea41dfe2e41fc76e4b93069649175c0b",
+          "signature_scheme": 0
+        },
+        {
+          "index": 1,
+          "signature": "3f53f863acd5ff72d8fade121767f3ea25a4b437a0b22e023d68601aeeeb96dd4f1151ec08ed06577aa7f4a468ecea2818fab525c0ae1efc7bc0fa44c4b4670d",
+          "signature_scheme": 0
+        },
+        {
+          "index": 2,
+          "signature": "22a75fdee6d4b4bfa88754a1ae73d875ec170f32719767a8e3ac4938561a963ba6f3bc463b9dce6c6aadc28de5c3dca96798560abc5f5ea02d461ab2d7990109",
+          "signature_scheme": 0
+        },
+        {
+          "index": 4,
+          "signature": "bc79cd3e91064121c67d0025b8de45356f430bd5ce4572ed05492c75ac0485ca3c333306716e146b46597e2c40317cf64c80bfeef3642fa8fd986dcd2fe5e37c",
+          "signature_scheme": 1
+        }
+      ],
+      "type": "CommitCertificate",
+      "validators": [
+        "00204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21",
+        "0020828bf5c5bdcacb684863336c202fb5599da48be5596615742170705beca9f7",
+        "0066cd608b928b88e50e0efeaa33faf1c43cefe07294b0b87e9fe0aba6a3cf7633",
+        "00d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241"
+      ]
+    },
+    {
+      "bytes_hex": "4742a6a706f4494b5ba213241b929d8d0a6fe5cc1dc242835a84d5d8a9e7d9310100000000000000010000003001000000000000020001000000000000004742a6a706f4494b5ba213241b929d8d0a6fe5cc1dc242835a84d5d8a9e7d93101000000000000000200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c3510100884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b000000000000000000a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0190000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001c89f41143a8ea8342a8f161ffbd621fc26197de9e9b1297536c24c1dfa61e1dc2307786697eea7293405a0d26d8bd9831ce816d3e560754290c78454d4e6b0c21e3297c66616c5ec70632a2ce1df829509c1e673e9e5166f1756f3f38e03f4a0200d2ba91eb136386826bd87d67b8acda46ae051bd7970e007f367cc90dcd70c35101000000000000000000000000000000b3f2f11f49cf901f0fa0c97846fa8339c86dbf64f5e9fa9a7c18fe28b545ca2f04000000000000000000000000a5e41338a4e1e800107bb61c8bfaa239e4e31a6504b45ffa5686aca44458cc11623d98145229d7f9bf27c266c5ccc586ea41dfe2e41fc76e4b93069649175c0b01000000003f53f863acd5ff72d8fade121767f3ea25a4b437a0b22e023d68601aeeeb96dd4f1151ec08ed06577aa7f4a468ecea2818fab525c0ae1efc7bc0fa44c4b4670d020000000022a75fdee6d4b4bfa88754a1ae73d875ec170f32719767a8e3ac4938561a963ba6f3bc463b9dce6c6aadc28de5c3dca96798560abc5f5ea02d461ab2d79901090400000001bc79cd3e91064121c67d0025b8de45356f430bd5ce4572ed05492c75ac0485ca3c333306716e146b46597e2c40317cf64c80bfeef3642fa8fd986dcd2fe5e37c",
+      "description": "The sample block with that certificate, as stored and synced. Its block hash is the one in consensus.json",
+      "enabled_schemes": [
+        0,
+        1
+      ],
+      "name": "committed_block_scheme_1",
+      "signers": [
+        {
+          "index": 0,
+          "signature": "a5e41338a4e1e800107bb61c8bfaa239e4e31a6504b45ffa5686aca44458cc11623d98145229d7f9bf27c266c5ccc586ea41dfe2e41fc76e4b93069649175c0b",
+          "signature_scheme": 0
+        },
+        {
+          "index": 1,
+          "signature": "3f53f863acd5ff72d8fade121767f3ea25a4b437a0b22e023d68601aeeeb96dd4f1151ec08ed06577aa7f4a468ecea2818fab525c0ae1efc7bc0fa44c4b4670d",
+          "signature_scheme": 0
+        },
+        {
+          "index": 2,
+          "signature": "22a75fdee6d4b4bfa88754a1ae73d875ec170f32719767a8e3ac4938561a963ba6f3bc463b9dce6c6aadc28de5c3dca96798560abc5f5ea02d461ab2d7990109",
+          "signature_scheme": 0
+        },
+        {
+          "index": 4,
+          "signature": "bc79cd3e91064121c67d0025b8de45356f430bd5ce4572ed05492c75ac0485ca3c333306716e146b46597e2c40317cf64c80bfeef3642fa8fd986dcd2fe5e37c",
+          "signature_scheme": 1
+        }
+      ],
+      "type": "CommittedBlock",
+      "validators": [
+        "00204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21",
+        "0020828bf5c5bdcacb684863336c202fb5599da48be5596615742170705beca9f7",
+        "0066cd608b928b88e50e0efeaa33faf1c43cefe07294b0b87e9fe0aba6a3cf7633",
+        "00d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "0102af76e01b25489cb71550ba003ccaba8a880b926d16fa5ba7dbd9a6e4e763b241"
+      ]
+    }
+  ]
+}

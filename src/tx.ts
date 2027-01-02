@@ -55,8 +55,8 @@ export const TX_KIND_OFFSET = 34;
 
 /**
  * Kind tags of ADR-011. A tag is never renumbered or reused. `IdentityAttest`
- * and `NameRegister` are reserved: they encode, and no genesis file enables
- * them yet.
+ * is reserved: it encodes, and no builder makes one. A network takes
+ * `NameRegister` only when its genesis file enables it.
  */
 export const TxKind = {
   InstantPayment: 0x01,
@@ -165,7 +165,7 @@ export interface IdentityAttestBody {
   expiresAt: bigint;
 }
 
-/** Body of the reserved `NameRegister` (0x40). */
+/** Body of a `NameRegister` (0x40): the characters of the name, then zeros to 32 bytes. `nameFromHex` reads it. */
 export interface NameRegisterBody {
   type: 'NameRegister';
   name: Hex;

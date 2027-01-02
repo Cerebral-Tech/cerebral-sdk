@@ -17,7 +17,10 @@ CEREBRAL_WRITE_VECTORS=1 cargo test -p cerebral-cli --test golden_vectors
 | `state.json` | The salted reference of rule PD3, the state root over the five state tables, the fee of each kind under rules F1 and F2 (`fee_table`), and the period index of a mandate with the worked example of ADR-011's debit order section (`mandate_period_table`) |
 | `genesis.json` | The ADR-011 ledger section under testnet defaults, and two `genesis.bin` builds of one source that differ only in `launch_nonce`, with their chain identifiers |
 | `signatures.json` | Ed25519 signatures that the verification rule of ADR-010 note 17 refuses, each on an `InstantPayment` that passes every rule before G6, and one signature it accepts |
+| `consensus_p256.json` | Envelope v2 for a prepare and a commit of a scheme 1 validator, commit certificate v2 and a committed block with its signature, and the prepare refused with a high `s`, with scheme byte 0 and on a network that lists scheme 0 alone |
 | `signatures_p256.json` | ECDSA P-256 signatures of scheme 1 that rules CS1 to CS4 of ADR-010 and rule G6 of ADR-011 refuse, and one signature they accept, as `Signature` vectors |
+| `identity.json` | The identity attestation of queue row B08: the salted commitment from its parts (`identity_commitment`), the attestation that carries it, the removal of one, and the state root with two records in table 4. Accounts outside `fields` are encoded, the scheme byte and then the key |
+| `names.json` | The names of queue row X6: a registration and one of the longest name, the rows NR1 to NR4 on 32 texts with the reason or the reading form of each (`name_rules`), and the state root with two records in table 5. A wallet checks a name with `name_rules` before it signs. |
 
 ## Format
 
@@ -42,6 +45,8 @@ Every byte string is lowercase hex with no prefix. Every integer of 64 or 128 bi
 | `tx_hex`, `tx_id`, `signature_hex`, `length` | For a transaction: the bytes before the signature, their hash under `cerebral:tx:v2` (the transaction id, what the key signs), the signature, and the signed length |
 | `reason` | For a refused transaction: the reason code of ADR-011 |
 | `public_key_hex` | For a signature vector: the 32 key bytes of `signer`, after its scheme byte. A vector with no `signing_seed` was signed without a private key, by curve arithmetic |
+
+A vector of `consensus_p256.json` also holds `enabled_schemes`, the `signature_scheme` byte of each signature, and `signing_scalar` for the P-256 test key. It writes a validator id encoded, the scheme byte and then the key, where `consensus.json` writes the bare 32 bytes. A `RefusedMessage` vector holds a signed message that a node refuses, with `reason` `bad_encoding` for a decode refusal and `signature_invalid` for a refused signature.
 
 A `Signature` vector holds these keys.
 
