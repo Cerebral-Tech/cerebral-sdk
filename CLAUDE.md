@@ -18,6 +18,8 @@ Third-party fintech apps written in React Native, installed on Android and iOS. 
 
 Dual HTTP + WebSocket on loopback with TLS. See `docs/adr/adr-002-sdk-dual-protocol-client.md`. The enclave-side counterpart is `cerebral-node/docs/adr/adr-009-fintech-ipc-dual-protocol.md`.
 
+`GatewayClient` speaks to a public gateway over HTTPS, needs no enclave and holds no key (`docs/plans/b10-gateway-transport.md`). `SafeSender` pays through it. The thirteen rules at the top of `src/send.ts` keep a payment from being made twice. Keep them in every change there, put a new submit reason into `src/verdicts.ts`, and give the random runs more room before you trust a change: `SEND_RUNS=2000 npx vitest run src/send.test.ts`.
+
 ## Trust boundary
 
 The SDK never extracts keys. It only requests signed operations from the enclave. The enclave verifies the calling app's signature (Android package signature, iOS code-signing identity) before granting capability scopes. See `docs/adr/adr-003-sdk-signed-handshake.md`.
@@ -43,18 +45,20 @@ The SDK never extracts keys. It only requests signed operations from the enclave
 
 ## Checks
 
-Last run on 2026-12-30, for queue row S5 (scheme 1 accounts, `docs/plans/s5-scheme-1-accounts.md`). `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The last three run by hand.
+Last run on 2026-12-30, for queue row B10 (the gateway client, `docs/plans/b10-gateway-transport.md`). `.github/workflows/ci.yml` runs the first five rows and `lint.yml` shellcheck and actionlint. The rest run by hand.
 
 | Check | Command | Result on 2026-12-30 |
 |---|---|---|
 | Install | `npm ci` | pass |
 | Types | `npm run typecheck` | pass |
-| Tests | `npm test` | pass, 638 tests in 13 files, golden vectors included |
+| Tests | `npm test` | pass, 926 tests in 20 files, golden vectors and recorded gateway answers included |
 | Build | `npm run build` | pass, ESM, CJS and type declarations |
 | Audit | `npm audit --audit-level=low` | pass, 0 vulnerabilities |
 | Shell lint | `shellcheck -x scripts/*.sh` | pass |
 | Vectors | `scripts/refresh-vectors.sh --check <cerebral-node checkout>` | pass at the commit in `vectors/SOURCE` |
+| Contract | `scripts/refresh-contract.sh --check <cerebral-node checkout>` | pass at the commit in `contract/SOURCE` |
 | Devnet | `npm run test:devnet -- <cerebral-node checkout>` | pass at the same commit |
+| Tabs | `CHROMIUM=<program> npm run test:tabs -- 600` | pass with Chromium 145: 900 names paid once each, by the locks, and a count of 50,000 steps with none lost, by the number in the database. It downloads no browser and takes some 7 minutes |
 | Measure | `npm run bench` | the time the checks take on the machine it runs on |
 
 There is no app to boot: the SDK needs an enclave on the device, which is not built yet. `examples/fintech-sample-app/` shows the intended use. `scripts/devnet-test.sh <cerebral-node checkout>` plays the enclave's part and tests the built package against a devnet, which no CI job does.
@@ -62,6 +66,10 @@ There is no app to boot: the SDK needs an enclave on the device, which is not bu
 ## Golden vectors
 
 `vectors/node/` is a verbatim copy of cerebral-node's golden vectors, pinned in `vectors/SOURCE` and checksummed in `vectors/SHA256SUMS`. Never edit it by hand; refresh it with `scripts/refresh-vectors.sh` after a format change lands in cerebral-node (see `vectors/README.md`).
+
+## The gateway's contract
+
+`contract/openapi.json` is a verbatim copy of cerebral-node's OpenAPI document and `src/gateway.generated.ts` is generated from it. `recordings/gateway.json` holds what a devnet's gateway answered. Never edit the three by hand: run `scripts/refresh-contract.sh` and then `scripts/record-gateway.sh` after the interface changes (see `contract/README.md`).
 
 ## Milestones
 

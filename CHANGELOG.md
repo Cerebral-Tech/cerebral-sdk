@@ -22,14 +22,27 @@ The formats are those of cerebral-node at the commit in `vectors/SOURCE`. The
   `decodeBlockRequest`, `blockHash`, the types they use, and the limits
   `MAX_FRAME_BYTES`, `MAX_BLOCKS_PER_RESPONSE` and `MAX_BLOCK_RESPONSE_BYTES`.
 - `measurements` and `resetMeasurements`, the counts of what was passed and
-  refused at each of the six sources that `MeasuredSource` names.
+  refused at each of the sources that `MeasuredSource` names.
 - `details.index` of an error: the place in a list of what was refused.
 - Accounts of scheme 1 (ECDSA P-256), which a phone keystore holds, as signer,
   receiver, payee or subject. `TxRules.enabledSchemes`, `Network.enabledSchemes`
   and the reason `not_a_p256_point` come with them.
 
+- `GatewayClient`, a client of a public gateway that needs no enclave: a method
+  for each operation of the gateway's document but `callRpc`, `pages`,
+  `streamEvents` and `followBlocks`. The types of its answers stand under
+  `Gateway`. The error codes `gateway_unreachable`, `gateway_error`, `bad_answer`
+  and `aborted`, and `details.retryAfterMs` and `details.txId`, come with it.
+- `SafeSender`, which pays through a gateway and never twice, with its
+  `SendOutcome` of five cases and the count `send`. It gives a payment without a
+  reference a random one. Tabs of a browser may share its store. `recover` begins a new
+  record after a store was lost. Every call is then refused as `history_not_read` until
+  the app has looked for each order in the history and says so with `confirmHistoryRead`. `details.unsettled` says how many payments that takes.
+
 ### Changed
 
+- `getAccount` and `getBalance` read a balance that the node writes as a decimal
+  string, and still read a number.
 - An `Address` is the encoded account in hex, 66 characters at scheme 0 (`00`
   first) and 68 at scheme 1 (`01` first), as the node's interface version 5
   takes and returns it. A bare 64-character key is refused.

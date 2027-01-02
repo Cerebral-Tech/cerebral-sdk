@@ -35,6 +35,14 @@ describe('RpcTransport.getAccount', () => {
     expect(account).toEqual({ address: ADDR, balance: '1000', nonce: 4, exists: true });
   });
 
+  it('reads a balance that is a decimal string, as a node writes it now', async () => {
+    const read = (balance: unknown) => transport(() => httpResponse(200, { account: ADDR, balance, nonce: 0, exists: true })).getAccount(ADDR);
+    expect((await read('340282366920938463463374607431768211455')).balance).toBe('340282366920938463463374607431768211455');
+    for (const wrong of ['', '-5', '1e9', '0x5', null, true]) {
+      await expect(read(wrong)).rejects.toThrow("'balance'");
+    }
+  });
+
   it('preserves a u128 balance beyond the JS safe-integer range', async () => {
     const big = '340282366920938463463374607431768211455';
     // Hand-build the compact JSON so the balance is a raw integer literal.

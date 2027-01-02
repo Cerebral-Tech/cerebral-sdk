@@ -31,7 +31,9 @@ export type MeasuredSource =
   /** The check of what the client asks the enclave to sign. */
   | 'signing'
   /** What came of a submission: `accepted`, the node's reason code, the SDK's error code when the node gave no reason, or `unknown_reason` for anything else. */
-  | 'node';
+  | 'node'
+  /** What a call of `SafeSender` ended with: `committed`, `unknown`, `refused`, `cannotCommit` or `replaced`. */
+  | 'send';
 
 const counts = new Map<string, number>();
 

@@ -40,6 +40,18 @@ export enum CerebralErrorCode {
    * was not supplied by the host app.
    */
   PlatformUnsupported = 'platform_unsupported',
+  /** No answer came from the gateway: the connection failed or broke. */
+  GatewayUnreachable = 'gateway_unreachable',
+  /** The gateway refused the request. `details.reason` says why, `details.httpStatus` how. */
+  GatewayError = 'gateway_error',
+  /**
+   * An answer of the gateway is not what its contract says, or does not hold:
+   * a field is missing or of another type, or a check of the SDK failed, which
+   * `details.reason` then names. Do not act on anything of it.
+   */
+  BadAnswer = 'bad_answer',
+  /** The app ended the call with its `signal`. */
+  Aborted = 'aborted',
 }
 
 /** Non-secret structured context attached to a {@link CerebralError}. */
@@ -50,10 +62,16 @@ export interface CerebralErrorDetails {
   detail?: string;
   /** HTTP status code, when the failure came from an HTTP response. */
   httpStatus?: number;
+  /** With the reason `not_settled`: how many nonces a recovery still has to use up, each by one payment. */
+  unsettled?: number;
   /** JSON-RPC error code, when the failure came from a `/rpc` response. */
   rpcCode?: number;
   /** Position of the refused item in a list, such as a transaction in a block payload. */
   index?: number;
+  /** How long the gateway asks to wait before the next request, in milliseconds. */
+  retryAfterMs?: number;
+  /** The id of the transaction that was submitted when the answer was lost. It may still commit. */
+  txId?: string;
 }
 
 /** Options accepted by the {@link CerebralError} constructor. */

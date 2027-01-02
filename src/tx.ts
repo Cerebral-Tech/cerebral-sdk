@@ -594,7 +594,8 @@ export const MADE_REFERENCES = new Set<Hex>();
 /** How many made references are kept, the oldest dropped first. */
 export const MAX_MADE_REFERENCES = 65_536;
 
-function made(reference: Hex): Hex {
+/** Count a reference as made here, such as one that an earlier run of the app made and signed. Internal: the package does not export it. */
+export function made(reference: Hex): Hex {
   MADE_REFERENCES.add(reference);
   if (MADE_REFERENCES.size > MAX_MADE_REFERENCES) {
     MADE_REFERENCES.delete(MADE_REFERENCES.values().next().value as Hex);

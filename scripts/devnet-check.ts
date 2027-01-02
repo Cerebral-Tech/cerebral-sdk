@@ -17,7 +17,7 @@
  */
 
 import { deepEqual, equal, rejects } from 'node:assert/strict';
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as nodeSign } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
   CerebralClient,
@@ -47,6 +47,7 @@ import {
   type Transaction,
   type TransactionReceipt,
 } from '@cerebral/sdk';
+import { ed25519Key, p256Key, type TestKey } from './test-keys.ts';
 
 const [gateway, genesisFile] = process.argv.slice(2);
 if (gateway === undefined || genesisFile === undefined) {
@@ -74,7 +75,7 @@ class Account {
   nonce = 0;
   private readonly signDigest: (digest: Buffer) => Buffer;
 
-  constructor(address: string, signDigest: (digest: Buffer) => Buffer) {
+  constructor({ address, signDigest }: TestKey) {
     this.address = address;
     this.signDigest = signDigest;
   }
@@ -104,34 +105,12 @@ class Account {
   }
 }
 
-/** The scheme 0 account whose key is `seed` 32 times. */
-function ed25519Account(seed: number): Account {
-  const pkcs8 = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.alloc(32, seed)]);
-  const key = createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' });
-  const publicKey = createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
-  return new Account(`00${publicKey}`, (digest) => nodeSign(null, digest, key));
-}
-
-/** A new scheme 1 account. It signs as a phone's keystore does, with a random nonce, and gives the low `s` of the two. */
-function p256Account(): Account {
-  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-  const { x = '', y = '' } = publicKey.export({ format: 'jwk' });
-  const parity = (Buffer.from(y, 'base64url').at(-1) as number) % 2 === 0 ? '02' : '03';
-  const n = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
-  return new Account(`01${parity}${Buffer.from(x, 'base64url').toString('hex')}`, (digest) => {
-    const signature = nodeSign('sha256', digest, { key: privateKey, dsaEncoding: 'ieee-p1363' });
-    const s = BigInt(`0x${signature.toString('hex', 32)}`);
-    const low = s > n / 2n ? n - s : s;
-    return Buffer.concat([signature.subarray(0, 32), Buffer.from(low.toString(16).padStart(64, '0'), 'hex')]);
-  });
-}
-
 const chainId = await new CerebralClient({ baseUrl: gateway }).getChainId();
 const network = networkFromGenesis(readFileSync(genesisFile), chainId);
 deepEqual([network.validators.length, network.enabledKinds.length, network.enabledSchemes], [4, 10, [0, 1]]);
 console.log(`the devnet's genesis file is that of chain ${chainId}`);
 
-const [ann, ben, cam] = [ed25519Account(0xa1), ed25519Account(0xb2), p256Account()];
+const [ann, ben, cam] = [new Account(ed25519Key(0xa1)), new Account(ed25519Key(0xb2)), new Account(p256Key())];
 for (const { address } of [ann, ben]) {
   // The faucet pays one caller once a second.
   await eventually('the faucet', async () => {
@@ -213,7 +192,7 @@ const toCam = { ...by(ann), to: cam.address, amount: '400000' };
 const funded = transactionId(buildInstantPayment(chainId, toCam));
 await committed('instant_payment', funded, toCam, await annsApp.transfer(toCam));
 ann.nonce += 1;
-for (const to of [ben.address, p256Account().address]) {
+for (const to of [ben.address, p256Key().address]) {
   await send(cam, 'instant_payment', buildInstantPayment, { to, amount: '10000' });
 }
 const camsHeld = await send(cam, 'protected_payment', buildProtectedPayment, held);
